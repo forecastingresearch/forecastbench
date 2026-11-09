@@ -6,7 +6,8 @@ import os
 import re
 import sys
 import traceback
-from datetime import datetime, timedelta
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
@@ -157,6 +158,9 @@ ORG_TO_LOGO = {
 
 _ANON_TEAM_RE = re.compile(r"^anonymous\s+(\d+)$", re.IGNORECASE)
 _ANON_LOGO_DESTINATION = "anonymous_logos"
+
+# Rounds due after this date allow only one public submission per team.
+ONE_PUBLIC_SUBMISSION_RULE_AFTER_DATE = date(2026, 11, 20)
 _ANON_LOGO_TEMPLATE = """<svg
   height="1em"
   width="1em"
@@ -591,6 +595,60 @@ def filter_forecast_files_by_min_resolved_questions(
 
     forecast_files = [f for f in forecast_files if f.split("/")[0] in dates_to_keep]
     return forecast_files, dates_to_keep
+
+
+def drop_teams_with_multiple_public_submissions(
+    leaderboard_entries: List[pd.DataFrame],
+) -> List[pd.DataFrame]:
+    """Remove public teams that have more than one submission in a round.
+
+    For rounds due after the rule start date, a team may make only one public submission per
+    round. When a public team appears more than once in a round, remove all of its entries for
+    that round and alert on Slack. Anonymous teams and ForecastBench are not limited. A team is
+    identified by its `team_id`, so one team that submits under two team names is one team.
+
+    Args:
+        leaderboard_entries (List[pd.DataFrame]): One DataFrame per forecast file, each with the
+            columns `organization`, `team_id`, `public_team_hash`, and `forecast_due_date`.
+
+    Returns:
+        List[pd.DataFrame]: The entries to keep, in their original order.
+    """
+
+    def limited_team_and_round(df: pd.DataFrame) -> Optional[Tuple[str, date]]:
+        forecast_due_date = df["forecast_due_date"].iloc[0]
+        if (
+            forecast_due_date <= ONE_PUBLIC_SUBMISSION_RULE_AFTER_DATE
+            or df["organization"].iloc[0] == constants.BENCHMARK_NAME
+            or is_anonymous_team(df["organization"], df["public_team_hash"]).iloc[0]
+        ):
+            return None
+        return df["team_id"].iloc[0], forecast_due_date
+
+    keys = [limited_team_and_round(df) for df in leaderboard_entries]
+    counts = Counter(key for key in keys if key is not None)
+    violations = {key for key, count in counts.items() if count > 1}
+    if not violations:
+        return leaderboard_entries
+
+    team_names = defaultdict(set)
+    for df, key in zip(leaderboard_entries, keys):
+        if key in violations:
+            team_names[key].add(df["organization"].iloc[0])
+    removed = "\n".join(
+        sorted(
+            f"{', '.join(sorted(names))} ({forecast_due_date})"
+            for (_, forecast_due_date), names in team_names.items()
+        )
+    )
+    message = (
+        "*REMOVED TEAMS WITH MORE THAN ONE PUBLIC SUBMISSION*\n"
+        "Teams may make only one public submission per round. Not on the leaderboard:\n"
+        f"{removed}"
+    )
+    logger.warning(message)
+    slack.send_message(message)
+    return [df for df, key in zip(leaderboard_entries, keys) if key not in violations]
 
 
 def mark_hidden_models(df_leaderboard: pd.DataFrame, df_forecasts: pd.DataFrame) -> pd.DataFrame:
@@ -3532,6 +3590,7 @@ def download_and_compile_processed_forecast_files(
                 forecast_due_date=forecast_due_date,
             )
 
+    leaderboard_entries = drop_teams_with_multiple_public_submissions(leaderboard_entries)
     return leaderboard_entries, valid_dates
 
 

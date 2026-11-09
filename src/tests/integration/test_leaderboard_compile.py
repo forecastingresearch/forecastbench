@@ -166,6 +166,40 @@ def test_teams_with_the_same_team_and_model_names_have_different_models(local_bu
     assert len(set(model_pks)) == 2
 
 
+def test_public_team_with_two_submissions_in_a_round_is_not_compiled(
+    local_bucket, freeze_today, monkeypatch
+):
+    """One team under two names in a round after the rule start loses both submissions."""
+    freeze_today(date(2027, 3, 1))
+    messages = []
+    monkeypatch.setattr(lb.slack, "send_message", messages.append)
+    due = "2026-11-22"
+    rows = [
+        {"id": "fred1", "source": "fred", "resolved": True, "resolution_date": "2026-11-29"},
+        {"id": "fred2", "source": "fred", "resolved": True, "resolution_date": "2026-12-22"},
+        {
+            "id": "metaculus1",
+            "source": "metaculus",
+            "resolved": True,
+            "resolution_date": "2026-12-06",
+        },
+    ]
+    _seed_naive(local_bucket, due, rows)
+    _seed_model(local_bucket, due, "Old Name", "ModelA", rows, public_team_hash="aaaa1111")
+    _seed_model(local_bucket, due, "New Name", "ModelB", rows, public_team_hash="aaaa1111")
+    _seed_model(local_bucket, due, "OrgC", "ModelC", rows, public_team_hash="cccc3333")
+
+    with patch.object(lb, "MIN_NUM_DATASET_QUESTIONS", 2):
+        entries, _ = lb.download_and_compile_processed_forecast_files(
+            bucket=env.PROCESSED_FORECAST_SETS_BUCKET,
+            min_days=50,
+            min_num_market_questions=1,
+        )
+
+    assert {e["model"].iloc[0] for e in entries} == {_NAIVE["model"], "ModelC"}
+    assert len(messages) == 1
+
+
 def test_dataset_threshold_is_enforced_independently_of_the_market_threshold(
     local_bucket, freeze_today
 ):
