@@ -474,7 +474,10 @@ def test_preliminary_leaderboard_filters_to_tournament_models_before_scoring(mon
                 "model": "without-context-llm",
                 "model_pk": "without-context-llm",
                 "tournament_model": False,
+                "team_id": "ForecastBench",
                 "public_team_hash": None,
+                "forecast_due_date": date(2026, 5, 7),
+                "brier_index_dataset": 50.0,
             },
             {
                 "organization": "ForecastBench",
@@ -482,7 +485,10 @@ def test_preliminary_leaderboard_filters_to_tournament_models_before_scoring(mon
                 "model": "tournament-llm",
                 "model_pk": "tournament-llm",
                 "tournament_model": True,
+                "team_id": "ForecastBench",
                 "public_team_hash": None,
+                "forecast_due_date": date(2026, 5, 7),
+                "brier_index_dataset": 50.0,
             },
         ]
     )

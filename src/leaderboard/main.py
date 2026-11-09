@@ -161,6 +161,10 @@ _ANON_LOGO_DESTINATION = "anonymous_logos"
 
 # Rounds due after this date allow only one public submission per team.
 ONE_PUBLIC_SUBMISSION_RULE_AFTER_DATE = date(2026, 11, 20)
+
+INACTIVE_EXTERNAL_TEAM_HIDE_DAYS = 180
+INACTIVE_EXTERNAL_TEAM_REMOVE_DAYS = 365
+VISIBLE_MODELS_PER_EXTERNAL_TEAM = 3
 _ANON_LOGO_TEMPLATE = """<svg
   height="1em"
   width="1em"
@@ -651,26 +655,96 @@ def drop_teams_with_multiple_public_submissions(
     return [df for df, key in zip(leaderboard_entries, keys) if key not in violations]
 
 
-def mark_hidden_models(df_leaderboard: pd.DataFrame, df_forecasts: pd.DataFrame) -> pd.DataFrame:
-    """Add a `hidden` column that marks the external models the website does not show.
+def remove_inactive_external_teams(
+    leaderboard_entries: List[pd.DataFrame],
+    today: date,
+) -> List[pd.DataFrame]:
+    """Remove external teams with no submission in the last `INACTIVE_EXTERNAL_TEAM_REMOVE_DAYS`.
 
-    An external model is hidden when its team is anonymous. ForecastBench models are never hidden.
+    A team's last submission is its latest forecast due date among the entries for this
+    leaderboard. A team is identified by its `team_id`, so a team that changed its team name is
+    one team. ForecastBench is never removed.
 
     Args:
-        df_leaderboard (pd.DataFrame): One row per model, with `organization` and `model_pk`.
-        df_forecasts (pd.DataFrame): The forecasts the leaderboard scored, with `model_pk` and
-            `public_team_hash`.
+        leaderboard_entries (List[pd.DataFrame]): One DataFrame per forecast file, each with the
+            columns `organization`, `team_id`, and `forecast_due_date`.
+        today (date): The date the leaderboard is made.
+
+    Returns:
+        List[pd.DataFrame]: The entries to keep, in their original order.
+    """
+    last_submission = {}
+    for df in leaderboard_entries:
+        team_id = df["team_id"].iloc[0]
+        forecast_due_date = df["forecast_due_date"].iloc[0]
+        last_submission[team_id] = max(
+            forecast_due_date, last_submission.get(team_id, forecast_due_date)
+        )
+
+    cutoff = today - timedelta(days=INACTIVE_EXTERNAL_TEAM_REMOVE_DAYS)
+
+    def is_inactive(df: pd.DataFrame) -> bool:
+        return (
+            df["organization"].iloc[0] != constants.BENCHMARK_NAME
+            and last_submission[df["team_id"].iloc[0]] < cutoff
+        )
+
+    removed = sorted({df["organization"].iloc[0] for df in leaderboard_entries if is_inactive(df)})
+    if removed:
+        logger.info(f"Removing inactive external teams: {removed}.")
+    return [df for df in leaderboard_entries if not is_inactive(df)]
+
+
+def mark_hidden_models(
+    df_leaderboard: pd.DataFrame,
+    df_forecasts: pd.DataFrame,
+    today: date,
+    score_col: str,
+) -> pd.DataFrame:
+    """Add a `hidden` column that marks the external models the website does not show.
+
+    An external model is hidden when its team is anonymous, when its team has not submitted in the
+    preceding `INACTIVE_EXTERNAL_TEAM_HIDE_DAYS`, or when it is not among its team's
+    `VISIBLE_MODELS_PER_EXTERNAL_TEAM` most recently submitted models. A model submitted in several
+    rounds counts once, dated by its latest round. Models from the same round are ranked by score,
+    higher first. A team is identified by its `team_id`, so a team that changed its team name is
+    one team. ForecastBench models are never hidden.
+
+    Args:
+        df_leaderboard (pd.DataFrame): One row per model, with `organization`, `model_pk`, and
+            `score_col`.
+        df_forecasts (pd.DataFrame): The forecasts the leaderboard scored, with `model_pk`,
+            `team_id`, `public_team_hash`, and `forecast_due_date`.
+        today (date): The date the leaderboard is made.
+        score_col (str): Score column used to rank models from the same round, higher is better.
 
     Returns:
         pd.DataFrame: A copy of `df_leaderboard` with a boolean `hidden` column.
     """
     df = df_leaderboard.copy()
-    public_team_hash = df["model_pk"].map(
-        df_forecasts.groupby("model_pk")["public_team_hash"].first()
+    models = df_forecasts.groupby("model_pk").agg(
+        last_round=("forecast_due_date", "max"),
+        team_id=("team_id", "first"),
+        public_team_hash=("public_team_hash", "first"),
     )
+    df["_last_round"] = df["model_pk"].map(models["last_round"])
+    df["_team_id"] = df["model_pk"].map(models["team_id"])
+    df["_public_team_hash"] = df["model_pk"].map(models["public_team_hash"])
+
+    team_last_round = df.groupby("_team_id")["_last_round"].transform("max")
     external = df["organization"] != constants.BENCHMARK_NAME
-    df["hidden"] = external & is_anonymous_team(df["organization"], public_team_hash)
-    return df
+    anonymous = is_anonymous_team(df["organization"], df["_public_team_hash"])
+    inactive = team_last_round < today - timedelta(days=INACTIVE_EXTERNAL_TEAM_HIDE_DAYS)
+
+    recency_rank = (
+        df.sort_values(["_last_round", score_col], ascending=[False, False])
+        .groupby("_team_id")
+        .cumcount()
+    )
+    older = recency_rank.reindex(df.index) >= VISIBLE_MODELS_PER_EXTERNAL_TEAM
+
+    df["hidden"] = external & (anonymous | inactive | older)
+    return df.drop(columns=["_last_round", "_team_id", "_public_team_hash"])
 
 
 def get_df_info(
@@ -3435,7 +3509,12 @@ def make_leaderboard(
     )
 
     # Write leaderboard
-    df_leaderboard = mark_hidden_models(df_leaderboard=df_leaderboard, df_forecasts=df)
+    df_leaderboard = mark_hidden_models(
+        df_leaderboard=df_leaderboard,
+        df_forecasts=df,
+        today=dates.get_date_today(),
+        score_col=f"{BRIER_INDEX_COL_PREFIX}_overall",
+    )
     df_leaderboard = get_model_release_date_info(
         df=df_leaderboard,
         add_model_age_at_due_date=False,
@@ -3518,7 +3597,12 @@ def make_preliminary_leaderboard(
     )
 
     # Write preliminary leaderboard
-    df_leaderboard = mark_hidden_models(df_leaderboard=df_leaderboard, df_forecasts=df)
+    df_leaderboard = mark_hidden_models(
+        df_leaderboard=df_leaderboard,
+        df_forecasts=df,
+        today=dates.get_date_today(),
+        score_col=f"{BRIER_INDEX_COL_PREFIX}_dataset",
+    )
     write_preliminary_leaderboard(
         df=df_leaderboard,
         primary_scoring_func=primary_scoring_func,
@@ -3591,6 +3675,9 @@ def download_and_compile_processed_forecast_files(
             )
 
     leaderboard_entries = drop_teams_with_multiple_public_submissions(leaderboard_entries)
+    leaderboard_entries = remove_inactive_external_teams(
+        leaderboard_entries, today=dates.get_date_today()
+    )
     return leaderboard_entries, valid_dates
 
 
