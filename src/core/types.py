@@ -15,7 +15,15 @@ from enum import Enum, auto
 
 import pandas as pd
 import pandera.pandas as pa
-from pandera.typing import Series
+from pandera.typing import DataFrame, Series
+
+
+class QuestionType(Enum):
+    """The shape of a question and of a forecast on it."""
+
+    BINARY = "binary"
+    NUMERIC = "numeric"
+    COMBINATION = "combination"
 
 
 class SourceType(Enum):
@@ -79,11 +87,11 @@ class SourceQuestionBank:
     hash_mapping: dict[str, dict] | None = None
 
 
-QuestionBank = dict[str, SourceQuestionBank]
+type QuestionBank = dict[str, SourceQuestionBank]
 
 # Wikipedia's fetch() returns one DataFrame per page, keyed by id_root (columns vary per page).
 # Shared between WikipediaSource.fetch()/update() and the orchestration fetch IO.
-WikipediaFetchResult = dict[str, pd.DataFrame]
+type WikipediaFetchResult = dict[str, pd.DataFrame]
 
 
 @dataclass
@@ -341,3 +349,86 @@ class AcledResolutionFrame(pa.DataFrameModel):
 
         strict = False
         coerce = True
+
+
+class QuestionSetFrame(pa.DataFrameModel):
+    """The questions of a question set, one row per question, as the published file holds them.
+
+    `id` is a string, or the list of its two ids for a combination question of an older set.
+    `resolution_dates` is a list of ISO dates for a dataset question and "N/A" for a market one.
+    """
+
+    id: Series[object]
+    source: Series[str]
+    question: Series[str]
+    resolution_criteria: Series[str]
+    background: Series[str]
+    market_info_open_datetime: Series[str]
+    market_info_close_datetime: Series[str]
+    market_info_resolution_criteria: Series[str]
+    url: Series[str]
+    freeze_datetime: Series[str]
+    freeze_datetime_value: Series[str]
+    freeze_datetime_value_explanation: Series[str]
+    source_intro: Series[str]
+    resolution_dates: Series[object]
+
+    class Config:
+        """Schema configuration."""
+
+        strict = False
+        coerce = False
+
+
+# Rows that have no named schema: a metadata table, a leaderboard's rows, a released output.
+type Table = pd.DataFrame
+
+# What a benchmark samples from: the eligible questions of each source it names, joined with the
+# shared metadata, by source type and then by source. A source whose bank holds no question is left
+# out; a source whose questions are all ineligible keeps an empty frame.
+type Candidates = dict[SourceType, dict[str, pd.DataFrame]]
+
+
+@dataclass(frozen=True)
+class QuestionSet:
+    """The questions one benchmark publishes for one forecast due date.
+
+    Validates both frames on construction.
+    """
+
+    benchmark: str
+    forecast_due_date: date
+    llm: DataFrame[QuestionSetFrame]
+    human: DataFrame[QuestionSetFrame]
+
+    def __post_init__(self) -> None:
+        """Validate schema constraints."""
+        object.__setattr__(self, "llm", QuestionSetFrame.validate(self.llm))
+        object.__setattr__(self, "human", QuestionSetFrame.validate(self.human))
+
+
+class TaskStatus(Enum):
+    """How one task of a step ended."""
+
+    SUCCEEDED = auto()
+    FAILED = auto()
+    CANCELLED = auto()  # stopped before it ended, which counts as failed
+
+
+@dataclass(frozen=True)
+class TaskOutcome:
+    """How one task of a step ended, and where its log is."""
+
+    unit: str | None
+    key: str | None  # the task's key, such as a round; None for a step without a split
+    status: TaskStatus
+    log_uri: str  # empty when the task never started
+
+
+@dataclass(frozen=True)
+class StepOutcome:
+    """How every task of one step ended on one night, as the orchestrator recorded it."""
+
+    night: date
+    step: str  # the graph name, such as `binary.resolve_forecasts`
+    tasks: list[TaskOutcome]  # in the order the tasks were launched

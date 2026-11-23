@@ -5,15 +5,10 @@ from datetime import datetime
 
 import pandas as pd
 
-from _fb_types import QuestionSetTarget
+from core.benchmark import QuestionSamplingConfig
+from core.types import Audience
 
-from ._binning import (
-    MARKET_VALUE_CONFIG,
-    TIME_HORIZON_CONFIG,
-    add_bin_columns,
-    get_bin_label,
-)
-from ._prepare import is_market_source
+from ._binning import add_bin_columns, get_bin_label
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +70,9 @@ def log_source_sampling(
     df_available: pd.DataFrame,
     n_target: int,
     forecast_datetime: datetime,
+    *,
+    cfg: QuestionSamplingConfig,
+    market: bool,
 ) -> list[tuple[str, int, int]]:
     """Log compact sampling results for a single source.
 
@@ -87,6 +85,8 @@ def log_source_sampling(
         df_available (pd.DataFrame): All available questions for this source
         n_target (int): Number of questions targeted for this source
         forecast_datetime (datetime): The forecast due date the time horizon is measured from
+        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the bins
+        market (bool): Whether the source is a market source
 
     Returns
         shortfalls (list[tuple[str, int, int]]): (label, got, want) for bins below target
@@ -97,14 +97,14 @@ def log_source_sampling(
     logger.info("")
     logger.info(f"{source}  {got}/{n_target} sampled from {len(df_available):,} available")
 
-    if is_market_source(source):
-        df_sampled_bins = add_bin_columns(df_sampled.copy(), forecast_datetime)
-        df_available_bins = add_bin_columns(df_available.copy(), forecast_datetime)
+    if market:
+        df_sampled_bins = add_bin_columns(df_sampled.copy(), forecast_datetime, cfg)
+        df_available_bins = add_bin_columns(df_available.copy(), forecast_datetime, cfg)
 
         shortfalls.extend(
             _log_bin_dimension(
                 "Market Value",
-                MARKET_VALUE_CONFIG,
+                cfg.market_value_bins,
                 "market_value",
                 df_sampled_bins["market_value_bin"],
                 df_available_bins["market_value_bin"],
@@ -115,7 +115,7 @@ def log_source_sampling(
         shortfalls.extend(
             _log_bin_dimension(
                 "Time Horizon",
-                TIME_HORIZON_CONFIG,
+                cfg.time_horizon_bins,
                 "time_horizon",
                 df_sampled_bins["time_horizon_bin"],
                 df_available_bins["time_horizon_bin"],
@@ -155,8 +155,9 @@ def log_all_market_source_sampling(
     df_sampled: pd.DataFrame,
     df_available: pd.DataFrame,
     n_target: int,
-    question_set_target: QuestionSetTarget,
+    question_set_target: Audience,
     forecast_datetime: datetime,
+    cfg: QuestionSamplingConfig,
 ) -> None:
     """Log market-value/time-horizon sampling results across all market sources combined.
 
@@ -164,8 +165,9 @@ def log_all_market_source_sampling(
         df_sampled (pd.DataFrame): Sampled market questions
         df_available (pd.DataFrame): All available market questions
         n_target (int): Number of market questions targeted
-        question_set_target (QuestionSetTarget): Question set target
+        question_set_target (Audience): Question set target
         forecast_datetime (datetime): The forecast due date the time horizon is measured from
+        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the bins
     """
     separator_len = 65
     logger.info("")
@@ -176,12 +178,12 @@ def log_all_market_source_sampling(
     )
     logger.info(f"{'=' * separator_len}")
 
-    df_sampled_bins = add_bin_columns(df_sampled.copy(), forecast_datetime)
-    df_available_bins = add_bin_columns(df_available.copy(), forecast_datetime)
+    df_sampled_bins = add_bin_columns(df_sampled.copy(), forecast_datetime, cfg)
+    df_available_bins = add_bin_columns(df_available.copy(), forecast_datetime, cfg)
 
     _log_bin_dimension(
         "Market Value",
-        MARKET_VALUE_CONFIG,
+        cfg.market_value_bins,
         "market_value",
         df_sampled_bins["market_value_bin"],
         df_available_bins["market_value_bin"],
@@ -190,7 +192,7 @@ def log_all_market_source_sampling(
     )
     _log_bin_dimension(
         "Time Horizon",
-        TIME_HORIZON_CONFIG,
+        cfg.time_horizon_bins,
         "time_horizon",
         df_sampled_bins["time_horizon_bin"],
         df_available_bins["time_horizon_bin"],
@@ -201,13 +203,13 @@ def log_all_market_source_sampling(
 
 def log_sampling_summary(
     source_summaries: list[tuple[str, int, int, list]],
-    question_set_target: QuestionSetTarget,
+    question_set_target: Audience,
 ) -> None:
     """Log a compact summary table of all sources.
 
     Args:
         source_summaries (list[tuple]): (source, got, want, shortfalls) per source
-        question_set_target (QuestionSetTarget): Question set target
+        question_set_target (Audience): Question set target
     """
     header = f"SAMPLING SUMMARY ({question_set_target.name})"
 
@@ -243,6 +245,7 @@ def plot_sampling_distribution(
     df_sampled: pd.DataFrame,
     df_available: pd.DataFrame,
     n_target: int,
+    cfg: QuestionSamplingConfig,
     source_name: str | None = None,
     source_counts: list[tuple[str, int, int]] | None = None,
 ) -> None:
@@ -256,6 +259,7 @@ def plot_sampling_distribution(
         df_sampled (pd.DataFrame): Sampled questions (must include bin columns)
         df_available (pd.DataFrame): All available questions (must include bin columns)
         n_target (int): Number of questions requested
+        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the bins
         source_name (str | None): Name for the source (used in chart title)
         source_counts (list[tuple[str, int, int]] | None): (source, sampled, target) per source,
             charted as an extra row when given
@@ -382,13 +386,13 @@ def plot_sampling_distribution(
 
     # Market value distribution
     mv_labels, mv_avail, mv_sel, mv_target = get_distribution_data(
-        MARKET_VALUE_CONFIG, "market_value", "market_value_bin"
+        cfg.market_value_bins, "market_value", "market_value_bin"
     )
     add_line_chart(mv_labels, mv_avail, mv_sel, mv_target, row=1, show_legend=True)
 
     # Time horizon distribution
     th_labels, th_avail, th_sel, th_target = get_distribution_data(
-        TIME_HORIZON_CONFIG, "time_horizon", "time_horizon_bin"
+        cfg.time_horizon_bins, "time_horizon", "time_horizon_bin"
     )
     add_line_chart(th_labels, th_avail, th_sel, th_target, row=2, show_legend=False)
 

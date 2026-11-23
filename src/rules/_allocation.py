@@ -64,7 +64,7 @@ def allocate_by_share(data: dict[str, int], shares: dict[str, float], n: int) ->
         validate_allocation(sum_n_items, n)
         return data
 
-    fixed = {}
+    fixed: dict[str, int] = {}
     while True:
         remaining = n - sum(fixed.values())
         open_shares = {key: shares[key] for key in data if key not in fixed}

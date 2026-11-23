@@ -2,13 +2,78 @@
 
 from datetime import date
 
-from core.benchmark import PublicationConfig
-from core.types import Output
+from core.benchmark import PublicationConfig, QuestionSamplingConfig
+from core.types import Audience, Output, QuestionType, SourceType
 from pipeline.forecasting import ForecastingBenchmark
-from rules import cadences
+from rules import cadences, samplers
 
 binary = ForecastingBenchmark(
     name="binary",
+    question_sampling=QuestionSamplingConfig(
+        # Dropping a source here stops sampling it. Its published questions keep resolving.
+        shares={
+            ("metaculus", QuestionType.BINARY): 1 / 6,
+            ("kalshi", QuestionType.BINARY): 5 / 12,
+            ("polymarket", QuestionType.BINARY): 5 / 12,
+            ("acled", QuestionType.BINARY): 0.2,
+            ("dbnomics", QuestionType.BINARY): 0.1,
+            ("fred", QuestionType.BINARY): 0.2,
+            ("serpapi", QuestionType.BINARY): 0.3,
+            ("yfinance", QuestionType.BINARY): 0.2,
+        },
+        # Dataset questions resolve at several horizons, so the human set leans toward market
+        # questions to gain power (issue #310).
+        question_set_sizes={
+            Audience.LLM: {SourceType.MARKET: 250, SourceType.DATASET: 250},
+            Audience.HUMAN: {SourceType.MARKET: 130, SourceType.DATASET: 70},
+        },
+        horizons=[7, 30, 90, 180, 365],
+        freeze_window_days=10,
+        market_resolution_window_days={"min": 7, "max": 365},
+        # A bin holds min <= value < max, or min <= value <= max with `inclusive_max`.
+        market_value_bins=[
+            {"min": 0.00, "max": 0.01, "weight": 0},
+            {"min": 0.01, "max": 0.10, "weight": 0},
+            {"min": 0.10, "max": 0.20, "weight": 0.125},
+            {"min": 0.20, "max": 0.30, "weight": 0.125},
+            {"min": 0.30, "max": 0.40, "weight": 0.125},
+            {"min": 0.40, "max": 0.50, "weight": 0.125},
+            {"min": 0.50, "max": 0.60, "weight": 0.125},
+            {"min": 0.60, "max": 0.70, "weight": 0.125},
+            {"min": 0.70, "max": 0.80, "weight": 0.125},
+            {"min": 0.80, "max": 0.90, "weight": 0.125, "inclusive_max": True},
+            {"min": 0.90, "max": 0.99, "weight": 0},
+            {"min": 0.99, "max": 1.00, "weight": 0},
+        ],
+        # Days from the forecast due date to the market's close, both ends included.
+        time_horizon_bins=[
+            {"min": 0, "max": 7, "weight": 0},
+            {"min": 8, "max": 25, "weight": 0.20},
+            {"min": 26, "max": 50, "weight": 0.35},
+            {"min": 51, "max": 70, "weight": 0.20},
+            {"min": 71, "max": 90, "weight": 0.1},
+            {"min": 91, "max": 120, "weight": 0.08},
+            {"min": 121, "max": 180, "weight": 0.05},
+            {"min": 181, "max": 365, "weight": 0.02},
+            {"min": 366, "max": float("inf"), "weight": 0},
+        ],
+        # Every question category is listed, with a weight in (0, 1]. Thinning happens before
+        # the bins are built, so a bin that would hold only Sports questions comes out nearly
+        # empty and its quota moves to other bins instead of being filled with Sports.
+        category_weights={
+            "Science & Tech": 1.0,
+            "Healthcare & Biology": 1.0,
+            "Economics & Business": 1.0,
+            "Environment & Energy": 1.0,
+            "Politics & Governance": 1.0,
+            "Arts & Recreation": 1.0,
+            "Security & Defense": 1.0,
+            "Sports": 0.03,
+            "Other": 1.0,
+        },
+        unknown_bin_weight=0.0,
+        sampler=samplers.stratified,
+    ),
     publication=PublicationConfig(
         published_outputs={Output.QUESTION_SETS, Output.RESOLUTION_SETS},
         # Every 14 days from the first forecast due date of the tournament.

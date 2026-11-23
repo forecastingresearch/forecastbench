@@ -25,6 +25,7 @@ from utils import gcp
 
 from _fb_types import QuestionBank, SourceQuestionBank
 from _schemas import MetadataFrame, QuestionFrame, ResolutionFrame
+from adapters.gcs_storage import load_question_metadata as load_question_metadata
 from helpers import constants, data_utils, dates, env
 from helpers.run_mode import RunMode
 from sources import ALL_SOURCE_NAMES, MARKET_SOURCE_NAMES, SOURCE_METADATA
@@ -210,30 +211,6 @@ def upload_hash_mapping(raw_json: str, source_name: str) -> None:
 # ---------------------------------------------------------------------------
 # Question metadata IO
 # ---------------------------------------------------------------------------
-
-
-def load_question_metadata(local_filename: str | None = None) -> DataFrame[MetadataFrame]:
-    """Download `question_metadata.jsonl` from the question bank bucket.
-
-    Columns are read as the file stores them, with no dtype inference, so `id` stays a string
-    and the "" placeholders in `valid_question` / `english` survive. A column an older file
-    lacks (`category`, `english`) is added with "", so every row counts as not yet tagged
-    there. An empty stored file gives the empty frame; a missing one raises, because the
-    download leaves no local file behind on a 404.
-
-    Args:
-      local_filename (str | None): Where to download the file; the job's `/tmp` path by default.
-    """
-    if local_filename is None:
-        local_filename = f"/tmp/{constants.META_DATA_FILENAME}"
-    dfmeta = data_utils.download_and_read(
-        filename=constants.META_DATA_FILENAME,
-        local_filename=local_filename,
-        df_tmp=MetadataFrame.empty(),
-        dtype={},
-    )
-    dfmeta = dfmeta.reindex(columns=list(MetadataFrame.to_schema().columns), fill_value="")
-    return MetadataFrame.validate(dfmeta)
 
 
 @pa.check_types
@@ -422,14 +399,6 @@ def upload_forecast_file(local_filename: str | os.PathLike, filename: str) -> No
 # ---------------------------------------------------------------------------
 
 
-def write_question_set_file(local_filename: str | os.PathLike, question_set: dict) -> None:
-    """Write a question set JSON file as raw UTF-8, not ASCII escapes."""
-    path = Path(local_filename)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as f:
-        json.dump(question_set, f, indent=4, ensure_ascii=False)
-
-
 def latest_question_set_filename(target: str) -> str:
     """Return the name of the copy that always points at the latest question set of a kind.
 
@@ -437,25 +406,6 @@ def latest_question_set_filename(target: str) -> str:
         target (str): The question set target, ``"llm"`` or ``"human"``
     """
     return f"latest-{target}.json"
-
-
-def upload_question_set(local_filename: str | os.PathLike, filename: str, target: str) -> None:
-    """Upload a question set to the question-sets bucket, also as the latest set of its kind.
-
-    Both copies land at the root of the bucket, where the publish job looks for them.
-
-    Args:
-        local_filename (str | os.PathLike): The local question set file
-        filename (str): Its name in the bucket, e.g. ``2026-10-13-llm.json``
-        target (str): The question set target, ``"llm"`` or ``"human"``, which names the
-            ``latest-`` copy
-    """
-    for destination in (filename, latest_question_set_filename(target)):
-        gcp.storage.upload(
-            bucket_name=env.QUESTION_SETS_BUCKET,
-            local_filename=str(local_filename),
-            filename=destination,
-        )
 
 
 # ---------------------------------------------------------------------------

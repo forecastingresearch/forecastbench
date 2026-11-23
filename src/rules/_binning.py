@@ -5,38 +5,12 @@ from datetime import datetime
 
 import pandas as pd
 
+from core.benchmark import QuestionSamplingConfig
+
 logger = logging.getLogger(__name__)
 
-
-MARKET_VALUE_CONFIG = [
-    {"min": 0.00, "max": 0.01, "weight": 0},
-    {"min": 0.01, "max": 0.10, "weight": 0},
-    {"min": 0.10, "max": 0.20, "weight": 0.125},
-    {"min": 0.20, "max": 0.30, "weight": 0.125},
-    {"min": 0.30, "max": 0.40, "weight": 0.125},
-    {"min": 0.40, "max": 0.50, "weight": 0.125},
-    {"min": 0.50, "max": 0.60, "weight": 0.125},
-    {"min": 0.60, "max": 0.70, "weight": 0.125},
-    {"min": 0.70, "max": 0.80, "weight": 0.125},
-    {"min": 0.80, "max": 0.90, "weight": 0.125, "inclusive_max": True},
-    {"min": 0.90, "max": 0.99, "weight": 0},
-    {"min": 0.99, "max": 1.00, "weight": 0},
-]
-
-TIME_HORIZON_CONFIG = [
-    {"min": 0, "max": 7, "weight": 0},
-    {"min": 8, "max": 25, "weight": 0.20},
-    {"min": 26, "max": 50, "weight": 0.35},
-    {"min": 51, "max": 70, "weight": 0.20},
-    {"min": 71, "max": 90, "weight": 0.1},
-    {"min": 91, "max": 120, "weight": 0.08},
-    {"min": 121, "max": 180, "weight": 0.05},
-    {"min": 181, "max": 365, "weight": 0.02},
-    {"min": 366, "max": float("inf"), "weight": 0},
-]
-
-
-UNKNOWN_BIN_WEIGHT = 0.0
+# The bins and their weights are the benchmark's. A market value bin holds min <= value < max, or
+# min <= value <= max with `inclusive_max`; a time horizon bin holds both of its ends.
 
 
 def get_bin_label(bin_config: dict, bin_type: str) -> str:
@@ -64,11 +38,12 @@ def get_bin_label(bin_config: dict, bin_type: str) -> str:
     return f"{bin_config['min']}-{bin_config['max']}{suffix}"
 
 
-def get_market_value_bin(value: float | str | None) -> str:
+def get_market_value_bin(value: float | str | None, cfg: QuestionSamplingConfig) -> str:
     """Assign market value to a probability bin.
 
     Args:
         value (float | str | None): Market probability value (0-1) or "N/A"/None
+        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the bins
 
     Returns
         bin_label (str): Bin label from get_bin_label() or "unknown"
@@ -77,11 +52,11 @@ def get_market_value_bin(value: float | str | None) -> str:
         return "unknown"
 
     try:
-        val = float(value)
+        val = float(value)  # type: ignore[arg-type]  # pd.isna has ruled out None
     except ValueError, TypeError:
         return "unknown"
 
-    for bin_config in MARKET_VALUE_CONFIG:
+    for bin_config in cfg.market_value_bins:
         inclusive_max = bin_config.get("inclusive_max", False)
         if inclusive_max:
             # [min, max]
@@ -95,12 +70,15 @@ def get_market_value_bin(value: float | str | None) -> str:
     return "unknown"
 
 
-def get_time_horizon_bin(close_datetime: str | None, forecast_datetime: datetime) -> str:
+def get_time_horizon_bin(
+    close_datetime: str | None, forecast_datetime: datetime, cfg: QuestionSamplingConfig
+) -> str:
     """Assign question to a time horizon bin based on market close date.
 
     Args:
         close_datetime (str | None): ISO format datetime string of market close
         forecast_datetime (datetime): The forecast due date the horizon is measured from
+        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the bins
 
     Returns
         bin_label (str): Time bin like "31-90d" or "unknown"
@@ -109,9 +87,9 @@ def get_time_horizon_bin(close_datetime: str | None, forecast_datetime: datetime
         return "unknown"
 
     try:
-        close_date = datetime.fromisoformat(close_datetime)
+        close_date = datetime.fromisoformat(close_datetime)  # type: ignore[arg-type]
         days_until_close = (close_date - forecast_datetime).days
-        for horizon_config in TIME_HORIZON_CONFIG:
+        for horizon_config in cfg.time_horizon_bins:
             if horizon_config["min"] <= days_until_close <= horizon_config["max"]:
                 return get_bin_label(horizon_config, "time_horizon")
         return "unknown"
@@ -119,20 +97,23 @@ def get_time_horizon_bin(close_datetime: str | None, forecast_datetime: datetime
         return "unknown"
 
 
-def add_bin_columns(dfq: pd.DataFrame, forecast_datetime: datetime) -> pd.DataFrame:
+def add_bin_columns(
+    dfq: pd.DataFrame, forecast_datetime: datetime, cfg: QuestionSamplingConfig
+) -> pd.DataFrame:
     """Add bin columns to dataframe for market value and time horizon.
 
     Args:
         dfq (pd.DataFrame): Market questions
         forecast_datetime (datetime): The forecast due date the time horizon is measured from
+        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the bins
 
     Returns
         dfq (pd.DataFrame): Copy with market_value_bin and time_horizon_bin columns
     """
     dfq = dfq.copy()
-    dfq["market_value_bin"] = dfq["freeze_datetime_value"].apply(get_market_value_bin)
+    dfq["market_value_bin"] = dfq["freeze_datetime_value"].apply(get_market_value_bin, cfg=cfg)
     dfq["time_horizon_bin"] = dfq["market_info_close_datetime"].apply(
-        get_time_horizon_bin, forecast_datetime=forecast_datetime
+        get_time_horizon_bin, forecast_datetime=forecast_datetime, cfg=cfg
     )
 
     n_unknown = (
@@ -157,11 +138,12 @@ def create_composite_bins(dfq: pd.DataFrame) -> pd.DataFrame:
     return dfq
 
 
-def calculate_bin_weights(dfq: pd.DataFrame) -> pd.DataFrame:
+def calculate_bin_weights(dfq: pd.DataFrame, cfg: QuestionSamplingConfig) -> pd.DataFrame:
     """Calculate target weights for each composite bin and add to DataFrame.
 
     Args:
         dfq (pd.DataFrame): DataFrame with composite bins
+        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the bin weights
 
     Returns
         dfq (pd.DataFrame): DataFrame with bin_weight column
@@ -169,11 +151,11 @@ def calculate_bin_weights(dfq: pd.DataFrame) -> pd.DataFrame:
 
     def build_weight_lookup(configs: list[dict], bin_type: str) -> dict[str, float]:
         weights = {get_bin_label(c, bin_type): c["weight"] for c in configs}
-        weights["unknown"] = UNKNOWN_BIN_WEIGHT
+        weights["unknown"] = cfg.unknown_bin_weight
         return weights
 
-    market_value_weights = build_weight_lookup(MARKET_VALUE_CONFIG, "market_value")
-    time_horizon_weights = build_weight_lookup(TIME_HORIZON_CONFIG, "time_horizon")
+    market_value_weights = build_weight_lookup(cfg.market_value_bins, "market_value")
+    time_horizon_weights = build_weight_lookup(cfg.time_horizon_bins, "time_horizon")
 
     composite_weights = {}
     unique_bins = dfq[["composite_bin", "market_value_bin", "time_horizon_bin"]].drop_duplicates()

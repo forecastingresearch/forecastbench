@@ -9,7 +9,7 @@ from .protocols import Deps, Source
 from .types import OnFailure
 
 # What a stage runs for. None: a global step that runs once.
-Unit = Benchmark | Source | None
+type Unit = Benchmark | Source | None
 
 # The need of a closing stage on every step of every benchmark. No step can take its name.
 EVERY_BENCHMARK = "<every benchmark>"

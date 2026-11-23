@@ -1,6 +1,6 @@
 """Draw the LLM and human question sets from the eligible questions."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from copy import deepcopy
 from datetime import datetime
 from fractions import Fraction
@@ -8,57 +8,38 @@ from fractions import Fraction
 import numpy as np
 import pandas as pd
 
-from _fb_types import QuestionSetTarget
-from helpers import constants
+from core.benchmark import QuestionSamplingConfig
+from core.constants import QUESTION_CATEGORIES
+from core.types import Audience
 
 from ._allocation import allocate_across_categories
-from ._binning import (
-    MARKET_VALUE_CONFIG,
-    TIME_HORIZON_CONFIG,
-    add_bin_columns,
-    calculate_bin_weights,
-    create_composite_bins,
-)
-from ._prepare import is_market_source
-from ._report import (
+from ._binning import add_bin_columns, calculate_bin_weights, create_composite_bins
+from ._sampling_report import (
     log_all_market_source_sampling,
     log_sampling_summary,
     log_source_sampling,
     plot_sampling_distribution,
 )
 
-# Probability that a market question of each category is kept in the pool before binning. Every
-# category in `constants.QUESTION_CATEGORIES` must be listed, with a weight in (0, 1]. Thinning
-# happens before the bins are built, so a bin that would hold only Sports questions comes out
-# nearly empty and its quota moves to other bins instead of being filled with Sports.
-CATEGORY_SAMPLING_WEIGHTS = {
-    "Science & Tech": 1.0,
-    "Healthcare & Biology": 1.0,
-    "Economics & Business": 1.0,
-    "Environment & Energy": 1.0,
-    "Politics & Governance": 1.0,
-    "Arts & Recreation": 1.0,
-    "Security & Defense": 1.0,
-    "Sports": 0.03,
-    "Other": 1.0,
-}
 
-
-def validate_bin_weights():
-    """Verify that MARKET_VALUE_CONFIG and TIME_HORIZON_CONFIG weights each sum to 1.
+def validate_bin_weights(cfg: QuestionSamplingConfig) -> None:
+    """Verify that the market value and the time horizon bin weights each sum to 1.
 
     Uses Fraction to avoid floating-point rounding errors in the summation.
+
+    Args:
+        cfg (QuestionSamplingConfig): The benchmark's sampling config
     """
     for name, config in [
-        ("MARKET_VALUE_CONFIG", MARKET_VALUE_CONFIG),
-        ("TIME_HORIZON_CONFIG", TIME_HORIZON_CONFIG),
+        ("MARKET_VALUE_CONFIG", cfg.market_value_bins),
+        ("TIME_HORIZON_CONFIG", cfg.time_horizon_bins),
     ]:
         total = sum(Fraction(str(c["weight"])) for c in config)
         if total != 1:
             raise ValueError(f"{name} weights sum to {float(total)}, expected 1")
-    if set(CATEGORY_SAMPLING_WEIGHTS) != set(constants.QUESTION_CATEGORIES):
+    if set(cfg.category_weights) != set(QUESTION_CATEGORIES):
         raise ValueError("CATEGORY_SAMPLING_WEIGHTS must list every category exactly once")
-    if any(not 0 < weight <= 1 for weight in CATEGORY_SAMPLING_WEIGHTS.values()):
+    if any(not 0 < weight <= 1 for weight in cfg.category_weights.values()):
         raise ValueError("CATEGORY_SAMPLING_WEIGHTS must all be probabilities in (0, 1]")
 
 
@@ -67,9 +48,12 @@ def process_questions(
     to_questions: dict,
     single_generation_func: Callable,
     show_plots: bool,
-    question_set_target: QuestionSetTarget,
+    question_set_target: Audience,
     forecast_datetime: datetime,
     random_state: int | np.random.RandomState | None = None,
+    *,
+    cfg: QuestionSamplingConfig,
+    market_sources: Collection[str],
 ) -> dict:
     """Sample from `questions` to get the number of questions needed.
 
@@ -79,11 +63,13 @@ def process_questions(
         single_generation_func (Callable): Sampling function taking (values, n, random_state) and
             returning a DataFrame
         show_plots (bool): Whether to display distribution plots
-        question_set_target (QuestionSetTarget): Target question set ("llm" or "human")
+        question_set_target (Audience): Target question set ("llm" or "human")
         forecast_datetime (datetime): The forecast due date, used to bin market questions by time
             horizon in the sampling logs and plots
         random_state: Seed/``np.random.RandomState`` threaded to ``single_generation_func`` for
             reproducibility. ``None`` (default) samples without a fixed seed.
+        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the bins
+        market_sources (Collection[str]): The names of the market sources
 
     Returns
         processed_questions (dict): Deep copy of questions with sampled DataFrames
@@ -104,52 +90,56 @@ def process_questions(
         num_found += len(df_sampled)
 
         # Log per-source compact table (skip for human set which is random sampling)
-        if question_set_target != QuestionSetTarget.HUMAN:
+        if question_set_target != Audience.HUMAN:
             shortfalls = log_source_sampling(
-                source, df_sampled, df_available, num_single, forecast_datetime
+                source,
+                df_sampled,
+                df_available,
+                num_single,
+                forecast_datetime,
+                cfg=cfg,
+                market=source in market_sources,
             )
         else:
             shortfalls = []
         source_summaries.append((source, len(df_sampled), num_single, shortfalls))
 
-        if is_market_source(source):
+        if source in market_sources:
             # Keep aggregate market-source data for combined summary/logging.
             market_available.append(df_available)
             market_sampled.append(df_sampled.copy())
 
-        if (
-            show_plots
-            and is_market_source(source)
-            and question_set_target != QuestionSetTarget.HUMAN
-        ):
+        if show_plots and source in market_sources and question_set_target != Audience.HUMAN:
             # Plot per-source distribution
-            available_with_bins = add_bin_columns(df_available, forecast_datetime)
-            sampled_with_bins = add_bin_columns(df_sampled.copy(), forecast_datetime)
+            available_with_bins = add_bin_columns(df_available, forecast_datetime, cfg)
+            sampled_with_bins = add_bin_columns(df_sampled.copy(), forecast_datetime, cfg)
             plot_sampling_distribution(
                 sampled_with_bins,
                 available_with_bins,
                 num_single,
+                cfg,
                 source_name=source,
             )
 
     assert len(market_sampled) > 0, "Should not arrive here."
 
     total_market_requested = sum(
-        to_questions[s]["num_questions_to_sample"] for s in to_questions if is_market_source(s)
+        to_questions[s]["num_questions_to_sample"] for s in to_questions if s in market_sources
     )
 
     if show_plots:
         # Plot overall market distribution
         df_all_sampled = add_bin_columns(
-            pd.concat(market_sampled, ignore_index=True), forecast_datetime
+            pd.concat(market_sampled, ignore_index=True), forecast_datetime, cfg
         )
         df_all_available = add_bin_columns(
-            pd.concat(market_available, ignore_index=True), forecast_datetime
+            pd.concat(market_available, ignore_index=True), forecast_datetime, cfg
         )
         plot_sampling_distribution(
             df_all_sampled,
             df_all_available,
             total_market_requested,
+            cfg,
             source_name=f"ALL SOURCES ({question_set_target.value.upper()} SET)",
             source_counts=[(source, got, want) for source, got, want, _ in source_summaries],
         )
@@ -164,6 +154,7 @@ def process_questions(
         n_target=total_market_requested,
         question_set_target=question_set_target,
         forecast_datetime=forecast_datetime,
+        cfg=cfg,
     )
 
     return processed_questions
@@ -203,12 +194,15 @@ def _as_random_state(
 
 
 def thin_pool_by_category(
-    dfq: pd.DataFrame, random_state: int | np.random.RandomState | None = None
+    dfq: pd.DataFrame,
+    cfg: QuestionSamplingConfig,
+    random_state: int | np.random.RandomState | None = None,
 ) -> pd.DataFrame:
-    """Keep each question with the probability `CATEGORY_SAMPLING_WEIGHTS` gives its category.
+    """Keep each question with the probability `cfg.category_weights` gives its category.
 
     Args:
         dfq (pd.DataFrame): Market questions with a category column
+        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the category weights
         random_state: Seed/``np.random.RandomState`` for a reproducible draw. ``None`` (default)
             draws without a fixed seed.
 
@@ -218,7 +212,7 @@ def thin_pool_by_category(
     if "category" not in dfq.columns:
         return dfq
     rng = _as_random_state(random_state) or np.random
-    keep_probability = dfq["category"].map(CATEGORY_SAMPLING_WEIGHTS).to_numpy()
+    keep_probability = dfq["category"].map(cfg.category_weights).to_numpy()
     return dfq[rng.random_sample(len(dfq)) < keep_probability]
 
 
@@ -302,6 +296,7 @@ def sample_market_questions(
     dfq: pd.DataFrame,
     n_target: int,
     forecast_datetime: datetime,
+    cfg: QuestionSamplingConfig,
     random_state: int | np.random.RandomState | None = None,
 ) -> pd.DataFrame:
     """Sample market questions using multi-dimensional binning strategy.
@@ -312,6 +307,8 @@ def sample_market_questions(
         dfq (pd.DataFrame): Market questions
         n_target (int): Number of questions to sample
         forecast_datetime (datetime): The forecast due date the time horizon is measured from
+        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the bins and the
+            category weights
         random_state: Seed/``np.random.RandomState`` threaded to ``stratified_sample_questions``
             for reproducibility. ``None`` (default) samples without a fixed seed.
 
@@ -322,10 +319,10 @@ def sample_market_questions(
         raise ValueError("No market questions available for sampling.")
 
     random_state = _as_random_state(random_state)
-    dfq = thin_pool_by_category(dfq=dfq, random_state=random_state)
-    dfq = add_bin_columns(dfq=dfq, forecast_datetime=forecast_datetime)
+    dfq = thin_pool_by_category(dfq=dfq, cfg=cfg, random_state=random_state)
+    dfq = add_bin_columns(dfq=dfq, forecast_datetime=forecast_datetime, cfg=cfg)
     dfq = create_composite_bins(dfq=dfq)
-    dfq = calculate_bin_weights(dfq=dfq)
+    dfq = calculate_bin_weights(dfq=dfq, cfg=cfg)
     df_result = stratified_sample_questions(
         dfq=dfq,
         n_target=n_target,
@@ -348,6 +345,8 @@ def llm_sample_questions(
     random_state: int | np.random.RandomState | None = None,
     *,
     forecast_datetime: datetime,
+    cfg: QuestionSamplingConfig,
+    market_sources: Collection[str],
 ) -> pd.DataFrame:
     """Generate questions for the LLM question set.
 
@@ -361,6 +360,9 @@ def llm_sample_questions(
             reproducibility. ``None`` (default) samples without a fixed seed.
         forecast_datetime (datetime): The forecast due date the market time horizon is measured
             from
+        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the bins and the
+            category weights
+        market_sources (Collection[str]): The names of the market sources
 
     Returns
         df (pd.DataFrame): Sampled questions
@@ -369,10 +371,10 @@ def llm_sample_questions(
     source = dfq["source"].iloc[0]
     random_state = _as_random_state(random_state)
 
-    if is_market_source(source):
+    if source in market_sources:
         # Use binning-based sampling for market questions
         return sample_market_questions(
-            dfq, n_single, forecast_datetime=forecast_datetime, random_state=random_state
+            dfq, n_single, forecast_datetime=forecast_datetime, cfg=cfg, random_state=random_state
         )
     else:
         # Use existing category-based sampling for data sources
