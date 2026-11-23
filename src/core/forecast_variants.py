@@ -1,4 +1,4 @@
-"""ForecastBench LLM forecast variant declarations."""
+"""The forecast variants: the prompt a model run is given, and the forecast file it fills."""
 
 from dataclasses import dataclass
 

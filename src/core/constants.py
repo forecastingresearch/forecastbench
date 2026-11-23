@@ -1,4 +1,4 @@
-"""Constants."""
+"""The values two components share and neither owns."""
 
 from datetime import datetime, timedelta
 
@@ -78,9 +78,4 @@ QUESTION_CATEGORIES = [
     "Security & Defense",
     "Sports",
     "Other",
-]
-
-
-PROMPT_TYPES = [
-    "zero_shot",
 ]

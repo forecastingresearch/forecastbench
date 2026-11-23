@@ -1,14 +1,100 @@
-"""Pandera DataFrame schemas for cross-module data contracts.
+"""The types every component shares: the enums, the pandera frame schemas, the records.
 
-Schemas with coerce=True are used as the type-casting step when reading data
+What crosses a stage boundary follows one rule. Bulk rows are frames with a named pandera schema.
+The small records with few instances and many fields are dataclasses, and a dataclass that carries
+rows carries them as a frame and validates it on construction.
+
+Frames with coerce=True are used as the type-casting step when reading data
 from disk: read loosely with pd.read_json, then call Schema.validate(df) to
 coerce columns to the declared types and catch structural problems early.
 """
 
-from __future__ import annotations
+from dataclasses import dataclass
+from datetime import date
+from enum import Enum, auto
 
+import pandas as pd
 import pandera.pandas as pa
 from pandera.typing import Series
+
+
+class SourceType(Enum):
+    """Whether a source is market-based or dataset-based."""
+
+    MARKET = auto()
+    DATASET = auto()
+
+
+class Audience(str, Enum):
+    """Who a question set is for. Used throughout sampling and writing."""
+
+    LLM = "llm"
+    HUMAN = "human"
+
+
+class OnFailure(Enum):
+    """What a failed step means for the steps of its benchmark that need it."""
+
+    BLOCK = auto()  # they skip tonight
+    CONTINUE = auto()  # they run anyway
+
+
+@dataclass(frozen=True)
+class NullifiedQuestion:
+    """A question that has been permanently nullified.
+
+    A nullified question will:
+    1. No longer have its resolution value fetched/updated.
+    2. No longer be sampled into question sets.
+    3. Be resolved to null in all resolution sets.
+    """
+
+    id: str
+    nullification_start_date: date  # nullification applies from this date onward
+
+
+@dataclass
+class SourceQuestionBank:
+    """One source's slice of the question bank.
+
+    Loaded by `adapters.gcs_storage.load_question_bank`, consumed by the resolve step
+    (`pipeline._resolution`).
+    dfr is ResolutionFrame for most sources, but ACLED uses a different
+    shape (validated at runtime by the source class).
+    """
+
+    dfq: pd.DataFrame  # QuestionFrame
+    dfr: pd.DataFrame  # ResolutionFrame or source-specific
+    hash_mapping: dict[str, dict] | None = None
+
+
+QuestionBank = dict[str, SourceQuestionBank]
+
+
+# Wikipedia's fetch() returns one DataFrame per page, keyed by id_root (columns vary per page).
+# Shared between WikipediaSource.fetch()/update() and the orchestration fetch IO.
+WikipediaFetchResult = dict[str, pd.DataFrame]
+
+
+@dataclass
+class UpdateResult:
+    """Return value of a source's update() method.
+
+    Validates contents on construction: dfq must be a valid QuestionFrame,
+    each resolution file must be a valid ResolutionFrame.
+    """
+
+    dfq: pd.DataFrame
+    resolution_files: dict[str, pd.DataFrame] | None = None
+    hash_mapping: dict[str, dict] | None = None
+
+    def __post_init__(self):
+        """Validate schema constraints."""
+        self.dfq = QuestionFrame.validate(self.dfq)
+        if self.resolution_files:
+            self.resolution_files = {
+                qid: ResolutionFrame.validate(df) for qid, df in self.resolution_files.items()
+            }
 
 
 class QuestionFrame(pa.DataFrameModel):

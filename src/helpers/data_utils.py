@@ -15,15 +15,6 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def print_error_info_handler(details):
-    """Print warning on backoff."""
-    print(
-        "Backing off {wait:0.1f} seconds after {tries} tries "
-        "calling function {target} with args {args} and kwargs "
-        "{kwargs}".format(**details)
-    )
-
-
 def generate_filenames(source):
     """
     Generate and return filenames based on the given source.
