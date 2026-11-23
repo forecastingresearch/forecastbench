@@ -9,9 +9,9 @@ from typing import Dict, List, Optional, Tuple
 
 from git import Actor, Repo
 
-from . import constants, keys, slack
+from adapters import keys, slack
+from core import constants
 
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 

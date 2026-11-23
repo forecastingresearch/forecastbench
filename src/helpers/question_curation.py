@@ -54,14 +54,6 @@ def get_num_days_since_original_forecast_due_date():
     return (dates.get_date_today() - constants.BENCHMARK_TOURNAMENT_START_DATE_DATETIME_DATE).days
 
 
-def is_today_question_set_publication_date():
-    """Return true if today is the day to publish the question set.
-
-    This is done every 2 weeks since the original benchamrk question set was published.
-    """
-    return get_num_days_since_original_forecast_due_date() % 14 == 0
-
-
 def is_today_question_curation_date():
     """Return true if today is the day to curate questions.
 

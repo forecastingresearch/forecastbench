@@ -4,6 +4,9 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self
 
+from .plugins import Cadence
+from .types import Output
+
 if TYPE_CHECKING:
     from .stage import Pipeline
 
@@ -20,3 +23,11 @@ class Benchmark(ABC):
     @abstractmethod
     def pipeline(self) -> Pipeline[Self]:
         """The benchmark's steps by name, each `Stage.run` a bound step method."""
+
+
+@dataclass(frozen=True)
+class PublicationConfig:
+    """What a forecasting benchmark releases, and when."""
+
+    published_outputs: set[Output]
+    is_publication_day: Cadence

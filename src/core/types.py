@@ -32,6 +32,17 @@ class Audience(str, Enum):
     HUMAN = "human"
 
 
+class Output(Enum):
+    """What a benchmark can release to the datasets repository."""
+
+    QUESTION_SETS = auto()
+    FORECAST_SETS = auto()
+    RESOLUTION_SETS = auto()
+    LEADERBOARDS = auto()
+    QUESTION_FIXED_EFFECTS = auto()
+    PARITY_DATES = auto()
+
+
 class OnFailure(Enum):
     """What a failed step means for the steps of its benchmark that need it."""
 
@@ -69,7 +80,6 @@ class SourceQuestionBank:
 
 
 QuestionBank = dict[str, SourceQuestionBank]
-
 
 # Wikipedia's fetch() returns one DataFrame per page, keyed by id_root (columns vary per page).
 # Shared between WikipediaSource.fetch()/update() and the orchestration fetch IO.
