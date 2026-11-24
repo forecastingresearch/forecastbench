@@ -11,6 +11,17 @@ BENCHMARK_NAME = "ForecastBench"
 # files unresolved and the leaderboards leave their processed files out.
 RETIRED_FORECASTERS = frozenset({(BENCHMARK_NAME, BENCHMARK_NAME, "Naive Forecaster")})
 
+# The fields a ForecastBench LLM run's identity carries besides its organization, model and model
+# organization, as the forecaster identities fill them in.
+LLM_IDENTITY_COLUMNS = (
+    "model_key",
+    "model_run_key",
+    "model_run_slug",
+    "forecast_variant_key",
+    "uses_freeze_values",
+    "uses_tools",
+)
+
 BENCHMARK_EMAIL = "forecastbench@forecastingresearch.org"
 BENCHMARK_URL = "https://www.forecastbench.org"
 BENCHMARK_USER_AGENT = f"{BENCHMARK_NAME}Bot/0.0 ({BENCHMARK_URL}; {BENCHMARK_EMAIL})"

@@ -2,17 +2,24 @@
 
 from datetime import date
 
-from core.benchmark import ForecasterConfig, PublicationConfig, QuestionSamplingConfig
+from core.benchmark import (
+    ForecasterConfig,
+    ForecastScoringConfig,
+    PublicationConfig,
+    QuestionSamplingConfig,
+)
 from core.types import Audience, Output, QuestionType, SourceType
 from pipeline.forecasting import ForecastingBenchmark
-from rules import cadences, samplers
+from rules import adjustments, cadences, samplers, scoring
 
 from ._forecasters import DUMMY_FORECASTERS
+from ._leaderboards import COMPARISON_FORECASTERS, HUMAN_BASELINES, PRELIMINARY, TOURNAMENT
 from ._model_runs import FB_MODEL_RUN_KEYS
 
 binary = ForecastingBenchmark(
     name="binary",
     models=FB_MODEL_RUN_KEYS,
+    leaderboards=[TOURNAMENT, PRELIMINARY],
     question_sampling=QuestionSamplingConfig(
         # Dropping a source here stops sampling it. Its published questions keep resolving.
         shares={
@@ -86,5 +93,16 @@ binary = ForecastingBenchmark(
     forecasters=ForecasterConfig(
         forecast_variants=["zero-shot-with-freeze-values"],
         dummy_forecasters=DUMMY_FORECASTERS,
+    ),
+    scoring=ForecastScoringConfig(
+        scoring_rules=[scoring.brier],
+        difficulty_adjustment=adjustments.two_way_fixed_effects(
+            estimated_without=COMPARISON_FORECASTERS,
+            market_effects_from="Imputed Forecaster",
+            max_model_age_days=365,
+        ),
+        comparison_forecasters=COMPARISON_FORECASTERS,
+        human_baselines=HUMAN_BASELINES,
+        n_bootstrap_replicates=1999,
     ),
 )

@@ -1,0 +1,12 @@
+# What the site decides about the leaderboard tables; the documents in assets/data say the rest.
+
+# The column of the team's name: a team whose name starts with "Anonymous" is hidden until asked for.
+anonymous_column: team
+# The rows tinted, the human baselines, by a column's text.
+highlight:
+  column: model
+  values:
+    - Superforecaster median forecast
+    - Public median forecast
+# On the Leaderboards page a search also matches this column's logo file names.
+search_logo_files_of: model_organization

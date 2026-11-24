@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 from threading import Lock
-from typing import Any, TextIO
+from typing import Any, TextIO, cast
 
 import pandas as pd
 import pandera.pandas as pa
@@ -40,6 +40,13 @@ from . import data_utils, env
 from .git_datasets_repository import latest_question_set_filename
 
 logger = logging.getLogger(__name__)
+
+# Where the public release holds a benchmark's question fixed effects and parity dates. The names
+# are those the files had when each leaderboard had a job of its own.
+QUESTION_FIXED_EFFECTS_PATH = (
+    "question-fixed-effects/question_fixed_effects.tournament_leaderboard.json"
+)
+PARITY_DATES_PATH = "simulated_llm_parity/parity_dates.tournament_leaderboard.json"
 
 # Where the workspace bucket holds the outcome of each step of each night, one JSON file per step.
 STEP_OUTCOMES_FOLDER = "step_outcomes"
@@ -398,6 +405,35 @@ class LLMCallTranscript:
 
 
 @dataclass(frozen=True)
+class LocalProcessedForecastFiles:
+    """`ProcessedForecastFiles` in a local folder: the bucket's mount, or its unpacked tarball."""
+
+    local_dir: str
+
+    def read_processed_forecast_file(self, filename: str) -> dict:
+        """Read `<local_dir>/<filename>` as `read_forecast_file` reads a forecast file.
+
+        Args:
+          filename (str): The file's name in the bucket, `<round>/<file>`
+
+        Raises:
+          FileNotFoundError: The folder holds no such file.
+          UnreadableForecastFileError: The file cannot be read; the message says why.
+        """
+        return read_forecast_file(filename=f"{self.local_dir}/{filename}")
+
+    def read_processed_baseline_forecast_file(self, round_name: str, model: str) -> dict:
+        """Read `<round>/<round>.ForecastBench.<model, lowercase, dashes for spaces>.json`.
+
+        Args:
+          round_name (str): The round's folder name
+          model (str): The forecaster, such as `Always 0.5`
+        """
+        basename = data_utils.get_forecast_filename(round_name, model)
+        return self.read_processed_forecast_file(f"{round_name}/{basename}")
+
+
+@dataclass(frozen=True)
 class GcsStorage:
     """`BenchmarkStorage` on today's buckets.
 
@@ -615,6 +651,84 @@ class GcsStorage:
             local_filename=local_filename,
             filename=filename,
         )
+
+    def read_processed_forecast_file_names(self, name: str) -> tuple[list[str], list[str]]:
+        """List the processed forecast sets bucket, from its mount when it has one.
+
+        Args:
+          name (str): The benchmark's name
+        """
+        files_and_rounds = get_valid_forecast_files_and_dates(
+            bucket=env.PROCESSED_FORECAST_SETS_BUCKET
+        )
+        return cast(tuple[list[str], list[str]], files_and_rounds)
+
+    def read_processed_forecast_files(self, name: str) -> LocalProcessedForecastFiles:
+        """Return the processed forecast sets bucket's mount, or its tarball fetched and unpacked now.
+
+        Under `RUNNING_LOCALLY` without a mount, the files are read from `/tmp/<bucket>`.
+
+        Args:
+          name (str): The benchmark's name
+        """
+        return LocalProcessedForecastFiles(
+            data_utils.get_local_file_dir(bucket=env.PROCESSED_FORECAST_SETS_BUCKET)
+        )
+
+    def _write_release(self, path: str, content: str) -> None:
+        """Write one file of the public release at its path in the bucket's mount.
+
+        Under `RUNNING_LOCALLY`, or when the bucket is not mounted, the path is under the working
+        directory.
+
+        Args:
+          path (str): The file's path in the bucket
+          content (str): The file, written as UTF-8 text as given
+        """
+        data_utils.write_file_to_bucket(
+            bucket=env.PUBLIC_RELEASE_BUCKET,
+            basename=posixpath.basename(path),
+            destination_folder=posixpath.dirname(path),
+            data=content,
+        )
+
+    def write_leaderboard(self, name: str, leaderboard: str, document: str) -> None:
+        """Write `leaderboards/json/leaderboard_<leaderboard>.json` in the public release.
+
+        Args:
+          name (str): The benchmark's name
+          leaderboard (str): The leaderboard, as its spec names it
+          document (str): The document as JSON, written as UTF-8 text as given
+        """
+        self._write_release(f"leaderboards/json/leaderboard_{leaderboard}.json", document)
+
+    def write_leaderboard_csv(self, name: str, leaderboard: str, table: str) -> None:
+        """Write `leaderboards/csv/leaderboard_<leaderboard>.csv` in the public release.
+
+        Args:
+          name (str): The benchmark's name
+          leaderboard (str): The leaderboard, as its spec names it
+          table (str): The CSV, written as UTF-8 text as given
+        """
+        self._write_release(f"leaderboards/csv/leaderboard_{leaderboard}.csv", table)
+
+    def write_question_fixed_effects(self, name: str, fixed_effects: str) -> None:
+        """Write the question fixed effects at their path in the public release.
+
+        Args:
+          name (str): The benchmark's name
+          fixed_effects (str): One record per question, written as UTF-8 text as given
+        """
+        self._write_release(QUESTION_FIXED_EFFECTS_PATH, fixed_effects)
+
+    def write_parity_dates(self, name: str, parity_dates: str) -> None:
+        """Write the parity dates at their path in the public release.
+
+        Args:
+          name (str): The benchmark's name
+          parity_dates (str): The dates, written as UTF-8 text as given
+        """
+        self._write_release(PARITY_DATES_PATH, parity_dates)
 
     def read_step_outcome(self, night: date, step: str) -> StepOutcome | None:
         """Return the outcome stored at `step_outcomes/<night>/<step>.json` in the workspace bucket.

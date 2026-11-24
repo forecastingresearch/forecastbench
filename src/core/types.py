@@ -9,9 +9,12 @@ from disk: read loosely with pd.read_json, then call Schema.validate(df) to
 coerce columns to the declared types and catch structural problems early.
 """
 
-from dataclasses import dataclass
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum, auto
+from typing import Any
 
 import pandas as pd
 import pandera.pandas as pa
@@ -58,6 +61,13 @@ class OnFailure(Enum):
 
     BLOCK = auto()  # they skip tonight
     CONTINUE = auto()  # they run anyway
+
+
+class QuestionSubset(Enum):
+    """The questions a leaderboard scores."""
+
+    ALL = auto()
+    DATASET_ONLY = auto()
 
 
 @dataclass(frozen=True)
@@ -219,6 +229,22 @@ def is_retired_forecaster(organization: object, model_organization: object, mode
     return any(
         (organization, model_organization, model) == retired for retired in RETIRED_FORECASTERS
     )
+
+
+def is_combo(row: object) -> bool:
+    """Tell whether a row, or its `id`, is a combination question's: its `id` is a tuple of two ids.
+
+    Args:
+      row (object): A row with an `id`, or an `id`, a string or a tuple
+
+    Raises:
+      ValueError: The row is neither.
+    """
+    if isinstance(row, pd.Series) and "id" in row.index:
+        return isinstance(row["id"], tuple)
+    elif isinstance(row, (str, tuple)):
+        return isinstance(row, tuple)
+    raise ValueError(f"Problem in `_is_combo` with {row}. Type not handled: {type(row)}")
 
 
 class ResolveReadyFrame(ExplodedQuestionSetFrame):
@@ -455,6 +481,111 @@ class QuestionSet:
         object.__setattr__(self, "human", QuestionSetFrame.validate(self.human))
 
 
+@dataclass(frozen=True)
+class ProcessedForecastSet:
+    """One forecaster's resolved forecasts on one round, as a leaderboard's filters see it.
+
+    A leaderboard asks its filters about a forecast set each time it has read more of it, so that
+    it reads nothing it will drop. What is not read yet is None, and a filter that judges it passes
+    the set for now.
+    """
+
+    round_name: str  # the round's folder, as the processed forecast sets name it
+    forecast_due_date: date
+    night: date  # the night the leaderboard is computed for
+    source_types: Mapping[str, SourceType]  # each source's type by name
+    # The resolved questions in the round's reference forecast set, by source type.
+    resolved_in_round: Mapping[SourceType, int] | None = None
+    # The set's organization, model organization and model, as the forecaster identities give
+    # them, and its `leaderboard_eligible` as stored.
+    fields: Mapping[str, Any] | None = None
+    # Its forecasts on single questions, one row per question and resolution date.
+    forecasts: Table | None = None
+
+
+@dataclass(frozen=True)
+class Column:
+    """How the website shows one column of a leaderboard. Copied into the leaderboard document.
+
+    `format` names how the website draws the column's fields: `integer`, `text`, `logo` (a name
+    and its logo file), `score_and_count`, `interval` (a lower and an upper bound) or
+    `significance` (a one-sided p-value). The document marks the column its spec ranks by.
+    """
+
+    key: str
+    label: str
+    fields: list[str]  # the row fields it combines, such as an interval's bounds
+    format: str | None = None
+    tooltip: str | None = None
+    lower_is_better: bool | None = None
+
+
+# The projected dates when LLMs match the superforecasters: by question subset, then by
+# leaderboard, the lower bound, the upper bound and the intersection, or None without one.
+type ParityDates = dict[str, dict[str, dict[str, str] | None]]
+
+
+@dataclass(frozen=True)
+class LeaderboardDocument:
+    """One leaderboard as the website reads it: its columns, and one row per forecaster."""
+
+    benchmark: str
+    name: str  # the leaderboard, its spec's name
+    ranking_column: str  # the key of the column the rows are ranked by
+    columns: list[Column]
+    # One row per forecaster, in the order shown; every value an int, a float, a str or None.
+    rows: list[dict[str, Any]]
+
+    def to_json(self, failed_rounds: list[str] | None = None) -> str:
+        """Return the document as JSON, in the key order of its fields.
+
+        Each float is written as the shortest text that reads back as the same number, so the
+        rows read back exactly. The rounds whose resolution failed on the night the document was
+        computed come last, under `failed_rounds`, when there are any.
+
+        Args:
+          failed_rounds (list[str] | None): The rounds, as their folders are named
+
+        Raises:
+          ValueError: A row holds a value that is not a number, such as NaN.
+        """
+        failed = {"failed_rounds": failed_rounds} if failed_rounds else {}
+        return json.dumps(
+            {
+                "benchmark": self.benchmark,
+                "leaderboard": self.name,
+                "columns": [
+                    {
+                        "key": column.key,
+                        "label": column.label,
+                        "format": column.format,
+                        "tooltip": column.tooltip,
+                        "lower_is_better": column.lower_is_better,
+                        "fields": column.fields,
+                        "ranking": column.key == self.ranking_column,
+                    }
+                    for column in self.columns
+                ],
+                "rows": self.rows,
+                **failed,
+            },
+            ensure_ascii=False,
+            indent=2,
+            allow_nan=False,
+        )
+
+
+@dataclass(frozen=True)
+class LeaderboardOutputs:
+    """What one computation of a benchmark's leaderboards produces."""
+
+    leaderboards: dict[str, LeaderboardDocument]  # by leaderboard name
+    question_fixed_effects: Table | None  # when the difficulty adjustment estimates them
+    parity_dates: ParityDates | None
+    # The rounds whose resolution failed on the night the leaderboards are computed for.
+    failed_rounds: list[str] = field(default_factory=list)
+
+
 class TaskStatus(Enum):
     """How one task of a step ended."""
 
@@ -480,3 +611,12 @@ class StepOutcome:
     night: date
     step: str  # the graph name, such as `binary.resolve_forecasts`
     tasks: list[TaskOutcome]  # in the order the tasks were launched
+
+    @property
+    def failed_keys(self) -> list[str]:
+        """The keys of the tasks that did not succeed, in launch order, leaving out keyless ones."""
+        return [
+            task.key
+            for task in self.tasks
+            if task.status is not TaskStatus.SUCCEEDED and task.key is not None
+        ]

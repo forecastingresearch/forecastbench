@@ -21,23 +21,18 @@ mkdir -p "$ASSETS_MNT/$SOTA_LLM_SUPER_DIR"
 SOTA_LLM_SUPER_SRC="$PUBLIC_RELEASE_MNT/simulated_llm_parity"
 cp -a "$SOTA_LLM_SUPER_SRC/parity_dates.tournament_leaderboard.json" "$ASSETS_MNT/$SOTA_LLM_SUPER_DIR/"
 
-# leaderboard .js files
-LEADERBOARD_DIR="assets/js"
-mkdir -p "$ASSETS_MNT/$LEADERBOARD_DIR"
-cp -a "$PUBLIC_RELEASE_MNT/leaderboards/js/." "$ASSETS_MNT/$LEADERBOARD_DIR/"
-
-# leaderboard anonymous logos
-ANON_LOGO_DIR="assets/images/org_logos"
-ANON_LOGO_SRC="$PUBLIC_RELEASE_MNT/anonymous_logos"
-if [ -d "$ANON_LOGO_SRC" ]; then
-  mkdir -p "$ASSETS_MNT/$ANON_LOGO_DIR"
-  cp -a "$ANON_LOGO_SRC/." "$ASSETS_MNT/$ANON_LOGO_DIR/"
-fi
-
-# leaderboard sota_graph_tournament.csv
-DATA_DIR="assets/data"
-mkdir -p "$ASSETS_MNT/$DATA_DIR"
-cp -a "$PUBLIC_RELEASE_MNT/leaderboards/csv/sota_graph_tournament.csv" "$ASSETS_MNT/$DATA_DIR/"
+# leaderboard documents, and the day each was written, which its table shows as its last update
+LEADERBOARD_SRC="$PUBLIC_RELEASE_MNT/leaderboards/json"
+LEADERBOARD_DIR="assets/data"
+LEADERBOARD_UPDATED="$ASSETS_MNT/_data/leaderboard_updated.yml"
+mkdir -p "$ASSETS_MNT/$LEADERBOARD_DIR" "$ASSETS_MNT/_data"
+: > "$LEADERBOARD_UPDATED"
+for document in "$LEADERBOARD_SRC"/leaderboard_*.json; do
+  cp -a "$document" "$ASSETS_MNT/$LEADERBOARD_DIR/"
+  name=$(basename "$document" .json)
+  day=$(date -u -r "$document" +%Y-%m-%d)
+  echo "${name#leaderboard_}: \"$day\"" >> "$LEADERBOARD_UPDATED"
+done
 
 # archived forecast sets
 FORECAST_SETS_MNT="$MOUNT_POINT/FORECAST_SETS_BUCKET"

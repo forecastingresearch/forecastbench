@@ -49,6 +49,37 @@ class Source(Protocol):
         """Flag the questions of dfq the source keeps out of new question sets, aligned with dfq."""
 
 
+class ProcessedForecastFiles(Protocol):
+    """A benchmark's processed forecast files, as its resolve step stored them, read one by one."""
+
+    def read_processed_forecast_file(self, filename: str) -> dict:
+        """Return one processed forecast file: its fields as stored, and its forecasts as `df`.
+
+        Args:
+          filename (str): The file's name, `<round>/<file>`, as
+            `BenchmarkStorage.read_processed_forecast_file_names` lists it
+
+        Raises:
+          FileNotFoundError: No file of that name is stored.
+          UnreadableForecastFileError: The file cannot be read; the message says why.
+        """
+
+    def read_processed_baseline_forecast_file(self, round_name: str, model: str) -> dict:
+        """Return the processed file of one of the benchmark's own forecasters for a round.
+
+        The file is named as the benchmark names its own forecasters' files, by the round and the
+        forecaster, and is read as `read_processed_forecast_file` reads one.
+
+        Args:
+          round_name (str): The round's folder name, its forecast due date, such as `2026-05-10`
+          model (str): The forecaster, such as `Always 0.5`
+
+        Raises:
+          FileNotFoundError: The round has no file of that forecaster.
+          UnreadableForecastFileError: The file cannot be read; the message says why.
+        """
+
+
 class BenchmarkStorage(Protocol):
     """What the benchmark stages read and write: the bank in, the benchmark's own sets out."""
 
@@ -151,6 +182,65 @@ class BenchmarkStorage(Protocol):
           name (str): The benchmark's name
           filename (str): The forecast file's name, as `read_forecast_file_names` returns it
           processed (dict): The processed forecast file, written as JSON in the key order given
+        """
+
+    def read_processed_forecast_file_names(self, name: str) -> tuple[list[str], list[str]]:
+        """Return the names of the benchmark's processed forecast files, and the rounds they are in.
+
+        A file is named `<round>/<file>`, in a folder named for its round's forecast due date. Only
+        JSON files are listed; a test run's file, and a file outside a round's folder, is left out.
+
+        Args:
+          name (str): The benchmark's name
+
+        Returns:
+          tuple[list[str], list[str]]: The files, sorted, and the rounds, sorted
+
+        Raises:
+          ValueError: A folder is not named for a date.
+        """
+
+    def read_processed_forecast_files(self, name: str) -> ProcessedForecastFiles:
+        """Return the benchmark's processed forecast files, to read one by one.
+
+        Where the files are not at hand, they are fetched now, all of them.
+
+        Args:
+          name (str): The benchmark's name
+        """
+
+    def write_leaderboard(self, name: str, leaderboard: str, document: str) -> None:
+        """Stage one leaderboard's document in the benchmark's public release, in place of the last.
+
+        Args:
+          name (str): The benchmark's name
+          leaderboard (str): The leaderboard, as its spec names it, such as `tournament`
+          document (str): The document as JSON, written as UTF-8 text as given
+        """
+
+    def write_leaderboard_csv(self, name: str, leaderboard: str, table: str) -> None:
+        """Stage one leaderboard as the CSV the datasets repository publishes, in place of the last.
+
+        Args:
+          name (str): The benchmark's name
+          leaderboard (str): The leaderboard, as its spec names it, such as `tournament`
+          table (str): The CSV, written as UTF-8 text as given
+        """
+
+    def write_question_fixed_effects(self, name: str, fixed_effects: str) -> None:
+        """Stage the benchmark's question fixed effects, as JSON records, in place of the last.
+
+        Args:
+          name (str): The benchmark's name
+          fixed_effects (str): One record per question, written as UTF-8 text as given
+        """
+
+    def write_parity_dates(self, name: str, parity_dates: str) -> None:
+        """Stage the benchmark's parity dates, as JSON, in place of the last.
+
+        Args:
+          name (str): The benchmark's name
+          parity_dates (str): The dates, written as UTF-8 text as given
         """
 
     def read_step_outcome(self, night: date, step: str) -> StepOutcome | None:
@@ -299,6 +389,31 @@ class ForecasterIdentities(Protocol):
 
         Raises:
           KeyError: The file is a ForecastBench LLM run the registry does not know.
+        """
+
+    def read_identity(self, identity: Mapping[str, Any]) -> dict[str, Any]:
+        """Return a copy of a file's identity, a ForecastBench LLM run's in its current form.
+
+        A ForecastBench LLM run gets its current `model` and `model_organization` and the fields
+        of `core.constants.LLM_IDENTITY_COLUMNS`, whether its file names it by its model run and
+        forecast variant or by a legacy display name. Any other identity is returned as given.
+
+        Args:
+          identity (Mapping[str, Any]): The file's `organization`, `model`, `model_organization`,
+            and, when it has them, `model_run_key` and `forecast_variant_key`
+
+        Raises:
+          KeyError: The file is a ForecastBench LLM run the registry does not know.
+        """
+
+    def read_release_date(self, model_run_key: str) -> date:
+        """Return the release date of the model a ForecastBench model run calls.
+
+        Args:
+          model_run_key (str): The model run's key
+
+        Raises:
+          KeyError: The registry does not know the model run.
         """
 
 

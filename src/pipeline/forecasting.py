@@ -3,7 +3,7 @@
 import logging
 import os
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 
 import numpy as np
@@ -12,6 +12,8 @@ import pandas as pd
 from core.benchmark import (
     Benchmark,
     ForecasterConfig,
+    ForecastLeaderboardSpec,
+    ForecastScoringConfig,
     PublicationConfig,
     QuestionSamplingConfig,
 )
@@ -82,6 +84,7 @@ class ForecastingBenchmark(Benchmark):
     question_sampling: QuestionSamplingConfig
     publication: PublicationConfig
     forecasters: ForecasterConfig
+    scoring: ForecastScoringConfig
 
     def required_question_types(self) -> dict[str, set[QuestionType]]:
         """Return the question types the benchmark samples from each source, by source name."""
@@ -489,6 +492,89 @@ class ForecastingBenchmark(Benchmark):
                     "forecasts": forecasts.reset_index(drop=True).to_dict(orient="records"),
                 },
             )
+
+    def compute_leaderboards(self, task: Task, deps: Deps) -> None:
+        """Compute the leaderboard `task.key` names, and stage its outputs.
+
+        The leaderboard is the spec of that name in `leaderboards`. Its forecast set filters are
+        asked about each round listed, about each round left once its Always 0.5 file is read
+        and its resolved questions counted, and about each file of a round kept as it is read.
+        The files kept are scored with `scoring.scoring_rules`, `scoring.difficulty_adjustment`
+        and the peer score, and bootstrapped `scoring.n_bootstrap_replicates` times, five on a
+        local run (`RUNNING_LOCALLY`); `NUM_CPUS` worker processes compute the replicates, which
+        `RANDOM_SEED`, for testing only, seeds. A leaderboard of every question also yields the
+        question fixed effects and the dates when LLMs are projected to match the
+        superforecasters. `write_leaderboards` stages those and the leaderboard's document, which
+        names the rounds whose resolve task failed on the night, as the step outcome of the night's
+        `<benchmark>.resolve_forecasts` records them, when any did; the leaderboard's CSV follows.
+        A person is told of each file that cannot be read, which is skipped, and of each question
+        type without a parity date. A retired forecaster's
+        processed files (`RETIRED_FORECASTERS`) are read and left out of every leaderboard.
+
+        Args:
+          task (Task): Its key names the leaderboard; its night dates the files and is the day the
+            rounds' age is counted from
+          deps (Deps): The storage the processed forecast files are read from and the release
+            files written to, the notifier, the forecaster identities, and each source's type
+
+        Raises:
+          ValueError: `task.key` names no leaderboard of the benchmark, or a ForecastBench model
+            is neither an external submission, a comparison model nor an LLM run with prompt
+            context, which the notifier is told first.
+          FileNotFoundError: A round the filters keep before its Always 0.5 file is read has none.
+          TypeError: A forecaster has no score of the ranking column, or no interval of a subset
+            because no bootstrap replicate holds it; nothing is staged.
+        """
+        # Imported when the step runs: the computation imports SciPy, which is slow to import, and
+        # every task of every step imports this module.
+        from ._leaderboard import (
+            LeaderboardRun,
+            compute_leaderboard,
+            leaderboard_csv,
+            log_leaderboard_made,
+        )
+
+        specs = {
+            spec.name: spec
+            for spec in self.leaderboards
+            if isinstance(spec, ForecastLeaderboardSpec)
+        }
+        if task.key not in specs:
+            raise ValueError(
+                f"`{self.name}` has no leaderboard {task.key!r}: it computes {list(specs)}."
+            )
+        # Only the jobs whose step reads the source types build them.
+        assert deps.source_types is not None
+        running_locally = bool(int(os.environ.get("RUNNING_LOCALLY", False)))
+        run = LeaderboardRun(
+            benchmark=self.name,
+            storage=deps.benchmark_storage,
+            notifier=deps.notifier,
+            identities=deps.forecaster_identities,
+            night=task.night,
+            # A local run bootstraps few replicates, to finish quickly.
+            n_replicates=5 if running_locally else self.scoring.n_bootstrap_replicates,
+            market_sources=[
+                name for name, kind in deps.source_types.items() if kind is SourceType.MARKET
+            ],
+            dataset_sources=[
+                name for name, kind in deps.source_types.items() if kind is SourceType.DATASET
+            ],
+            source_types=deps.source_types,
+            scoring=self.scoring,
+        )
+        spec = specs[task.key]
+        # No outcome, as when the task runs alone, means no round failed.
+        resolved = deps.benchmark_storage.read_step_outcome(
+            task.night, f"{self.name}.resolve_forecasts"
+        )
+        outputs, rounds = compute_leaderboard(run, spec)
+        failed_rounds = [] if resolved is None else resolved.failed_keys
+        self.write_leaderboards(deps, replace(outputs, failed_rounds=failed_rounds))
+        document = outputs.leaderboards[spec.name]
+        storage = deps.benchmark_storage
+        storage.write_leaderboard_csv(self.name, spec.name, leaderboard_csv(document))
+        log_leaderboard_made(spec.name, rounds)
 
 
 def is_too_young_to_resolve(round_name: str, night: date) -> bool:

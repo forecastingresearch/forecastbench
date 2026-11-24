@@ -19,12 +19,10 @@ from . import env
 logger = logging.getLogger(__name__)
 
 DATASETS_QUESTION_SETS_GIT_FOLDER = "datasets/question_sets"
-
 DATASETS_QUESTION_SETS_RAW_BASE_URL = (
     "https://raw.githubusercontent.com/forecastingresearch/forecastbench-datasets"
     f"/refs/heads/main/{DATASETS_QUESTION_SETS_GIT_FOLDER}"
 )
-
 QUESTION_SET_READ_TIMEOUT_SECONDS = 30
 
 
