@@ -1,11 +1,13 @@
 """Tests for DbnomicsSource: fetch and update logic."""
 
+import json
 from collections import Counter
-from datetime import date
+from datetime import UTC, date, datetime
 from unittest.mock import Mock, patch
 
 import pandas as pd
 import pytest
+import requests
 
 from helpers import constants
 from helpers import dbnomics as dbnomics_helper
@@ -34,6 +36,9 @@ _TEST_QUESTIONS = [
 ]
 _RAW_ID = "meteofrance/TEMPERATURE/celsius.07005.D"
 _SAFE_ID = "meteofrance_TEMPERATURE_celsius.07005.D"
+_ECB_ID = "ECB/CISS/D.U2.Z0Z.4F.EC.SS_FXN.CON"
+_ECB_KEY = _ECB_ID.removeprefix("ECB/").replace("/", ".")
+_ECB_QUESTION = next(row for row in DBNOMICS_QUESTIONS if row["id"] == _ECB_ID)
 
 
 def _empty_dfq():
@@ -218,6 +223,430 @@ class TestFetch:
                 RuntimeError, match="No DBnomics series returned usable observations"
             ):
                 dbnomics_source.fetch()
+
+
+# ---------------------------------------------------------------------------
+# ECB fallback
+# ---------------------------------------------------------------------------
+
+
+@patch("sources.dbnomics.DBNOMICS_QUESTIONS", [_ECB_QUESTION])
+class TestEcbFallback:
+    def test_yesterdays_zero_is_a_fresh_observation(self, dbnomics_source, freeze_today):
+        freeze_today(date(2026, 11, 24))
+        mirror = Mock(json=lambda: make_dbnomics_api_response([("2026-11-23", 0)], "ECB"))
+        with patch("sources.dbnomics.requests.get", side_effect=[mirror]):
+            fetched = dbnomics_source.fetch()
+        assert fetched.set_index("period")["value"].to_dict() == {"2026-11-23": 0}
+
+    @pytest.mark.parametrize("mirror_state", ["two days old", "all missing", "empty", "timeout"])
+    def test_publisher_replaces_the_full_series(self, dbnomics_source, freeze_today, mirror_state):
+        freeze_today(date(2026, 11, 24))
+        mirror_rows = {
+            "two days old": [("2026-11-21", 1), ("2026-11-22", 2), ("2026-11-23", "NA")],
+            "all missing": [("2026-11-23", "NA")],
+        }
+        published = {"2026-10-22": 4.5, "2026-11-21": 1.5, "2026-11-22": 2.5, "2026-11-23": 0.0}
+
+        def get(url, params, **kwargs):
+            if url.endswith(_ECB_ID):
+                if mirror_state == "timeout":
+                    raise requests.Timeout()
+                if mirror_state == "empty":
+                    return Mock(json=lambda: {"series": {"docs": []}})
+                return Mock(
+                    json=lambda: make_dbnomics_api_response(
+                        mirror_rows[mirror_state],
+                        "ECB",
+                        "Mirror dataset",
+                        "Full mirror series name",
+                    )
+                )
+            assert url.endswith("/CISS/" + _ECB_ID.split("/")[-1])
+            rows = [
+                f"{_ECB_KEY},{day},{value}"
+                for day, value in published.items()
+                if params["startPeriod"] <= day <= params["endPeriod"]
+            ]
+            return Mock(status_code=200, text="KEY,TIME_PERIOD,OBS_VALUE\n" + "\n".join(rows))
+
+        with patch("sources.dbnomics.requests.get", side_effect=get):
+            fetched = dbnomics_source.fetch()
+        safe_id = _ECB_ID.replace("/", "_")
+        assert set(fetched["id"]) == {safe_id}
+        assert fetched.set_index("period")["value"].to_dict() == published
+        result = dbnomics_source.update(_empty_dfq(), fetched)
+        assert result.dfq["id"].tolist() == [safe_id]
+        assert float(result.dfq.iloc[0]["freeze_datetime_value"]) == 0.0
+        if mirror_state in mirror_rows:
+            assert "Mirror dataset - Full mirror series name" in result.dfq.iloc[0]["background"]
+        history = result.resolution_files[safe_id].set_index("date")["value"]
+        assert float(history.at["2026-11-22"]) == 2.5
+
+    @pytest.mark.parametrize("key,day", [(_ECB_KEY, "2026-11-18"), ("CISS.other", "2026-11-23")])
+    def test_publisher_must_supply_the_requested_series_and_not_regress(
+        self, dbnomics_source, freeze_today, key, day
+    ):
+        freeze_today(date(2026, 11, 24))
+        mirror = Mock(json=lambda: make_dbnomics_api_response([("2026-11-22", 2.0)], "ECB"))
+        publisher = Mock(status_code=200, text=f"KEY,TIME_PERIOD,OBS_VALUE\n{key},{day},30")
+        with (
+            patch(
+                "sources.dbnomics.requests.get",
+                side_effect=[mirror, publisher, publisher, publisher],
+            ),
+            patch("time.sleep"),
+        ):
+            fetched = dbnomics_source.fetch()
+        assert fetched.set_index("period")["value"].to_dict() == {"2026-11-22": 2.0}
+
+    @pytest.mark.parametrize(
+        "unusable",
+        [
+            None,
+            (204, ""),
+            (200, "KEY,TIME_PERIOD,OBS_VALUE\n"),
+            (200, "KEY,TIME_PERIOD,OBS_VALUE\nCISS.other,2026-11-23,7"),
+            (200, f"KEY,TIME_PERIOD,OBS_VALUE\n{_ECB_KEY},2026-11-24,7"),
+            (200, f"KEY,TIME_PERIOD,OBS_VALUE\n{_ECB_KEY},2026-11-23,"),
+        ],
+        ids=[
+            "partial-history",
+            "empty",
+            "header-only",
+            "wrong-series",
+            "outside-window",
+            "missing-value",
+        ],
+    )
+    @pytest.mark.parametrize("recovers", [True, False])
+    def test_unusable_ecb_response_retries_without_losing_known_values(
+        self, dbnomics_source, freeze_today, recovers, unusable
+    ):
+        freeze_today(date(2026, 11, 24))
+        history = {"2026-11-19": 0.0, "2026-11-20": 2.0}
+        mirror = Mock(json=lambda: make_dbnomics_api_response(list(history.items()), "ECB"))
+        header = "KEY,TIME_PERIOD,OBS_VALUE\n"
+        newest = f"{_ECB_KEY},2026-11-23,3.5\n"
+        partial = Mock(status_code=200, text=header + newest)
+        # The second response spans the whole window but still omits an observation.
+        with_gap = Mock(status_code=200, text=header + f"{_ECB_KEY},2026-11-19,0\n" + newest)
+        complete = Mock(status_code=200, text=with_gap.text + f"{_ECB_KEY},2026-11-20,2.5\n")
+        if unusable is not None:
+            status, body = unusable
+            partial = with_gap = Mock(status_code=status, text=body)
+        with (
+            patch(
+                "sources.dbnomics.requests.get",
+                side_effect=[mirror, partial, with_gap, complete if recovers else partial],
+            ) as request,
+            patch("time.sleep"),
+        ):
+            fetched = dbnomics_source.fetch()
+        assert request.call_count == 4  # One DBnomics request and three ECB attempts.
+        expected = {**history, "2026-11-20": 2.5, "2026-11-23": 3.5} if recovers else history
+        assert fetched.set_index("period")["value"].to_dict() == expected
+
+    @pytest.mark.parametrize(
+        "status,retry_after", [(429, "120"), (503, "Sun, 29 Nov 2026 00:02:00 GMT")]
+    )
+    def test_publisher_waits_until_retry_after(
+        self, dbnomics_source, freeze_today, monkeypatch, status, retry_after
+    ):
+        freeze_today(date(2026, 11, 24))
+        now = datetime(2026, 11, 29, tzinfo=UTC).timestamp()
+        elapsed = 0.0
+        request_times = []
+        limited = requests.Response()
+        limited.status_code = status
+        limited.headers["Retry-After"] = retry_after
+
+        def sleep(seconds: float) -> None:
+            nonlocal elapsed
+            elapsed += seconds
+
+        def get(url: str, **kwargs) -> requests.Response | Mock:
+            if url.endswith(_ECB_ID):
+                return Mock(json=lambda: make_dbnomics_api_response([], "ECB"))
+            request_times.append(elapsed)
+            if len(request_times) == 1:
+                return limited
+            return Mock(
+                status_code=200,
+                text=f"KEY,TIME_PERIOD,OBS_VALUE\n{_ECB_KEY},2026-11-20,6\n{_ECB_KEY},2026-11-23,7",
+            )
+
+        monkeypatch.setattr("time.time", lambda: now + elapsed)
+        monkeypatch.setattr("sources.dbnomics.time", Mock(monotonic=lambda: elapsed, sleep=sleep))
+        monkeypatch.setattr("time.sleep", sleep)
+        monkeypatch.setattr("sources.dbnomics.requests.get", get)
+        assert dbnomics_source.fetch()["value"].tolist() == [6.0, 7.0]
+        assert len(request_times) == 2
+        assert request_times[1] - request_times[0] >= 120
+
+    def test_both_feeds_store_the_same_precision(self, freeze_today, local_bucket):
+        from orchestration.func_dbnomics_fetch.main import driver as fetch
+
+        freeze_today(date(2026, 11, 24))
+        value = "0.010856566137866619"
+        fresh = Mock(json=lambda: make_dbnomics_api_response([("2026-11-23", float(value))], "ECB"))
+        empty = Mock(json=lambda: {"series": {"docs": []}})
+        publisher = Mock(
+            status_code=200,
+            text=f"KEY,TIME_PERIOD,OBS_VALUE\n{_ECB_KEY},2026-11-20,0\n{_ECB_KEY},2026-11-23,{value}",
+        )
+        path = local_bucket.question_bank_dir() / "dbnomics_fetch.jsonl"
+        with patch("sources.dbnomics.requests.get", side_effect=[fresh, empty, publisher]):
+            fetch(None)
+            mirror = json.loads(path.read_text(encoding="utf-8"))["value"]
+            fetch(None)
+        records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        assert (
+            next(r["value"] for r in records if r["period"] == "2026-11-23")
+            == mirror
+            == float(value)
+        )
+
+    @pytest.mark.parametrize("status", [404, 503])
+    def test_ecb_outage_keeps_missing_values_reported_by_dbnomics(
+        self, dbnomics_source, freeze_today, status
+    ):
+        freeze_today(date(2026, 11, 24))
+        mirror = Mock(json=lambda: make_dbnomics_api_response([("2026-11-20", "NA")], "ECB"))
+        unavailable = requests.Response()
+        unavailable.status_code = status
+        with (
+            patch("sources.dbnomics.requests.get", side_effect=[mirror] + [unavailable] * 3),
+            patch("time.sleep"),
+        ):
+            fetched = dbnomics_source.fetch()
+        assert fetched.set_index("period")["value"].to_dict() == {"2026-11-20": "NA"}
+
+
+@pytest.mark.parametrize(
+    "raw_days",
+    [(18, 19, 20), (18, 19, 20, 21), (18, 20), ()],
+    ids=["carried-value", "repeated-observation", "gap-in-raw-history", "resolution-only"],
+)
+def test_ecb_only_dates_extend_saved_resolution_history(
+    dbnomics_source, local_bucket, freeze_today, monkeypatch, raw_days
+):
+    from orchestration.func_dbnomics_fetch.main import driver as fetch
+    from orchestration.func_dbnomics_update.main import driver as update
+
+    freeze_today(date(2026, 11, 24))
+    monkeypatch.setattr("sources.dbnomics.DBNOMICS_QUESTIONS", [_ECB_QUESTION])
+    safe_id = _ECB_ID.replace("/", "_")
+    history = [
+        {"id": safe_id, "date": f"2026-11-{day}", "value": str(value)}
+        for day, value in [(18, 0.0), (19, 1.5), (20, 2.0)]
+    ]
+    if 21 in raw_days:
+        history.append({"id": safe_id, "date": "2026-11-21", "value": "2.0"})
+    local_bucket.seed_resolution_file("dbnomics", safe_id, history)
+    raw_periods = {f"2026-11-{day}" for day in raw_days}
+    if raw_days:
+        records = [
+            {"id": safe_id, "period": r["date"], "value": float(r["value"])}
+            for r in history
+            if r["date"] in raw_periods
+        ]
+        local_bucket.seed_fetch("dbnomics", make_dbnomics_fetch_df(records).to_dict("records"))
+    local_bucket.seed_questions("dbnomics", make_question_df([{"id": safe_id}]).to_dict("records"))
+    publisher = Mock(
+        status_code=200,
+        text=f"KEY,TIME_PERIOD,OBS_VALUE\n{_ECB_KEY},2026-11-22,3\n{_ECB_KEY},2026-11-23,4",
+    )
+    with patch("sources.dbnomics.requests.get", side_effect=[requests.Timeout(), publisher]):
+        fetch(None)
+        update(None)
+
+    saved = local_bucket.read_resolution_file("dbnomics", safe_id)
+    expected = {
+        "2026-11-18": 0.0,
+        "2026-11-19": 1.5,
+        "2026-11-20": 2.0,
+        "2026-11-21": 2.0,
+        "2026-11-22": 3.0,
+        "2026-11-23": 4.0,
+    }
+    assert saved.set_index("date", verify_integrity=True)["value"].to_dict() == expected
+    if raw_days:
+        fetched = local_bucket.read_fetch("dbnomics").set_index("period", verify_integrity=True)
+        assert fetched["value"].to_dict() == {
+            day: expected[day] for day in raw_periods | {"2026-11-22", "2026-11-23"}
+        }
+    saved["date"] = pd.to_datetime(saved["date"])
+    forecast = make_forecast_df(
+        [
+            {
+                "id": safe_id,
+                "source": "dbnomics",
+                "forecast_due_date": "2026-11-19",
+                "resolution_date": "2026-11-23",
+            }
+        ]
+    )
+    resolved, _ = dbnomics_source.resolve(
+        forecast,
+        local_bucket.read_questions("dbnomics"),
+        saved,
+        forecast_due_date=date(2026, 11, 19),
+    )
+    assert resolved.iloc[0]["resolved_to"] == 1
+
+    # The following night the ECB revises one old date and omits the rest again.
+    freeze_today(date(2026, 11, 25))
+    publisher.text = f"KEY,TIME_PERIOD,OBS_VALUE\n{_ECB_KEY},2026-11-20,7\n{_ECB_KEY},2026-11-24,5"
+    with patch("sources.dbnomics.requests.get", side_effect=[requests.Timeout(), publisher]):
+        fetch(None)
+        update(None)
+    following = local_bucket.read_resolution_file("dbnomics", safe_id)
+    # The revision carries into Nov 21 only when the old raw data establishes it was a gap.
+    assert following.set_index("date", verify_integrity=True)["value"].to_dict() == {
+        **expected,
+        "2026-11-20": 7.0,
+        "2026-11-21": 7.0 if raw_days and 21 not in raw_days else 2.0,
+        "2026-11-24": 5.0,
+    }
+
+
+@patch("sources.dbnomics.DBNOMICS_QUESTIONS", [_ECB_QUESTION])
+def test_saved_carries_do_not_survive_a_stale_ecb_response(local_bucket, freeze_today):
+    from orchestration.func_dbnomics_fetch.main import driver as fetch
+    from orchestration.func_dbnomics_update.main import driver as update
+
+    freeze_today(date(2026, 11, 24))
+    safe_id = _ECB_ID.replace("/", "_")
+    local_bucket.seed_questions("dbnomics", make_question_df([{"id": safe_id}]).to_dict("records"))
+    local_bucket.seed_resolution_file(
+        "dbnomics",
+        safe_id,
+        [{"id": safe_id, "date": f"2026-11-{day}", "value": "2.0"} for day in range(11, 23)],
+    )
+    publisher = Mock(
+        status_code=200,
+        text=f"KEY,TIME_PERIOD,OBS_VALUE\n{_ECB_KEY},2026-11-10,1\n{_ECB_KEY},2026-11-11,2",
+    )
+    with (
+        patch("sources.dbnomics.requests.get", side_effect=[requests.Timeout(), publisher]),
+        patch("orchestration.func_dbnomics_update.main._alert_stale_series"),
+    ):
+        fetch(None)
+        update(None)
+    values = local_bucket.read_resolution_file("dbnomics", safe_id).set_index("date")["value"]
+    assert float(values.at["2026-11-11"]) == 2.0
+    assert values.loc["2026-11-12":].eq("N/A").all()
+
+
+@pytest.mark.parametrize(
+    "mirror_times_out,recovers",
+    [(True, False), (False, False), (True, True)],
+    ids=["timeout", "only-missing-values", "complete-on-third-attempt"],
+)
+def test_single_ecb_observation_without_a_usable_mirror(
+    local_bucket, freeze_today, monkeypatch, mirror_times_out, recovers
+):
+    from orchestration.func_dbnomics_fetch.main import driver as fetch
+    from orchestration.func_dbnomics_update.main import driver as update
+
+    freeze_today(date(2026, 11, 24))
+    monkeypatch.setattr("sources.dbnomics.DBNOMICS_QUESTIONS", [_ECB_QUESTION, *_TEST_QUESTIONS])
+    monkeypatch.setattr("orchestration.func_dbnomics_update.main._alert_stale_series", Mock())
+    safe_id = _ECB_ID.replace("/", "_")
+    history = [{"id": safe_id, "date": f"2026-11-{day}", "value": str(day)} for day in (18, 19, 20)]
+    local_bucket.seed_resolution_file("dbnomics", safe_id, history)
+    previous = local_bucket.read_resolution_file("dbnomics", safe_id)
+    local_bucket.seed_questions("dbnomics", make_question_df([{"id": safe_id}]).to_dict("records"))
+    newest = f"{_ECB_KEY},2026-11-23,4"
+    partial = newest if mirror_times_out else f"{_ECB_KEY},2026-11-20,\n{newest}"
+    full = [f"{_ECB_KEY},{r['date']},{r['value']}" for r in history] + [newest]
+    responses = iter([partial, partial, "\n".join(full) if recovers else partial])
+
+    def get(url: str, **kwargs) -> Mock:
+        if url.endswith(_RAW_ID):
+            return Mock(json=lambda: make_dbnomics_api_response([("2026-11-23", 5.0)]))
+        if url.endswith(_ECB_ID):
+            if mirror_times_out:
+                raise requests.Timeout()
+            return Mock(json=lambda: make_dbnomics_api_response([("2026-11-20", "NA")], "ECB"))
+        return Mock(status_code=200, text=f"KEY,TIME_PERIOD,OBS_VALUE\n{next(responses)}")
+
+    with patch("sources.dbnomics.requests.get", side_effect=get), patch("time.sleep"):
+        fetch(None)
+        update(None)
+
+    saved = local_bucket.read_resolution_file("dbnomics", safe_id)
+    questions = local_bucket.read_questions("dbnomics").set_index("id")
+    assert not questions.at[_SAFE_ID, "resolved"]
+    if recovers:
+        values = saved.set_index("date")["value"]
+        assert values.loc[previous["date"]].tolist() == previous["value"].tolist()
+        assert values.at["2026-11-23"] == 4
+        assert not questions.at[safe_id, "resolved"]
+    else:
+        pd.testing.assert_frame_equal(saved, previous)
+        assert questions.at[safe_id, "resolved"]
+
+
+@pytest.mark.parametrize("exchange_rate_recovers", [True, False], ids=["partial", "total"])
+def test_publisher_outage_retries_then_keeps_tonights_mirror_and_continues(
+    dbnomics_source, freeze_today, local_bucket, exchange_rate_recovers
+):
+    from orchestration.func_dbnomics_fetch.main import driver as fetch
+
+    freeze_today(date(2026, 11, 24))
+    safe_id = _ECB_ID.replace("/", "_")
+    other = next(row for row in DBNOMICS_QUESTIONS if row["id"] == "ECB/EXR/D.USD.EUR.SP00.A")
+    other_safe_id = other["id"].replace("/", "_")
+    local_bucket.seed_fetch(
+        "dbnomics",
+        make_dbnomics_fetch_df([{"id": safe_id, "period": "2026-11-20", "value": 3.0}]).to_dict(
+            "records"
+        ),
+    )
+    publisher_calls = Counter()
+    unavailable = requests.Response()
+    unavailable.status_code = 503
+
+    def get(url, **kwargs):
+        if "api.db.nomics.world" in url:
+            provider = "meteofrance" if url.endswith(_RAW_ID) else "ECB"
+            return Mock(json=lambda: make_dbnomics_api_response([("2026-11-14", 1.0)], provider))
+        publisher_calls[url] += 1
+        if url.endswith("/" + _ECB_ID.removeprefix("ECB/")):
+            return unavailable
+        assert url.endswith("/EXR/D.USD.EUR.SP00.A")
+        if publisher_calls[url] == 1:
+            raise requests.Timeout()
+        if not exchange_rate_recovers:
+            return unavailable
+        return Mock(
+            status_code=200,
+            text=(
+                "KEY,TIME_PERIOD,OBS_VALUE\nEXR.D.USD.EUR.SP00.A,2026-11-14,1.0\n"
+                "EXR.D.USD.EUR.SP00.A,2026-11-23,2.0"
+            ),
+        )
+
+    with (
+        patch("sources.dbnomics.DBNOMICS_QUESTIONS", [_ECB_QUESTION, other, *_TEST_QUESTIONS]),
+        patch("sources.dbnomics.requests.get", side_effect=get),
+        patch("time.sleep"),
+    ):
+        fetch(None)
+        saved = local_bucket.read_fetch("dbnomics")
+        expected = {
+            (safe_id, "2026-11-14"): 1.0,
+            (other_safe_id, "2026-11-14"): 1.0,
+            (_SAFE_ID, "2026-11-14"): 1.0,
+        }
+        if exchange_rate_recovers:
+            expected[(other_safe_id, "2026-11-23")] = 2.0
+        assert saved.set_index(["id", "period"])["value"].to_dict() == expected
+        assert sorted(publisher_calls.values()) == ([2, 3] if exchange_rate_recovers else [3, 3])
+        result = dbnomics_source.update(_empty_dfq(), saved)
+        assert set(result.dfq["id"]) == {safe_id, other_safe_id, _SAFE_ID}
 
 
 # ---------------------------------------------------------------------------
@@ -518,20 +947,26 @@ class TestFreshnessAlert:
         with patch.object(main, "import_module", side_effect=RuntimeError("Slack unavailable")):
             main._alert_stale_series(["series: no fetched observations"])
 
-    def test_driver_uploads_before_alerting(self):
+    def test_driver_uploads_before_alerting(self, local_bucket, freeze_today, monkeypatch):
         from orchestration.func_dbnomics_update import main
 
-        events = []
-        source = Mock()
-        source.freshness_warnings = ["series: no fetched observations"]
-        source.update.return_value = Mock(dfq=_empty_dfq(), resolution_files={})
-        with (
-            patch.object(main, "DbnomicsSource", return_value=source),
-            patch.object(main.data_utils, "get_data_from_cloud_storage", return_value=(None, None)),
-            patch.object(
-                main.data_utils, "upload_questions", side_effect=lambda *a: events.append("upload")
-            ),
-            patch.object(main, "_alert_stale_series", side_effect=lambda w: events.append(w)),
-        ):
+        freeze_today(date(2026, 11, 24))
+        monkeypatch.setattr("sources.dbnomics.DBNOMICS_QUESTIONS", _TEST_QUESTIONS)
+        local_bucket.seed_questions(
+            "dbnomics", make_question_df([{"id": _SAFE_ID}]).to_dict("records")
+        )
+        local_bucket.seed_fetch(
+            "dbnomics",
+            make_dbnomics_fetch_df(
+                [{"id": _SAFE_ID, "period": "2026-11-01", "value": 3.0}]
+            ).to_dict("records"),
+        )
+
+        def check_published(warnings: list[str]) -> None:
+            assert warnings
+            assert local_bucket.read_questions("dbnomics").iloc[0]["resolved"]
+            assert not local_bucket.read_resolution_file("dbnomics", _SAFE_ID).empty
+
+        with patch.object(main, "_alert_stale_series", side_effect=check_published) as alert:
             main.driver(None)
-        assert events == ["upload", source.freshness_warnings]
+        alert.assert_called_once()

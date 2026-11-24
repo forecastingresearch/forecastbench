@@ -3,26 +3,24 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 from helpers import decorator
-from orchestration import _source_io
+from orchestration import _dbnomics_io
 from sources.dbnomics import DbnomicsSource
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-SOURCE = "dbnomics"
-
 
 @decorator.log_runtime
 def driver(_: Any) -> None:
-    """Fetch DBnomics data and upload to question bank."""
-    source = DbnomicsSource()
-
-    dff = source.fetch()
-
-    _source_io.write_fetch_output(SOURCE, dff)
+    """Fetch DBnomics data and upload to the question bank."""
+    started = datetime.now(UTC).isoformat(timespec="microseconds")
+    current = DbnomicsSource().fetch()
+    with _dbnomics_io.publication():
+        _dbnomics_io.publish_fetch(current, _dbnomics_io.FetchState.load(), started)
     logger.info("Done.")
 
 

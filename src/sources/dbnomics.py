@@ -3,14 +3,22 @@
 from __future__ import annotations
 
 import logging
-from datetime import date
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
+from functools import partial
+from io import StringIO
+from threading import Lock
 from typing import Any, ClassVar
 
 import backoff
+import numpy as np
 import pandas as pd
 import pandera.pandas as pa
 import requests
 from pandera.typing import DataFrame
+from urllib3.exceptions import InvalidHeader
+from urllib3.util import Retry
 
 from _fb_types import UpdateResult
 from _schemas import DbnomicsFetchFrame, QuestionFrame, ResolutionFrame
@@ -35,6 +43,7 @@ _OBSERVATIONS_WITHOUT_DATA = 10
 
 # Allow a weekly observation plus three days for publication/ingestion delays.
 MAX_OBSERVATION_AGE_DAYS = 10
+_ECB_MAX_ATTEMPTS = 3
 
 _QUESTION_TEMPLATES = {
     "meteofrance": (
@@ -102,6 +111,8 @@ def _create_ecb_questions(series: list[dict[str, str]]) -> list[dict]:
         questions.append(
             {
                 "id": item["id"],
+                "dataset_name": item["dataset_name"],
+                "series_name": item["question_subject"],
                 "question_text": question_text,
                 "freeze_datetime_value_explanation": explanation,
                 "fill_missing_dates": True,
@@ -115,6 +126,10 @@ DBNOMICS_QUESTIONS = _create_meteofrance_questions(METEOFRANCE_STATIONS) + _crea
 )
 
 
+class _UnconfirmedEcbObservation(ValueError):
+    """The ECB returned just one usable observation and the mirror supplied no history."""
+
+
 class DbnomicsSource(DatasetSource):
     """DBnomics economic data source."""
 
@@ -125,6 +140,8 @@ class DbnomicsSource(DatasetSource):
         """Initialize the source and its per-update freshness warnings."""
         super().__init__()
         self.freshness_warnings: list[str] = []
+        self._ecb_retry_at = 0.0
+        self._ecb_retry_lock = Lock()
 
     # ------------------------------------------------------------------
     # Public: fetch
@@ -139,10 +156,18 @@ class DbnomicsSource(DatasetSource):
         logger.info("Downloading DBnomics data.")
 
         frames = []
+        ecb_questions = []
         for row in DBNOMICS_QUESTIONS:
+            if row["id"].startswith("ECB/"):
+                ecb_questions.append(row)
+                continue
             new_rows = self._call_endpoint(id=row["id"], today=today)
             if new_rows is not None:
                 frames.append(new_rows)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = pool.map(partial(self._fetch_ecb_question, today=today), ecb_questions)
+            frames.extend(frame for frame in results if frame is not None)
 
         if not frames:
             raise RuntimeError("No DBnomics series returned usable observations.")
@@ -160,6 +185,9 @@ class DbnomicsSource(DatasetSource):
         self,
         dfq: DataFrame[QuestionFrame],
         dff: DataFrame[DbnomicsFetchFrame],
+        *,
+        saved_ecb: dict[str, pd.DataFrame] | None = None,
+        only_ids: set[str] | None = None,
         **kwargs: Any,
     ) -> UpdateResult:
         """Process fetched data into updated questions and resolution files.
@@ -167,6 +195,8 @@ class DbnomicsSource(DatasetSource):
         Args:
             dfq (DataFrame[QuestionFrame]): Existing questions.
             dff (DataFrame[DbnomicsFetchFrame]): Freshly fetched data.
+            saved_ecb (dict | None): Saved daily resolutions for ECB-only series with gaps.
+            only_ids (set | None): On retry, process only series deferred from this fetch.
         """
         # Reproduce the legacy FETCH_COLUMN_DTYPE read: id/period/value are strings. Without this
         # the value column would be inferred as floats and resolution files would store JSON
@@ -182,6 +212,8 @@ class DbnomicsSource(DatasetSource):
         new_series = None
         for row in DBNOMICS_QUESTIONS:
             id = row["id"].replace("/", "_")
+            if only_ids is not None and id not in only_ids:
+                continue
             df_series = dff[dff["id"] == id]
             if df_series.empty:
                 warning = f"{row['id']}: no fetched observations"
@@ -192,8 +224,15 @@ class DbnomicsSource(DatasetSource):
 
             df_series = df_series.sort_values("period")
 
+            values = df_series[["id", "period", "value"]]
+            calendar = values
+            if saved_ecb and id in saved_ecb:
+                bound = df_series["ecb_history_before"].dropna()
+                values, calendar = self._restore_ecb_history(
+                    values, saved_ecb[id], bound.loc[bound.ne("")].iloc[0], yesterday
+                )
             fill_through = yesterday if row["fill_missing_dates"] else None
-            resolution_files[id] = self._build_resolution_df(df_series, fill_through=fill_through)
+            resolution_files[id] = self._build_resolution_df(calendar, fill_through=fill_through)
 
             provider_name = df_series["provider_name"].iloc[0]
             dataset_name = df_series["dataset_name"].iloc[0]
@@ -205,9 +244,9 @@ class DbnomicsSource(DatasetSource):
                 f"at {url}."
             )
             freeze_datetime_value_explanation = row["freeze_datetime_value_explanation"]
-            series_values = df_series["value"]
+            series_values = values["value"]
 
-            valid_periods = df_series.loc[series_values != "NA", "period"]
+            valid_periods = values.loc[series_values != "NA", "period"]
             latest = date.fromisoformat(valid_periods.iloc[-1]) if not valid_periods.empty else None
             if latest is None or (today - latest).days > MAX_OBSERVATION_AGE_DAYS:
                 # Clear the stale tail, including values carried forward by earlier updates.
@@ -280,13 +319,115 @@ class DbnomicsSource(DatasetSource):
     # Private: API calls
     # ------------------------------------------------------------------
 
+    def _fetch_ecb_question(self, row: dict, today: date) -> pd.DataFrame | None:
+        """Use the publisher's full series when the mirror has no observation from yesterday."""
+        try:
+            mirror = self._call_endpoint(id=row["id"], today=today)
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError) as exc:
+            logger.warning(f"Unusable DBnomics series {row['id']}: {exc}")
+            mirror = None
+        observed_dates: set[date] = set()
+        if mirror is not None:
+            mirror = mirror.fillna(
+                {"dataset_name": row["dataset_name"], "series_name": row["series_name"]}
+            )
+            observed_dates = set(mirror.loc[mirror["value"].ne("NA"), "period"])
+            if observed_dates and max(observed_dates) >= today - timedelta(days=1):
+                return mirror
+            row = {
+                **row,
+                "dataset_name": mirror["dataset_name"].iat[0],
+                "series_name": mirror["series_name"].iat[0],
+            }
+
+        try:
+            publisher = self._fetch_ecb_series(row, today, observed_dates)
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning(f"ECB fallback failed for {row['id']}: {exc}")
+            return None if isinstance(exc, _UnconfirmedEcbObservation) else mirror
+        if publisher is not None and not observed_dates:
+            # Mark this series once. Prior dates may survive only in its saved resolution file.
+            first_observation = publisher.index[publisher["value"].ne("NA")][0]
+            publisher.at[first_observation, "ecb_history_before"] = today.isoformat()
+        return publisher if publisher is not None else mirror
+
+    @backoff.on_exception(
+        backoff.expo, (requests.RequestException, ValueError), max_tries=_ECB_MAX_ATTEMPTS
+    )
+    def _fetch_ecb_series(
+        self, row: dict, today: date, observed_dates: set[date]
+    ) -> pd.DataFrame | None:
+        """Fetch one exact ECB series for ForecastBench's retained observation window."""
+        _, dataset, key = row["id"].split("/")
+        start = constants.QUESTION_BANK_DATA_STORAGE_START_DATE
+        # A server-requested pause applies to both workers, including the next series.
+        while True:
+            with self._ecb_retry_lock:
+                remaining = self._ecb_retry_at - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(remaining)
+        response = requests.get(
+            f"https://data-api.ecb.europa.eu/service/data/{dataset}/{key}",
+            params={
+                "startPeriod": start.isoformat(),
+                "endPeriod": (today - timedelta(days=1)).isoformat(),
+                "format": "csvdata",
+                "detail": "dataonly",
+            },
+            timeout=(3, 10),
+        )
+        if response.status_code >= 400 and (retry_after := response.headers.get("Retry-After")):
+            try:
+                delay = Retry().parse_retry_after(retry_after)
+            except InvalidHeader:
+                logger.warning(f"Ignoring invalid ECB Retry-After header: {retry_after!r}")
+            else:
+                with self._ecb_retry_lock:
+                    self._ecb_retry_at = max(self._ecb_retry_at, time.monotonic() + delay)
+        if 400 <= response.status_code < 500 and response.status_code not in (408, 429):
+            logger.info(f"No ECB data for {row['id']} (HTTP {response.status_code})")
+            return None
+        response.raise_for_status()
+        data = pd.read_csv(
+            StringIO(response.text), usecols=["KEY", "TIME_PERIOD", "OBS_VALUE"], dtype=str
+        )
+        data = data.loc[data["KEY"] == f"{dataset}.{key}"].copy()
+        data["period"] = pd.to_datetime(data["TIME_PERIOD"], format="%Y-%m-%d").dt.date
+        data = data.loc[data["period"].between(start, today, inclusive="left")]
+        if data["period"].duplicated().any():
+            raise ValueError("duplicate observation dates")
+        # Match DBnomics' ECB converter, which parses the source string with float().
+        values = data["OBS_VALUE"].map(float)
+        publisher_dates = set(data.loc[values.notna(), "period"])
+        if not publisher_dates:
+            raise ValueError("no usable observations for the requested ECB series and date range")
+        if np.isinf(values).any():
+            raise ValueError("non-finite ECB observation")
+        if not observed_dates and len(publisher_dates) == 1:
+            raise _UnconfirmedEcbObservation(
+                "only one ECB observation and no usable DBnomics history"
+            )
+        if missing := observed_dates - publisher_dates:
+            raise ValueError(f"ECB response lacks values for {len(missing)} DBnomics dates")
+        return pd.DataFrame(
+            {
+                "id": row["id"].replace("/", "_"),
+                "period": data["period"],
+                "value": values.astype(object).where(values.notna(), "NA"),
+                "provider_name": _PROVIDER_NAMES["ECB"],
+                "dataset_name": row["dataset_name"],
+                "series_name": row["series_name"],
+            }
+        )
+
     @backoff.on_exception(
         backoff.expo,
         requests.exceptions.RequestException,
         max_time=300,
         on_backoff=data_utils.print_error_info_handler,
     )
-    def _call_endpoint(self, id: str, today) -> pd.DataFrame | None:
+    def _call_endpoint(self, id: str, today: date) -> pd.DataFrame | None:
         """Fetch a single DBnomics series and return its observation rows (or None if empty).
 
         Args:
@@ -298,12 +439,29 @@ class DbnomicsSource(DatasetSource):
         # metadata=0 omits large provider and dataset metadata objects that would otherwise bloat
         # every response; the series document still contains the compact labels used below.
         params = {"observations": 1, "metadata": 0}
-        response = requests.get(url=endpoint, params=params, timeout=(10, 60))
-        if not response.ok:
-            logger.error("Request to DBnomics API endpoint failed.")
+        is_ecb = id.startswith("ECB/")
+        try:
+            response = requests.get(url=endpoint, params=params, timeout=(10, 60))
             response.raise_for_status()
-        data = response.json()
+            data = response.json()
+        except requests.RequestException as exc:
+            if is_ecb:
+                logger.warning(f"DBnomics request failed for {id}, trying the ECB: {exc}")
+                return None
+            if isinstance(exc, requests.HTTPError):
+                logger.error("Request to DBnomics API endpoint failed.")
+            raise
         docs = data.get("series", {}).get("docs", [{}])[0]
+        if is_ecb:
+            _, dataset, key = id.split("/")
+            if (
+                docs.get("provider_code") != "ECB"
+                or docs.get("dataset_code", dataset) != dataset
+                or docs.get("series_code", key) != key
+                or not isinstance(docs.get("period"), list)
+                or not isinstance(docs.get("value"), list)
+            ):
+                return None
         id_safe = id.replace("/", "_")
         df = pd.DataFrame(
             {
@@ -316,16 +474,47 @@ class DbnomicsSource(DatasetSource):
             }
         )
         df["period"] = pd.to_datetime(df["period"]).dt.date
+        if is_ecb:
+            numeric = pd.to_numeric(df["value"], errors="coerce")
+            df["value"] = df["value"].where(np.isfinite(numeric), "NA")
         # Filter to record start date and beyond.
         df = df[
             (df["period"] >= constants.QUESTION_BANK_DATA_STORAGE_START_DATE)
             & (df["period"] < today)
         ].reset_index(drop=True)
+        if is_ecb and df["period"].duplicated().any():
+            raise ValueError("duplicate DBnomics observation dates")
         return df if not df.empty else None
 
     # ------------------------------------------------------------------
     # Private: resolution dataframe building
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _restore_ecb_history(
+        observations: pd.DataFrame, saved: pd.DataFrame, raw_before: str, yesterday: date
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Recover observation dates and retain settled daily values from before raw coverage."""
+        saved = saved.rename(columns={"date": "period"}).sort_values("period")
+        saved = saved.loc[
+            saved["period"].between(
+                constants.QUESTION_BANK_DATA_STORAGE_START_DATE.isoformat(), yesterday.isoformat()
+            )
+        ]
+        reported = observations.loc[observations["value"].ne("NA"), "period"]
+        numeric = saved["value"].replace("N/A", np.nan).astype(float)
+        # A change proves an observation occurred. Equal daily values can be weekend carries.
+        changed = numeric.notna() & numeric.ne(numeric.shift())
+        missing = ~saved["period"].isin(reported)
+        restored = pd.concat([saved.loc[missing & changed], observations])
+        restored = restored.drop_duplicates("period").sort_values("period")
+        # Beyond the last evidenced observation, only the normal freshness rule can extend a value.
+        # Within legacy history, equal observations and carries can be indistinguishable.
+        settled = saved.loc[missing & saved["period"].lt(raw_before)]
+        settled = settled.loc[settled["value"].ne("N/A") | settled["period"].lt(reported.min())]
+        settled = settled.replace({"value": {"N/A": "NA"}})
+        calendar = pd.concat([settled, restored]).drop_duplicates("period").sort_values("period")
+        return restored, calendar
 
     @staticmethod
     def _build_resolution_df(

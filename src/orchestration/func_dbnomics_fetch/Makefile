@@ -6,6 +6,7 @@ all :
 
 UPLOAD_DIR = upload
 ROOT_DIR ?= $(abspath ../../..)/
+ORCHESTRATION_EXTRA_PACKAGES := orchestration/_dbnomics_io.py
 include $(ROOT_DIR)orchestration_upload.mk
 
 include $(ROOT_DIR)deploy_config.mk
