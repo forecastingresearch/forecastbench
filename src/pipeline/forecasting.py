@@ -15,6 +15,7 @@ from core.benchmark import (
     PublicationConfig,
     QuestionSamplingConfig,
 )
+from core.constants import BENCHMARK_NAME
 from core.forecast_variants import active_forecast_variants
 from core.protocols import Deps
 from core.run_mode import RunMode
@@ -28,8 +29,10 @@ from core.types import (
     TaskStatus,
     UnreadableForecastFileError,
     is_retired_forecaster,
+    make_columns_hashable,
 )
 
+from ._baseline_forecasting import forecast_rows
 from ._candidates import prepare_candidates
 from ._llm_forecasting import output
 from ._llm_forecasting.question_set import (
@@ -426,6 +429,66 @@ class ForecastingBenchmark(Benchmark):
             f"Wrote and uploaded {len(written_files)} LLM forecast files: "
             f"{'; '.join(written_files)}"
         )
+
+    def run_baseline_forecasts(self, task: Task, deps: Deps) -> None:
+        """Store one forecast file per dummy forecaster on the LLM question set due `task.night`.
+
+        The set is read from the datasets repository as published. Each of
+        `forecasters.dummy_forecasters`, in order, forecasts every row of the set at once: one row
+        per market question and one per resolution date of any other question, ordered by source
+        and resolution date with the rows of the dataset sources last, in the order
+        `deps.source_types` gives them. Its file carries its name as the `model`. A no-op when the
+        benchmark names no dummy forecaster.
+
+        Args:
+          task (Task): Its night is the forecast due date of the set
+          deps (Deps): The repository the set is read from, the storage the files go to, and each
+            source's type
+
+        Raises:
+          ValueError: The set read does not name itself `<night>-llm.json`, due the night; no file
+            is written.
+        """
+        if not self.forecasters.dummy_forecasters:
+            return
+        # Only the jobs whose step reads the source types build them.
+        assert deps.source_types is not None
+        dataset_sources = [
+            name for name, kind in deps.source_types.items() if kind is SourceType.DATASET
+        ]
+        market_sources = [
+            name for name, kind in deps.source_types.items() if kind is SourceType.MARKET
+        ]
+        forecast_due_date = task.night.isoformat()
+        question_set = f"{forecast_due_date}-llm.json"
+
+        logger.info("Creating dummy forecasts.")
+        published = deps.datasets_repository.read_question_set_json(self.name, question_set)
+        declared = (published.get("question_set"), published.get("forecast_due_date"))
+        if declared != (question_set, forecast_due_date):
+            raise ValueError(
+                f"The step read {question_set}, which names itself {declared[0]}, due "
+                f"{declared[1]}; it forecasts {question_set}, due {forecast_due_date}."
+            )
+        rows = forecast_rows(
+            make_columns_hashable(pd.DataFrame(published["questions"])),
+            market_sources,
+            dataset_sources,
+        )
+        for model, forecaster in self.forecasters.dummy_forecasters.items():
+            forecasts = rows.copy()
+            forecasts["forecast"] = forecaster(forecasts)
+            deps.benchmark_storage.write_baseline_forecast_file(
+                self.name,
+                {
+                    "organization": BENCHMARK_NAME,
+                    "model_organization": BENCHMARK_NAME,
+                    "question_set": question_set,
+                    "forecast_due_date": forecast_due_date,
+                    "model": model,
+                    "forecasts": forecasts.reset_index(drop=True).to_dict(orient="records"),
+                },
+            )
 
 
 def is_too_young_to_resolve(round_name: str, night: date) -> bool:

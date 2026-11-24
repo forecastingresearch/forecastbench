@@ -1,11 +1,12 @@
 """`Benchmark`, the leaderboard specs, and the configs of the forecasting benchmarks."""
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Self
 
 from .plugins import (
     Cadence,
+    DummyForecaster,
     Sampler,
 )
 from .types import (
@@ -81,3 +82,6 @@ class ForecasterConfig:
     """What forecasts on a forecasting benchmark's question sets, beside its `models`."""
 
     forecast_variants: list[str]  # the prompt and output variants to run
+    # Functions that forecast without looking at the question, by the name of the forecaster, which
+    # its forecast file carries as its `model`.
+    dummy_forecasters: dict[str, DummyForecaster] = field(default_factory=dict)

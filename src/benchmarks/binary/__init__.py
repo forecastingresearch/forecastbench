@@ -7,6 +7,7 @@ from core.types import Audience, Output, QuestionType, SourceType
 from pipeline.forecasting import ForecastingBenchmark
 from rules import cadences, samplers
 
+from ._forecasters import DUMMY_FORECASTERS
 from ._model_runs import FB_MODEL_RUN_KEYS
 
 binary = ForecastingBenchmark(
@@ -82,5 +83,8 @@ binary = ForecastingBenchmark(
         # Every 14 days from the first forecast due date of the tournament.
         is_publication_day=cadences.every_n_days(14, start=date(2024, 7, 21)),
     ),
-    forecasters=ForecasterConfig(forecast_variants=["zero-shot-with-freeze-values"]),
+    forecasters=ForecasterConfig(
+        forecast_variants=["zero-shot-with-freeze-values"],
+        dummy_forecasters=DUMMY_FORECASTERS,
+    ),
 )

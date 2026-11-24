@@ -185,6 +185,19 @@ class BenchmarkStorage(Protocol):
           str: Where the run keeps its own copy of the file, for its log
         """
 
+    def write_baseline_forecast_file(self, name: str, forecast_file: dict) -> None:
+        """Store one of the benchmark's own baseline forecast files, in place of any of its name.
+
+        The file is named for its `forecast_due_date` and its `model`, as the forecast sets name a
+        file of the benchmark's own forecasters, such as
+        `2026-05-10/2026-05-10.ForecastBench.always-0.5.json`.
+
+        Args:
+          name (str): The benchmark's name
+          forecast_file (dict): The forecast file, written as JSON in the key order given, with
+            its `forecast_due_date`, its `model` and its `forecasts`
+        """
+
     def write_empty_llm_call_transcript(self, name: str, transcript: str) -> str:
         """Start the transcript of one model run's LLM calls, with no call in it.
 

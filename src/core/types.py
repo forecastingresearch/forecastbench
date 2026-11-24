@@ -432,6 +432,10 @@ type Table = pd.DataFrame
 # out; a source whose questions are all ineligible keeps an empty frame.
 type Candidates = dict[SourceType, dict[str, pd.DataFrame]]
 
+# One forecast on one question: a probability, for a binary question or one direction of a
+# combination.
+type Forecast = float
+
 
 @dataclass(frozen=True)
 class QuestionSet:

@@ -685,6 +685,32 @@ class GcsStorage:
         )
         return str(local_filename)
 
+    def write_baseline_forecast_file(self, name: str, forecast_file: dict) -> None:
+        """Write the file to `<local_dir>/<file>` and upload it to the forecast sets bucket.
+
+        The file is written as JSON with an indent of four, ASCII, with no final newline. Under
+        `RUNNING_LOCALLY` it is written and not uploaded.
+
+        Args:
+          name (str): The benchmark's name
+          forecast_file (dict): The forecast file, with its `forecast_due_date`, its `model` and
+            its `forecasts`
+        """
+        forecast_due_date = forecast_file["forecast_due_date"]
+        forecast_filename = data_utils.get_forecast_filename(
+            forecast_due_date, forecast_file["model"]
+        )
+        local_filename = f"{self.local_dir}/{forecast_filename}"
+        with open(local_filename, "w") as f:
+            f.write(json.dumps(forecast_file, indent=4))
+
+        if not env.RUNNING_LOCALLY:
+            gcp.storage.upload(
+                bucket_name=env.FORECAST_SETS_BUCKET,
+                local_filename=local_filename,
+                filename=f"{forecast_due_date}/{forecast_filename}",
+            )
+
     def write_empty_llm_call_transcript(self, name: str, transcript: str) -> str:
         """Start `<local_dir>/<file stem>.llm-calls.md` and `.llm-calls.jsonl`, with no call.
 
