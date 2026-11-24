@@ -4,8 +4,16 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self
 
-from .plugins import Cadence, Sampler
-from .types import Audience, Output, QuestionType, SourceType
+from .plugins import (
+    Cadence,
+    Sampler,
+)
+from .types import (
+    Audience,
+    Output,
+    QuestionType,
+    SourceType,
+)
 
 if TYPE_CHECKING:
     from .stage import Pipeline
@@ -66,3 +74,10 @@ class PublicationConfig:
 
     published_outputs: set[Output]
     is_publication_day: Cadence
+
+
+@dataclass(frozen=True)
+class ForecasterConfig:
+    """What forecasts on a forecasting benchmark's question sets, beside its `models`."""
+
+    forecast_variants: list[str]  # the prompt and output variants to run

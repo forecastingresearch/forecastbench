@@ -4,7 +4,7 @@ import ast
 import re
 from typing import Any
 
-from llm_forecaster import prompts
+from . import prompts
 
 _PROBABILITY_TOKEN = r"(?:\*)?(\d*\.?\d+)(?:\*)?"
 _PROBABILITY_PATTERN = re.compile(_PROBABILITY_TOKEN)

@@ -76,6 +76,9 @@ def _read_published_question_set_json(filename: str) -> dict:
 def read_question_set_json(filename: str, run_locally: bool = False) -> dict:
     """Download/read question set JSON and return the raw parsed object.
 
+    A function, not a method of `GitDatasetsRepository`: the smoke test reads a set through it
+    too, a local file with `run_locally`.
+
     Args:
         filename: Published dataset repo question-set filename or local path to the JSON.
         run_locally: If True, read from local path instead of downloading.
@@ -90,20 +93,6 @@ def read_question_set_json(filename: str, run_locally: bool = False) -> dict:
         raise ValueError(f"Could not download/load question set {filename}")
 
     return data
-
-
-def download_and_read_question_set_file(filename: str, run_locally: bool = False) -> pd.DataFrame:
-    """Read question set JSON and return questions as DataFrame.
-
-    Args:
-        filename: Published dataset repo question-set filename or local path to the JSON.
-        run_locally: If True, read from local path instead of the published dataset repo.
-    """
-    data = read_question_set_json(filename, run_locally=run_locally)
-    questions = data.get("questions")
-    df = pd.DataFrame(questions)
-    df = make_columns_hashable(df)
-    return df
 
 
 @dataclass(frozen=True)
@@ -160,6 +149,15 @@ class GitDatasetsRepository:
             mirrors=mirrors,
         )
 
+    def read_question_set_json(self, name: str, question_set: str) -> dict:
+        """Return a question set as its raw file on GitHub holds it.
+
+        Args:
+          name (str): The benchmark's name
+          question_set (str): The question set file's name, such as `2026-10-25-llm.json`
+        """
+        return read_question_set_json(question_set)
+
     def read_question_set(self, name: str, question_set: str) -> pd.DataFrame:
         """Return the questions of a question set from the repository's raw files on GitHub.
 
@@ -167,4 +165,5 @@ class GitDatasetsRepository:
           name (str): The benchmark's name
           question_set (str): The question set file's name, such as `2026-10-25-llm.json`
         """
-        return download_and_read_question_set_file(question_set)
+        data = read_question_set_json(question_set)
+        return make_columns_hashable(pd.DataFrame(data.get("questions")))

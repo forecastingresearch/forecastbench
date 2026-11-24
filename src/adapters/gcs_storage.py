@@ -6,10 +6,12 @@ import os
 import posixpath
 import re
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import TextIO
+from threading import Lock
+from typing import Any, TextIO
 
 import pandas as pd
 import pandera.pandas as pa
@@ -306,6 +308,95 @@ def read_forecast_file(filename: str, f: TextIO | None = None) -> dict:
     return data
 
 
+def write_json_file(local_filename: str | os.PathLike, data: Any) -> None:
+    """Write JSON data to a local file."""
+    path = Path(local_filename)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{json.dumps(data, indent=4)}\n", encoding="utf-8")
+
+
+class LLMCallTranscript:
+    """Write LLM prompts and responses to a Markdown and a JSON Lines transcript file."""
+
+    def __init__(self, local_filename: str | Path) -> None:
+        """Create a fresh transcript file for this runner invocation."""
+        self.base_filename = Path(local_filename)
+        self.markdown_filename = Path(f"{self.base_filename}.llm-calls.md")
+        self.jsonl_filename = Path(f"{self.base_filename}.llm-calls.jsonl")
+        self._write_text_file(self.markdown_filename, "# LLM Call Transcript\n")
+        self._write_text_file(self.jsonl_filename, "")
+        self._lock = Lock()
+        self._next_call_index = 1
+
+    @staticmethod
+    def _write_text_file(local_filename: str | Path, text: str) -> None:
+        path = Path(local_filename)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    @staticmethod
+    def _append_text_file(local_filename: str | Path, text: str) -> None:
+        path = Path(local_filename)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(text)
+
+    @staticmethod
+    def _fenced_text(value: str | None) -> str:
+        """Return text in a Markdown fence without escaping prompt newlines."""
+        if value is None:
+            value = ""
+        fence = "```"
+        while fence in value:
+            fence += "`"
+        return f"{fence}text\n{value}\n{fence}"
+
+    def record(self, call: Mapping[str, Any]) -> None:
+        """Append one completed LLM call to the transcript."""
+        with self._lock:
+            call_index = self._next_call_index
+            self._next_call_index += 1
+            section = [
+                "",
+                f"## Call {call_index}: {call['role']} ({call['variant']})",
+                "",
+                f"- Provider: {call['provider']}",
+                f"- Model run key: {call['model_run_key']}",
+                f"- Model run slug: {call['model_run_slug']}",
+                f"- Provider model ID: {call['provider_model_id']}",
+                f"- Question Source: {call['question_source']}",
+                f"- Question ID: {call['question_id']}",
+                f"- Question URL: {call['question_url']}",
+                f"- Variant: {call['variant']}",
+                f"- Expected forecasts: {call['expected_forecasts']}",
+                "",
+                "### Prompt",
+                "",
+                self._fenced_text(call["prompt"]),
+                "",
+                "### Response",
+                "",
+                self._fenced_text(call["response"]),
+            ]
+            if call["error"] is not None:
+                section.extend(
+                    [
+                        "",
+                        "### Error",
+                        "",
+                        self._fenced_text(call["error"]),
+                    ]
+                )
+
+            record = {"call_index": call_index, **call}
+
+            self._append_text_file(self.markdown_filename, "\n".join(section) + "\n")
+            self._append_text_file(
+                self.jsonl_filename,
+                f"{json.dumps(record, ensure_ascii=False)}\n",
+            )
+
+
 @dataclass(frozen=True)
 class GcsStorage:
     """`BenchmarkStorage` on today's buckets.
@@ -317,6 +408,8 @@ class GcsStorage:
     local_dir: str | os.PathLike
     # Where each bucket's files are read, by bucket name: its mount, or its unpacked tarball.
     _local_dirs: dict[str, str] = field(default_factory=dict, init=False, repr=False)
+    # The transcripts started, by name.
+    _transcripts: dict[str, LLMCallTranscript] = field(default_factory=dict, init=False, repr=False)
 
     def read_shared_metadata(self) -> DataFrame[MetadataFrame]:
         """Return the question bank's `question_metadata.jsonl`, through `/tmp`."""
@@ -555,3 +648,95 @@ class GcsStorage:
                 for task in stored["tasks"]
             ],
         )
+
+    def forecast_file_exists(self, name: str, filename: str) -> bool:
+        """Whether the forecast sets bucket holds the file.
+
+        Args:
+          name (str): The benchmark's name
+          filename (str): The file's name in the bucket, `<due date>/<file>`
+        """
+        return gcp.storage.file_exists(bucket_name=env.FORECAST_SETS_BUCKET, filename=filename)
+
+    def write_forecast_file(self, name: str, filename: str, forecast_file: dict) -> str:
+        """Write the file to `<local_dir>/<file>`, log it, and upload it to the forecast sets bucket.
+
+        The record names the variant, the rows and the local file, and comes before the upload,
+        so a run whose upload fails has logged the file it wrote.
+
+        Args:
+          name (str): The benchmark's name
+          filename (str): The file's name in the bucket, `<due date>/<file>`
+          forecast_file (dict): The forecast file, written as JSON with an indent of four
+
+        Returns:
+          str: The local file
+        """
+        local_filename = Path(self.local_dir) / posixpath.basename(filename)
+        write_json_file(local_filename, forecast_file)
+        logger.info(
+            f"Wrote LLM forecast file variant={forecast_file['forecast_variant_key']} "
+            f"rows={len(forecast_file['forecasts'])} forecast_file={local_filename}"
+        )
+        gcp.storage.upload(
+            bucket_name=env.FORECAST_SETS_BUCKET,
+            local_filename=str(local_filename),
+            filename=filename,
+        )
+        return str(local_filename)
+
+    def write_empty_llm_call_transcript(self, name: str, transcript: str) -> str:
+        """Start `<local_dir>/<file stem>.llm-calls.md` and `.llm-calls.jsonl`, with no call.
+
+        Args:
+          name (str): The benchmark's name
+          transcript (str): The transcript's name, `<due date>/<run mode>/<file stem>`
+
+        Returns:
+          str: The local Markdown file
+        """
+        local_filename = Path(self.local_dir) / posixpath.basename(transcript)
+        self._transcripts[transcript] = LLMCallTranscript(local_filename)
+        return str(self._transcripts[transcript].markdown_filename)
+
+    def upsert_llm_call(self, name: str, transcript: str, call: Mapping[str, Any]) -> None:
+        """Append the call to both local files of the transcript.
+
+        Args:
+          name (str): The benchmark's name
+          transcript (str): The transcript's name
+          call (Mapping[str, Any]): The call, as `BenchmarkStorage.upsert_llm_call` lists it
+        """
+        self._transcripts[transcript].record(call)
+
+    def write_llm_call_transcript(self, name: str, transcript: str) -> None:
+        """Upload each local file of the transcript to the transcripts bucket, under its name.
+
+        A local file that does not exist is skipped. An upload that fails is logged, without the
+        transcript's contents, and the next file is uploaded all the same.
+
+        Args:
+          name (str): The benchmark's name
+          transcript (str): The transcript's name, `<due date>/<run mode>/<file stem>`
+        """
+        local_base = Path(self.local_dir) / posixpath.basename(transcript)
+        for suffix in (".llm-calls.md", ".llm-calls.jsonl"):
+            local_filename = Path(f"{local_base}{suffix}")
+            destination = f"{transcript}{suffix}"
+            if not local_filename.exists():
+                continue
+            try:
+                gcp.storage.upload(
+                    bucket_name=env.FORECAST_SETS_TRANSCRIPTS_BUCKET,
+                    local_filename=str(local_filename),
+                    filename=destination,
+                )
+            except Exception:
+                logger.exception(
+                    f"Failed to upload LLM call transcript file={local_filename} "
+                    f"destination={destination}. "
+                    "Transcript contents were not logged."
+                )
+                continue
+
+            logger.info(f"Uploaded LLM call transcript file={destination}")

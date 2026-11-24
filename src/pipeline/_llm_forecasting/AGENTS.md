@@ -1,9 +1,11 @@
 # LLM Forecaster Package
 
-This package owns ForecastBench LLM forecast generation.
+This package makes the forecasts of `binary`'s `run_llm_forecasts` step, in
+`src/pipeline/forecasting.py`. The forecast variants are in `src/core/forecast_variants.py`, and
+the provider calls go through `src/adapters/fri_utils_llm.py`.
 
-- `FB_MODEL_RUN_KEYS` in `fb_model_runs.py` lists models runs that will forecast on the next
-  weekly round.
+- `FB_MODEL_RUN_KEYS` in `src/benchmarks/binary/_model_runs.py` lists models runs that will
+  forecast on the next weekly round. It is `binary.models`.
 - Select model runs for `FB_MODEL_RUN_KEYS` from `utils.llm.model_runs` by `model_run_key`.
   Do not declare local `ModelRun` registries here.
 - After you change `FB_MODEL_RUN_KEYS` or the `utils` pin, redeploy resolve and the leaderboards
@@ -15,4 +17,4 @@ This package owns ForecastBench LLM forecast generation.
 - OK any non-default runtime options with a human.
 - Treat LLM forecasting prompts, parsing/extraction behavior, and output schema as explicit
   contracts. Update tests and docs when intentionally changing them.
-- Keep Cloud Run entrypoints thin; put behavior in `src/llm_forecaster`.
+- Keep Cloud Run entrypoints thin; put behavior in the step and `src/pipeline/_llm_forecasting/`.

@@ -1,1 +1,0 @@
-"""ForecastBench LLM forecaster package."""

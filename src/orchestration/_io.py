@@ -6,11 +6,9 @@ All GCS, filesystem, git, and Slack interactions live here.
 from __future__ import annotations
 
 import fnmatch
-import json
 import logging
 import os
 from pathlib import Path
-from typing import Any
 
 import pandera.pandas as pa
 from _schemas import MetadataFrame
@@ -23,10 +21,7 @@ from adapters.gcs_storage import (
 from adapters.gcs_storage import load_question_bank as load_question_bank
 from adapters.gcs_storage import load_question_metadata as load_question_metadata
 
-# The question set readers live with the repository they read; the jobs read them through `_io`.
-from adapters.git_datasets_repository import (
-    download_and_read_question_set_file as download_and_read_question_set_file,
-)
+# The question set reader lives with the repository it reads; the smoke test reads it through `_io`.
 from adapters.git_datasets_repository import (
     latest_question_set_filename,
     read_question_set_json,
@@ -169,13 +164,6 @@ def push_datasets_to_git() -> None:
         logger.info(f"Pushed {len(files)} dataset files to git in a single commit.")
 
 
-def write_json_file(local_filename: str | os.PathLike, data: Any) -> None:
-    """Write JSON data to a local file."""
-    path = Path(local_filename)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"{json.dumps(data, indent=4)}\n", encoding="utf-8")
-
-
 def write_text_file(local_filename: str | os.PathLike, text: str) -> None:
     """Write text to a local file."""
     path = Path(local_filename)
@@ -189,28 +177,6 @@ def append_text_file(local_filename: str | os.PathLike, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
         f.write(text)
-
-
-def write_forecast_file(local_filename: str | os.PathLike, data: dict) -> None:
-    """Write a forecast JSON file."""
-    write_json_file(local_filename, data)
-
-
-def forecast_file_exists(filename: str) -> bool:
-    """Return whether a forecast file already exists in the forecast-sets bucket."""
-    return gcp.storage.file_exists(
-        bucket_name=env.FORECAST_SETS_BUCKET,
-        filename=filename,
-    )
-
-
-def upload_forecast_file(local_filename: str | os.PathLike, filename: str) -> None:
-    """Upload a local forecast file to the forecast-sets bucket."""
-    gcp.storage.upload(
-        bucket_name=env.FORECAST_SETS_BUCKET,
-        local_filename=str(local_filename),
-        filename=filename,
-    )
 
 
 # ---------------------------------------------------------------------------

@@ -1,31 +1,22 @@
-"""Run ForecastBench LLM forecast generation."""
+"""Forecast a question set with one model run: render each prompt, complete it, parse the answer."""
 
 import logging
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
 from threading import Lock
 from typing import Any, Final
 
 import pandas as pd
 from pandera.typing import DataFrame
 
-from _schemas import ForecastFrame
-from helpers import dates
-from llm_forecaster import fb_model_runs, output, parsing, prompts
-from llm_forecaster.forecast_variants import (
-    FORECAST_VARIANTS,
-    ZERO_SHOT_WITH_FREEZE_VALUES,
-    ForecastVariant,
-)
-from llm_forecaster.model_run_transcripts import (
-    LLMCallTranscript,
-    TranscriptRecordingModelRun,
-    TranscriptUploadTarget,
-)
-from llm_forecaster.question_set import QuestionSet, split_questions
-from sources import DATASET_SOURCE_NAMES
+from core.forecast_variants import ZERO_SHOT_WITH_FREEZE_VALUES, ForecastVariant
+from core.protocols import BenchmarkStorage, LLMClient
+from core.types import ForecastFrame
+
+from . import parsing, prompts
+from .model_run_transcripts import TranscriptRecordingModelRun
+from .question_set import PublishedQuestionSet, split_questions
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +28,7 @@ MARKET_PROMPTS_BY_VARIANT: Final[dict[ForecastVariant, str]] = {
 }
 
 
-QuestionForecastFn = Callable[[dict[str, Any]], list[dict[str, Any]]]
+type QuestionForecastFn = Callable[[dict[str, Any]], list[dict[str, Any]]]
 
 
 @dataclass(frozen=True)
@@ -48,23 +39,44 @@ class ForecastResult:
     rows: DataFrame[ForecastFrame]
 
 
-def _llm_call_transcript_base_filename(
+@dataclass(frozen=True)
+class ModelRunCalls:
+    """What one model run's questions are forecast with, and where each call is recorded."""
+
+    llm: LLMClient  # the run's model
+    extraction_llm: LLMClient  # reads the probabilities out of an answer that does not parse
+    storage: BenchmarkStorage  # keeps the transcript
+    benchmark: str  # the benchmark's name
+    transcript: str  # the transcript's name
+
+    def recording(
+        self,
+        role: str,
+        question: dict[str, Any],
+        variant: ForecastVariant,
+        expected_forecasts: int,
+    ) -> TranscriptRecordingModelRun:
+        """Return the client of the role, its completions recorded in the transcript."""
+        return TranscriptRecordingModelRun(
+            llm=self.llm if role == "forecast" else self.extraction_llm,
+            storage=self.storage,
+            benchmark=self.benchmark,
+            transcript=self.transcript,
+            question=question,
+            variant=variant,
+            role=role,
+            expected_forecasts=expected_forecasts,
+        )
+
+
+def _formatted_question(
+    question: dict[str, Any],
     forecast_due_date: str,
-    model_run: fb_model_runs.ModelRun,
-    is_test: bool,
+    dataset_source_names: Collection[str],
 ) -> str:
-    """Return the local transcript filename stem shared by all transcript formats."""
-    return output.llm_call_transcript_base_filename(
-        forecast_due_date=forecast_due_date,
-        model_run=model_run,
-        is_test=is_test,
-    )
-
-
-def _formatted_question(question: dict[str, Any], forecast_due_date: str) -> str:
     # Only format dataset questions here, as market questions don't need extra formatting as they
     # come directly from the market source.
-    if question["source"] not in DATASET_SOURCE_NAMES:
+    if question["source"] not in dataset_source_names:
         return question["question"]
 
     return question["question"].format(
@@ -85,18 +97,20 @@ def _prompt_params(
     forecast_due_date: str,
     today_date: str,
     variant: ForecastVariant,
+    dataset_source_names: Collection[str],
 ) -> dict[str, Any]:
     params = {
         "question": _formatted_question(
             question=question,
             forecast_due_date=forecast_due_date,
+            dataset_source_names=dataset_source_names,
         ),
         "background": _background(question=question),
         "resolution_criteria": question["resolution_criteria"],
         "today_date": today_date,
     }
 
-    if question["source"] in DATASET_SOURCE_NAMES:
+    if question["source"] in dataset_source_names:
         params.update(
             {
                 "freeze_datetime": question["freeze_datetime"],
@@ -118,16 +132,20 @@ def _prompt_params(
     return params
 
 
-def _prompt_template(question: dict[str, Any], variant: ForecastVariant) -> str:
+def _prompt_template(
+    question: dict[str, Any],
+    variant: ForecastVariant,
+    dataset_source_names: Collection[str],
+) -> str:
     prompt_templates = (
         DATASET_PROMPTS_BY_VARIANT
-        if question["source"] in DATASET_SOURCE_NAMES
+        if question["source"] in dataset_source_names
         else MARKET_PROMPTS_BY_VARIANT
     )
     try:
         return prompt_templates[variant]
     except KeyError as exc:
-        question_type = "dataset" if question["source"] in DATASET_SOURCE_NAMES else "market"
+        question_type = "dataset" if question["source"] in dataset_source_names else "market"
         raise KeyError(f"No {question_type} prompt template for {variant.key}") from exc
 
 
@@ -136,17 +154,28 @@ def render_prompt(
     forecast_due_date: str,
     today_date: str,
     variant: ForecastVariant,
+    dataset_source_names: Collection[str],
 ) -> str:
-    """Render the prompt for a question and variant."""
+    """Render the prompt for a question and variant.
+
+    Args:
+      question (dict[str, Any]): The question, as published
+      forecast_due_date (str): The question set's forecast due date
+      today_date (str): The date the prompt gives as today
+      variant (ForecastVariant): The forecast variant, which picks the prompt
+      dataset_source_names (Collection[str]): The names of the dataset sources
+    """
     prompt_template = _prompt_template(
         question=question,
         variant=variant,
+        dataset_source_names=dataset_source_names,
     )
     params = _prompt_params(
         question=question,
         forecast_due_date=forecast_due_date,
         today_date=today_date,
         variant=variant,
+        dataset_source_names=dataset_source_names,
     )
 
     return prompts.render_template(
@@ -174,17 +203,13 @@ def _handle_question_error(
         raise
 
 
-def _max_workers_for_questions(model_run: fb_model_runs.ModelRun, question_count: int) -> int:
+def _max_workers_for_questions(llm: LLMClient, question_count: int) -> int:
     """Return the bounded question-level worker count for one model run."""
-    provider_max_workers = fb_model_runs.PROVIDER_MAX_WORKERS.get(
-        model_run.provider,
-        fb_model_runs.DEFAULT_PROVIDER_MAX_WORKERS,
-    )
-    return max(1, min(question_count, provider_max_workers))
+    return max(1, min(question_count, llm.max_workers))
 
 
 def _forecast_questions(
-    model_run: fb_model_runs.ModelRun,
+    llm: LLMClient,
     questions_to_forecast: list[dict[str, Any]],
     forecast_question: QuestionForecastFn,
     progress_label: str,
@@ -209,7 +234,7 @@ def _forecast_questions(
                 )
 
     max_workers = _max_workers_for_questions(
-        model_run=model_run,
+        llm=llm,
         question_count=total_questions,
     )
     if max_workers == 1:
@@ -225,12 +250,12 @@ def _forecast_questions(
 
 
 def _forecast_dataset_questions(
-    model_run: fb_model_runs.ModelRun,
+    calls: ModelRunCalls,
     dataset_questions: list[dict[str, Any]],
     forecast_due_date: str,
     today_date: str,
     variant: ForecastVariant,
-    transcript: LLMCallTranscript,
+    dataset_source_names: Collection[str],
     raise_on_question_error: bool = False,
 ) -> DataFrame[ForecastFrame] | None:
     """Forecast dataset questions once and return one row per resolution date."""
@@ -247,25 +272,16 @@ def _forecast_dataset_questions(
                 forecast_due_date=forecast_due_date,
                 today_date=today_date,
                 variant=variant,
+                dataset_source_names=dataset_source_names,
             )
-            response = TranscriptRecordingModelRun(
-                model_run=model_run,
-                transcript=transcript,
-                question=question,
-                variant=variant,
-                role="forecast",
-                expected_forecasts=expected_forecasts,
+            response = calls.recording(
+                "forecast", question, variant, expected_forecasts
             ).get_response(prompt)
             forecasts = parsing.parse_dataset_forecast(
                 response=response,
                 question=question,
-                forecast_extraction_model=TranscriptRecordingModelRun(
-                    model_run=fb_model_runs.FORECAST_EXTRACTION_MODEL,
-                    transcript=transcript,
-                    question=question,
-                    variant=variant,
-                    role="extract",
-                    expected_forecasts=expected_forecasts,
+                forecast_extraction_model=calls.recording(
+                    "extract", question, variant, expected_forecasts
                 ),
             )
             if len(forecasts) != len(resolution_dates):
@@ -292,7 +308,7 @@ def _forecast_dataset_questions(
         ]
 
     return _forecast_questions(
-        model_run=model_run,
+        llm=calls.llm,
         questions_to_forecast=dataset_questions,
         forecast_question=forecast_question,
         progress_label="dataset",
@@ -300,12 +316,12 @@ def _forecast_dataset_questions(
 
 
 def _forecast_market_questions(
-    model_run: fb_model_runs.ModelRun,
+    calls: ModelRunCalls,
     market_questions: list[dict[str, Any]],
     forecast_due_date: str,
     today_date: str,
     variant: ForecastVariant,
-    transcript: LLMCallTranscript,
+    dataset_source_names: Collection[str],
     raise_on_question_error: bool = False,
 ) -> DataFrame[ForecastFrame] | None:
     """Forecast market questions for one variant."""
@@ -321,24 +337,15 @@ def _forecast_market_questions(
                 forecast_due_date=forecast_due_date,
                 today_date=today_date,
                 variant=variant,
+                dataset_source_names=dataset_source_names,
             )
-            response = TranscriptRecordingModelRun(
-                model_run=model_run,
-                transcript=transcript,
-                question=question,
-                variant=variant,
-                role="forecast",
-                expected_forecasts=expected_forecasts,
+            response = calls.recording(
+                "forecast", question, variant, expected_forecasts
             ).get_response(prompt)
             forecast = parsing.parse_market_forecast(
                 response=response,
-                forecast_extraction_model=TranscriptRecordingModelRun(
-                    model_run=fb_model_runs.FORECAST_EXTRACTION_MODEL,
-                    transcript=transcript,
-                    question=question,
-                    variant=variant,
-                    role="extract",
-                    expected_forecasts=expected_forecasts,
+                forecast_extraction_model=calls.recording(
+                    "extract", question, variant, expected_forecasts
                 ),
             )
         except Exception:
@@ -359,7 +366,7 @@ def _forecast_market_questions(
         ]
 
     return _forecast_questions(
-        model_run=model_run,
+        llm=calls.llm,
         questions_to_forecast=market_questions,
         forecast_question=forecast_question,
         progress_label=variant.key,
@@ -399,13 +406,14 @@ def _forecast_summary_label(label: str) -> str:
 
 
 def _log_forecast_success_counts(
+    variants: Sequence[ForecastVariant],
     market_success_counts: dict[ForecastVariant, int],
     market_expected_count: int,
     dataset_success_count: int,
     dataset_expected_count: int,
 ) -> None:
     """Log final successful forecast counts by market variant and dataset rows."""
-    for variant in FORECAST_VARIANTS:
+    for variant in variants:
         summary_label = _forecast_summary_label(label=variant.key)
         logger.info(
             f"LLM forecast success {summary_label}: "
@@ -415,133 +423,66 @@ def _log_forecast_success_counts(
     logger.info(f"LLM forecast success dataset: {dataset_success_count}/{dataset_expected_count}")
 
 
-def _llm_call_transcript_local_filenames(
-    forecast_due_date: str,
-    model_run: fb_model_runs.ModelRun,
-    output_dir: str | Path,
-    is_test: bool,
-) -> tuple[Path, Path]:
-    base_filename = Path(output_dir) / _llm_call_transcript_base_filename(
-        forecast_due_date=forecast_due_date,
-        model_run=model_run,
-        is_test=is_test,
-    )
-    return (
-        Path(f"{base_filename}.llm-calls.md"),
-        Path(f"{base_filename}.llm-calls.jsonl"),
-    )
-
-
-def _new_llm_call_transcript(
-    forecast_due_date: str,
-    model_run: fb_model_runs.ModelRun,
-    output_dir: str | Path,
-    is_test: bool,
-) -> LLMCallTranscript:
-    base_filename = Path(output_dir) / _llm_call_transcript_base_filename(
-        forecast_due_date=forecast_due_date,
-        model_run=model_run,
-        is_test=is_test,
-    )
-    return LLMCallTranscript(local_filename=base_filename)
-
-
-def _llm_call_transcript_upload_targets_for_files(
-    forecast_due_date: str,
-    model_run: fb_model_runs.ModelRun,
-    local_markdown_filename: Path,
-    local_jsonl_filename: Path,
-    is_test: bool,
-) -> list[TranscriptUploadTarget]:
-    transcript_files = (
-        (
-            local_markdown_filename,
-            output.llm_call_transcript_markdown_destination_blob_name,
-        ),
-        (local_jsonl_filename, output.llm_call_transcript_jsonl_destination_blob_name),
-    )
-    return [
-        TranscriptUploadTarget(
-            local_filename=local_filename,
-            destination_blob_name=destination_blob_name_for(
-                forecast_due_date=forecast_due_date,
-                model_run=model_run,
-                is_test=is_test,
-            ),
-        )
-        for local_filename, destination_blob_name_for in transcript_files
-    ]
-
-
-def llm_call_transcript_upload_targets(
-    forecast_due_date: str,
-    model_run: fb_model_runs.ModelRun,
-    output_dir: str | Path,
-    is_test: bool,
-) -> list[TranscriptUploadTarget]:
-    """Return local transcript files and destination names for boundary uploads."""
-    local_markdown_filename, local_jsonl_filename = _llm_call_transcript_local_filenames(
-        forecast_due_date=forecast_due_date,
-        model_run=model_run,
-        output_dir=output_dir,
-        is_test=is_test,
-    )
-    return _llm_call_transcript_upload_targets_for_files(
-        forecast_due_date=forecast_due_date,
-        model_run=model_run,
-        local_markdown_filename=local_markdown_filename,
-        local_jsonl_filename=local_jsonl_filename,
-        is_test=is_test,
-    )
-
-
 def iter_model_forecasts(
-    model_run: fb_model_runs.ModelRun,
-    question_set: QuestionSet,
-    output_dir: str | Path,
-    is_test: bool = False,
-    today_date: str | None = None,
+    calls: ModelRunCalls,
+    question_set: PublishedQuestionSet,
+    variants: Sequence[ForecastVariant],
+    today_date: str,
+    dataset_source_names: Collection[str],
+    market_source_names: Collection[str],
     raise_on_question_error: bool = False,
 ) -> Iterator[ForecastResult]:
-    """Run one model and yield forecast rows in variant order."""
-    if today_date is None:
-        today_date = dates.get_date_today_as_iso()
+    """Forecast the question set with one model run and yield its rows, variant by variant.
 
-    dataset_questions, market_questions = split_questions(question_set.questions)
+    The transcript is started empty once the questions are split, and every call is recorded in it.
+
+    Args:
+      calls (ModelRunCalls): The clients the questions are forecast with, and the transcript
+      question_set (PublishedQuestionSet): The question set, as published
+      variants (Sequence[ForecastVariant]): The variants to forecast with, in order
+      today_date (str): The date the prompts give as today
+      dataset_source_names (Collection[str]): The names of the dataset sources
+      market_source_names (Collection[str]): The names of the market sources
+      raise_on_question_error (bool): Raise a question's error instead of skipping the question
+
+    Raises:
+      ValueError: A question's source is neither a dataset nor a market source.
+      RuntimeError: A variant has no dataset forecast or no market forecast.
+    """
+    dataset_questions, market_questions = split_questions(
+        question_set.questions, dataset_source_names, market_source_names
+    )
     dataset_expected_count = _expected_dataset_forecast_count(dataset_questions=dataset_questions)
     market_expected_count = len(market_questions)
     market_success_counts = {}
     dataset_success_count = 0
-    transcript = _new_llm_call_transcript(
-        forecast_due_date=question_set.forecast_due_date,
-        model_run=model_run,
-        output_dir=output_dir,
-        is_test=is_test,
+    local_filename = calls.storage.write_empty_llm_call_transcript(
+        calls.benchmark, calls.transcript
     )
-    logger.info(f"Writing LLM call transcript to {transcript.local_filename}.")
+    logger.info(f"Writing LLM call transcript to {local_filename}.")
 
-    for variant in FORECAST_VARIANTS:
+    for variant in variants:
         dataset_rows = _forecast_dataset_questions(
-            model_run=model_run,
+            calls=calls,
             dataset_questions=dataset_questions,
             forecast_due_date=question_set.forecast_due_date,
             today_date=today_date,
             variant=variant,
+            dataset_source_names=dataset_source_names,
             raise_on_question_error=raise_on_question_error,
-            transcript=transcript,
         )
         if dataset_rows is None or dataset_rows.empty:
             raise RuntimeError("No dataset forecasts were produced.")
         dataset_success_count = len(dataset_rows)
 
         market_rows = _forecast_market_questions(
-            model_run=model_run,
+            calls=calls,
             market_questions=market_questions,
             forecast_due_date=question_set.forecast_due_date,
             today_date=today_date,
             variant=variant,
+            dataset_source_names=dataset_source_names,
             raise_on_question_error=raise_on_question_error,
-            transcript=transcript,
         )
         if market_rows is None or market_rows.empty:
             raise RuntimeError(f"No market forecasts were produced for variant {variant.key}.")
@@ -554,29 +495,9 @@ def iter_model_forecasts(
         yield forecast_result
 
     _log_forecast_success_counts(
+        variants=variants,
         market_success_counts=market_success_counts,
         market_expected_count=market_expected_count,
         dataset_success_count=dataset_success_count,
         dataset_expected_count=dataset_expected_count,
-    )
-
-
-def run_model(
-    model_run: fb_model_runs.ModelRun,
-    question_set: QuestionSet,
-    output_dir: str | Path,
-    is_test: bool = False,
-    today_date: str | None = None,
-    raise_on_question_error: bool = False,
-) -> list[ForecastResult]:
-    """Run one model and return forecast rows in variant order."""
-    return list(
-        iter_model_forecasts(
-            model_run=model_run,
-            question_set=question_set,
-            output_dir=output_dir,
-            is_test=is_test,
-            today_date=today_date,
-            raise_on_question_error=raise_on_question_error,
-        )
     )

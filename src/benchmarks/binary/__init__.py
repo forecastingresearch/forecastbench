@@ -2,13 +2,16 @@
 
 from datetime import date
 
-from core.benchmark import PublicationConfig, QuestionSamplingConfig
+from core.benchmark import ForecasterConfig, PublicationConfig, QuestionSamplingConfig
 from core.types import Audience, Output, QuestionType, SourceType
 from pipeline.forecasting import ForecastingBenchmark
 from rules import cadences, samplers
 
+from ._model_runs import FB_MODEL_RUN_KEYS
+
 binary = ForecastingBenchmark(
     name="binary",
+    models=FB_MODEL_RUN_KEYS,
     question_sampling=QuestionSamplingConfig(
         # Dropping a source here stops sampling it. Its published questions keep resolving.
         shares={
@@ -79,4 +82,5 @@ binary = ForecastingBenchmark(
         # Every 14 days from the first forecast due date of the tournament.
         is_publication_day=cadences.every_n_days(14, start=date(2024, 7, 21)),
     ),
+    forecasters=ForecasterConfig(forecast_variants=["zero-shot-with-freeze-values"]),
 )

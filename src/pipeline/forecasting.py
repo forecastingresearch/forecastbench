@@ -11,10 +11,13 @@ import pandas as pd
 
 from core.benchmark import (
     Benchmark,
+    ForecasterConfig,
     PublicationConfig,
     QuestionSamplingConfig,
 )
+from core.forecast_variants import active_forecast_variants
 from core.protocols import Deps
+from core.run_mode import RunMode
 from core.stage import Task
 from core.types import (
     Audience,
@@ -28,6 +31,12 @@ from core.types import (
 )
 
 from ._candidates import prepare_candidates
+from ._llm_forecasting import output
+from ._llm_forecasting.question_set import (
+    PublishedQuestionSet,
+    limit_question_set_for_test_mode,
+)
+from ._llm_forecasting.runner import ModelRunCalls, iter_model_forecasts
 from ._resolution.explode_question_set import get_resolution_dates
 from ._resolution.forecast_files import process_forecast_file
 from ._resolution.question_sets import resolve_human_question_set, resolve_llm_question_set
@@ -38,6 +47,9 @@ logger = logging.getLogger(__name__)
 # A night is a UTC date, as every datetime in the question bank is UTC: the freeze datetime of the
 # question set a night creates is the night's midnight in this time zone.
 NIGHT_TIMEZONE = timezone.utc
+
+# How many dataset questions, and how many market questions, a test run forecasts.
+TEST_QUESTIONS_PER_TYPE = 2
 
 # The global stages that write the files a question set is drawn from, as the graph names them.
 SOURCE_STAGES_SAMPLED_FROM = ("fetch", "update_resolution_series")
@@ -66,6 +78,7 @@ class ForecastingBenchmark(Benchmark):
 
     question_sampling: QuestionSamplingConfig
     publication: PublicationConfig
+    forecasters: ForecasterConfig
 
     def required_question_types(self) -> dict[str, set[QuestionType]]:
         """Return the question types the benchmark samples from each source, by source name."""
@@ -308,6 +321,111 @@ class ForecastingBenchmark(Benchmark):
                 dataset_sources,
             )
             deps.benchmark_storage.write_processed_forecast_file(self.name, f, processed)
+
+    def run_llm_forecasts(self, task: Task, deps: Deps) -> None:
+        """Forecast the LLM question set due the night with one model run.
+
+        The set is read from the datasets repository as published. A test run, any run whose
+        `TEST_OR_PROD` is not `PROD`, forecasts the set's first dataset and market questions only
+        and names its files for the test mode. When every final forecast file of the run is
+        stored already, nothing more is done. Otherwise the provider keys are set up, and for each
+        of `forecasters.forecast_variants` the dataset questions and then the market questions are
+        forecast on as many threads as `deps.llm` allows, each answer that does not parse handed
+        to `deps.extraction_llm`, and one final forecast file is stored. A question whose call or
+        parse fails is logged and left out. Every call is recorded in the run's transcript, which
+        is stored when the run ends, however it ends.
+
+        Args:
+          task (Task): Its night is the due date of the set and the date the prompts give as
+            today; its key is the model run `deps.llm` is bound to
+          deps (Deps): The storage the files go to, the repository the set is read from, the
+            clients bound to the task's model run and to the extraction model, and each source's
+            type
+
+        Raises:
+          ValueError: `forecasters.forecast_variants` lists a variant twice, or a question's
+            source is neither a dataset nor a market source.
+          RuntimeError: A variant has no dataset forecast or no market forecast.
+        """
+        # Only the worker's task of this step builds these.
+        assert deps.llm is not None and deps.extraction_llm is not None
+        assert deps.source_types is not None
+        variants = active_forecast_variants(self.name, self.forecasters.forecast_variants)
+        forecast_due_date = task.night.isoformat()
+        is_test = RunMode.from_string(os.environ.get("TEST_OR_PROD")).is_test
+        dataset_sources = [
+            name for name, kind in deps.source_types.items() if kind is SourceType.DATASET
+        ]
+        market_sources = [
+            name for name, kind in deps.source_types.items() if kind is SourceType.MARKET
+        ]
+
+        logger.info(f"Loading LLM question set for forecast due date {forecast_due_date}.")
+        question_set = PublishedQuestionSet.from_question_set_json(
+            deps.datasets_repository.read_question_set_json(
+                self.name, f"{forecast_due_date}-llm.json"
+            )
+        )
+        logger.info(
+            f"Loaded {len(question_set.questions)} questions from "
+            f"{question_set.question_set_filename}."
+        )
+        if is_test:
+            logger.info(
+                f"Limiting TEST run to {TEST_QUESTIONS_PER_TYPE} dataset questions and "
+                f"{TEST_QUESTIONS_PER_TYPE} market questions."
+            )
+            question_set = limit_question_set_for_test_mode(
+                question_set, dataset_sources, market_sources, TEST_QUESTIONS_PER_TYPE
+            )
+            logger.info(f"TEST run will forecast {len(question_set.questions)} questions.")
+
+        # The file names and the transcript's take the due date the question set holds.
+        due_date = question_set.forecast_due_date
+        filenames = [
+            output.destination_blob_name(due_date, deps.llm, variant, is_test)
+            for variant in variants
+        ]
+        stored_message = output.all_stored_message(deps.benchmark_storage, self.name, filenames)
+        if stored_message is not None:
+            logger.warning(f"{stored_message}. Exiting LLM forecast run without overwriting.")
+            return
+
+        deps.llm.prepare()
+        logger.info("Starting LLM forecast runner.")
+        calls = ModelRunCalls(
+            llm=deps.llm,
+            extraction_llm=deps.extraction_llm,
+            storage=deps.benchmark_storage,
+            benchmark=self.name,
+            transcript=output.llm_call_transcript_name(due_date, deps.llm, is_test),
+        )
+        written_files = []
+        try:
+            for forecast_result in iter_model_forecasts(
+                calls,
+                question_set,
+                variants,
+                task.night.isoformat(),
+                dataset_sources,
+                market_sources,
+            ):
+                variant = forecast_result.variant
+                rows = output.forecast_rows_to_records(forecast_result.rows)
+                local_filename = deps.benchmark_storage.write_forecast_file(
+                    self.name,
+                    output.destination_blob_name(due_date, deps.llm, variant, is_test),
+                    output.forecast_file_data(
+                        due_date, question_set.question_set_filename, deps.llm, variant, rows
+                    ),
+                )
+                written_files.append(f"{variant.key} -> {local_filename} ({len(rows)} rows)")
+        finally:
+            deps.benchmark_storage.write_llm_call_transcript(self.name, calls.transcript)
+        logger.info(
+            f"Wrote and uploaded {len(written_files)} LLM forecast files: "
+            f"{'; '.join(written_files)}"
+        )
 
 
 def is_too_young_to_resolve(round_name: str, night: date) -> bool:

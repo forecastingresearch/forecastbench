@@ -164,6 +164,65 @@ class BenchmarkStorage(Protocol):
           StepOutcome | None: The outcome, or None when none is recorded, as before the step ends
         """
 
+    def forecast_file_exists(self, name: str, filename: str) -> bool:
+        """Whether a forecast file is stored under the name.
+
+        Args:
+          name (str): The benchmark's name
+          filename (str): The file's name as the forecast sets name it, `<due date>/<file>`
+        """
+
+    def write_forecast_file(self, name: str, filename: str, forecast_file: dict) -> str:
+        """Store one forecast file under its name, in place of any stored under it.
+
+        Args:
+          name (str): The benchmark's name
+          filename (str): The file's name as the forecast sets name it, `<due date>/<file>`
+          forecast_file (dict): The forecast file, written as JSON in the key order given, with
+            its `forecast_variant_key` and its `forecasts`
+
+        Returns:
+          str: Where the run keeps its own copy of the file, for its log
+        """
+
+    def write_empty_llm_call_transcript(self, name: str, transcript: str) -> str:
+        """Start the transcript of one model run's LLM calls, with no call in it.
+
+        It takes the place of any transcript kept under the name. The calls `upsert_llm_call` adds
+        to it are stored by `write_llm_call_transcript`.
+
+        Args:
+          name (str): The benchmark's name
+          transcript (str): The transcript's name, `<due date>/<run mode>/<file stem>`
+
+        Returns:
+          str: Where the run keeps its own copy of the transcript, for its log
+        """
+
+    def upsert_llm_call(self, name: str, transcript: str, call: Mapping[str, Any]) -> None:
+        """Add one finished LLM call to a transcript, numbered in the order the calls are added.
+
+        Calls may be added from several threads at once.
+
+        Args:
+          name (str): The benchmark's name
+          transcript (str): The transcript's name, as `write_empty_llm_call_transcript` got it
+          call (Mapping[str, Any]): `role`, `variant`, `provider`, `lab`, `model_run_key`,
+            `model_run_slug`, `provider_model_id`, `question_source`, `question_id`,
+            `question_url`, `expected_forecasts`, `prompt`, `response` and `error`, in that order
+        """
+
+    def write_llm_call_transcript(self, name: str, transcript: str) -> None:
+        """Store a transcript with the calls added to it.
+
+        A transcript the run keeps no copy of is skipped. A failure to store it is logged and not
+        raised: the transcript records the run and is not its output.
+
+        Args:
+          name (str): The benchmark's name
+          transcript (str): The transcript's name, as `write_empty_llm_call_transcript` got it
+        """
+
 
 class DatasetsRepository(Protocol):
     """The `forecastbench-datasets` repository, where a benchmark's releases are published."""
@@ -177,6 +236,17 @@ class DatasetsRepository(Protocol):
           name (str): The benchmark's name
           due_date (date): The forecast due date of the question set
           content (bytes): The question set file, published as given
+        """
+
+    def read_question_set_json(self, name: str, question_set: str) -> dict:
+        """Return a published question set as its file holds it, the questions as published.
+
+        Args:
+          name (str): The benchmark's name
+          question_set (str): The question set file's name, such as `2026-10-25-llm.json`
+
+        Raises:
+          ValueError: The file holds no questions.
         """
 
     def read_question_set(self, name: str, question_set: str) -> pd.DataFrame:
@@ -219,6 +289,50 @@ class ForecasterIdentities(Protocol):
         """
 
 
+class LLMClient(Protocol):
+    """Completions from one fri-utils model run, the one the entry point binds the client to."""
+
+    @property
+    def model_run(self) -> str:
+        """The model run's key."""
+
+    @property
+    def slug(self) -> str:
+        """The model run's slug."""
+
+    @property
+    def lab(self) -> str:
+        """The name of the lab that made the model."""
+
+    @property
+    def provider(self) -> str:
+        """The name of the API provider the completions go through."""
+
+    @property
+    def provider_model_id(self) -> str:
+        """The model's identifier at its provider."""
+
+    @property
+    def max_workers(self) -> int:
+        """How many completions to request at once, at most."""
+
+    def prepare(self) -> None:
+        """Set up the provider keys the task's completions need, and check them.
+
+        Called once, before the first completion.
+
+        Raises:
+          ValueError: A provider the task needs has no key.
+        """
+
+    def complete(self, prompt: str) -> str:
+        """Return one completion of the prompt by the bound model run, with its options.
+
+        Args:
+          prompt (str): The prompt, sent as given
+        """
+
+
 @dataclass(frozen=True)
 class Deps:
     """One adapter per protocol, carried whole into every stage.
@@ -232,3 +346,8 @@ class Deps:
     notifier: Notifier
     forecaster_identities: ForecasterIdentities
     sources: Mapping[str, Source]  # the registered sources by name
+    llm: LLMClient | None = None  # bound to the task's model run
+    # Bound to the model run that reads the probabilities out of an answer that does not parse.
+    extraction_llm: LLMClient | None = None
+    # Each source's type by name, for a job that cannot load every source.
+    source_types: Mapping[str, SourceType] | None = None

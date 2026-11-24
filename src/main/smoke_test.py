@@ -3,7 +3,7 @@
 Run from the repository root:
 
     PYTHONPATH=src \
-        python -m llm_forecaster.smoke_test \
+        python -m main.smoke_test \
         --forecast-due-date 2026-06-07 \
         --sample-size 2 \
         --model-run gpt-5-mini-2025-08-07-run-variant-01
@@ -160,11 +160,13 @@ def _get_io_module() -> Any:
     return _io
 
 
-def _get_fb_model_runs_module() -> Any:
-    """Return model-run declarations without importing them at smoke_test import time."""
-    from llm_forecaster import fb_model_runs
+def _get_configured_model_runs() -> list[Any]:
+    """Return `binary`'s model runs without importing them at smoke_test import time."""
+    from utils.llm import model_runs
 
-    return fb_model_runs
+    from benchmarks.binary import binary
+
+    return model_runs.select_model_runs(binary.models)
 
 
 def _get_shared_model_runs_module() -> Any:
@@ -174,25 +176,81 @@ def _get_shared_model_runs_module() -> Any:
     return model_runs
 
 
+def _get_llm_client_module() -> Any:
+    """Return the LLM client adapter, which sets up the provider keys, without importing it."""
+    from adapters import fri_utils_llm
+
+    return fri_utils_llm
+
+
 def _get_question_set_module() -> Any:
     """Return question-set helpers without importing them at smoke_test import time."""
-    from llm_forecaster import question_set
+    from pipeline._llm_forecasting import question_set
 
     return question_set
 
 
-def _get_runner() -> Any:
-    """Return runner module without importing it at smoke_test import time."""
-    from llm_forecaster import runner
+@dataclass(frozen=True)
+class WrittenForecastFile:
+    """A final forecast file the smoke test wrote under its output folder."""
 
-    return runner
+    local_filename: Path
+    rows: list[dict[str, Any]]
 
 
-def _get_llm_forecaster_io_module() -> Any:
-    """Return LLM forecast IO helpers without importing them at smoke_test import time."""
-    from orchestration import _llm_forecaster_io
+def _forecast_model_run(
+    model_run: Any,
+    question_set: Any,
+    output_dir: str | Path,
+    is_test: bool,
+    raise_on_question_error: bool,
+) -> list[WrittenForecastFile]:
+    """Forecast the set with one model run as the LLM forecast job does, and write each file.
 
-    return _llm_forecaster_io
+    The transcript and every final forecast file are written under the output folder only.
+    """
+    from adapters.fri_utils_llm import FORECAST_EXTRACTION_MODEL, FriUtilsLLMClient
+    from adapters.gcs_storage import GcsStorage, write_json_file
+    from benchmarks.binary import binary
+    from core import dates
+    from core.forecast_variants import active_forecast_variants
+    from pipeline._llm_forecasting import output, runner
+    from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
+
+    llm = FriUtilsLLMClient(model_run)
+    due_date = question_set.forecast_due_date
+    calls = runner.ModelRunCalls(
+        llm=llm,
+        extraction_llm=FriUtilsLLMClient(FORECAST_EXTRACTION_MODEL),
+        storage=GcsStorage(local_dir=output_dir),
+        benchmark=binary.name,
+        transcript=output.llm_call_transcript_name(due_date, llm, is_test),
+    )
+    forecast_results = list(
+        runner.iter_model_forecasts(
+            calls,
+            question_set,
+            active_forecast_variants(binary.name, binary.forecasters.forecast_variants),
+            dates.get_date_today_as_iso(),
+            DATASET_SOURCE_NAMES,
+            MARKET_SOURCE_NAMES,
+            raise_on_question_error,
+        )
+    )
+    written_files = []
+    for forecast_result in forecast_results:
+        rows = output.forecast_rows_to_records(forecast_result.rows)
+        local_filename = Path(output_dir) / output.final_filename(
+            due_date, llm, forecast_result.variant, is_test
+        )
+        write_json_file(
+            local_filename,
+            output.forecast_file_data(
+                due_date, question_set.question_set_filename, llm, forecast_result.variant, rows
+            ),
+        )
+        written_files.append(WrittenForecastFile(local_filename=local_filename, rows=rows))
+    return written_files
 
 
 def _new_output_dir() -> Path:
@@ -250,31 +308,19 @@ def run_smoke_test(
     """Run every selected model through the ForecastBench LLM runner path."""
     results = []
     forecast_file_paths = []
-    runner = _get_runner()
-    forecast_io = _get_llm_forecaster_io_module()
     expected_rows = _expected_rows_per_forecast_file(question_set)
 
     for model_run in model_runs:
         start_time = perf_counter()
 
         try:
-            forecast_results = runner.run_model(
+            written_files = _forecast_model_run(
                 model_run=model_run,
                 question_set=question_set,
                 output_dir=output_dir,
                 is_test=True,
                 raise_on_question_error=False,
             )
-            written_files = [
-                forecast_io.write_final_forecast_file(
-                    model_run=model_run,
-                    question_set=question_set,
-                    output_dir=output_dir,
-                    forecast_result=forecast_result,
-                    is_test=True,
-                )
-                for forecast_result in forecast_results
-            ]
             runtime_seconds = perf_counter() - start_time
             forecast_file_paths.extend(
                 str(written_file.local_filename) for written_file in written_files
@@ -334,7 +380,7 @@ def run_smoke_test(
 def _sample_question_set(question_set: Any, sample_size: int) -> Any:
     """Return a question set containing only sampled smoke questions."""
     question_set_module = _get_question_set_module()
-    return question_set_module.QuestionSet(
+    return question_set_module.PublishedQuestionSet(
         forecast_due_date=question_set.forecast_due_date,
         question_set_filename=question_set.question_set_filename,
         questions=select_questions(question_set.questions, sample_size=sample_size),
@@ -379,17 +425,19 @@ def main() -> None:
         f"{forecast_due_date}-llm.json",
         run_locally=args.run_locally,
     )
-    question_set = question_set_module.QuestionSet.from_question_set_json(question_set_data)
+    question_set = question_set_module.PublishedQuestionSet.from_question_set_json(
+        question_set_data
+    )
     sampled_question_set = _sample_question_set(question_set, sample_size=args.sample_size)
-    fb_model_runs_module = _get_fb_model_runs_module()
+    configured_model_runs = _get_configured_model_runs()
     shared_model_runs_module = _get_shared_model_runs_module()
     selected_model_runs = select_model_runs(
-        model_runs=fb_model_runs_module.FB_MODEL_RUNS,
+        model_runs=configured_model_runs,
         model_run_keys=args.model_run,
         available_model_runs=shared_model_runs_module.MODEL_RUNS,
     )
 
-    fb_model_runs_module.configure_and_validate_provider_keys(selected_model_runs)
+    _get_llm_client_module().configure_and_validate_provider_keys(selected_model_runs)
     smoke_run = run_smoke_test(
         model_runs=selected_model_runs,
         question_set=sampled_question_set,
