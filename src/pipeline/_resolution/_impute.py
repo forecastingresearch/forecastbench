@@ -1,13 +1,10 @@
 """Impute missing forecasts."""
 
-from __future__ import annotations
-
 import logging
 
 import pandas as pd
 
-from helpers import constants
-from sources import MARKET_SOURCE_NAMES
+from core.constants import BENCHMARK_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -17,12 +14,15 @@ def impute_missing_forecasts(
     organization: str,
     model_organization: str,
     model: str,
+    market_sources: list[str],
 ) -> pd.DataFrame:
     """Fill in np.nan forecast values with context-appropriate forecasts.
 
     - Default imputation: 0.5
     - Imputed Forecaster: market_value_on_due_date
-    - Naive Forecaster: market_value_on_due_date_minus_one
+
+    The second applies to market questions, those of `market_sources`, of FRI's own Imputed
+    Forecaster.
     """
     logger.info("Impute missing forecasts.")
     df["forecast"] = df["forecast"].astype(float)
@@ -35,10 +35,8 @@ def impute_missing_forecasts(
 
     df.loc[df["forecast"].isna(), "imputed"] = True
     df.loc[df["imputed"], "forecast"] = 0.5
-    if organization == constants.BENCHMARK_NAME and model_organization == constants.BENCHMARK_NAME:
-        market_imputed_mask = (df["source"].isin(MARKET_SOURCE_NAMES)) & df["imputed"]
+    if organization == BENCHMARK_NAME and model_organization == BENCHMARK_NAME:
+        market_imputed_mask = (df["source"].isin(market_sources)) & df["imputed"]
         if model == "Imputed Forecaster":
             df.loc[market_imputed_mask, "forecast"] = df["market_value_on_due_date"]
-        elif model == "Naive Forecaster":
-            df.loc[market_imputed_mask, "forecast"] = df["market_value_on_due_date_minus_one"]
     return df

@@ -9,171 +9,32 @@ import fnmatch
 import json
 import logging
 import os
-import posixpath
-import re
-from datetime import datetime
 from pathlib import Path
-from typing import Any, TextIO
-from urllib.parse import quote
-from urllib.request import urlopen
+from typing import Any
 
-import pandas as pd
 import pandera.pandas as pa
+from _schemas import MetadataFrame
 from pandera.typing import DataFrame
-from termcolor import colored
 from utils import gcp
 
-from _fb_types import QuestionBank, SourceQuestionBank
-from _schemas import MetadataFrame, QuestionFrame, ResolutionFrame
+from adapters.gcs_storage import (
+    get_valid_forecast_files_and_dates as get_valid_forecast_files_and_dates,
+)
+from adapters.gcs_storage import load_question_bank as load_question_bank
 from adapters.gcs_storage import load_question_metadata as load_question_metadata
-from helpers import constants, data_utils, dates, env
-from helpers.run_mode import RunMode
-from sources import ALL_SOURCE_NAMES, MARKET_SOURCE_NAMES, SOURCE_METADATA
-from sources._base import BaseSource
+
+# The question set readers live with the repository they read; the jobs read them through `_io`.
+from adapters.git_datasets_repository import (
+    download_and_read_question_set_file as download_and_read_question_set_file,
+)
+from adapters.git_datasets_repository import (
+    latest_question_set_filename,
+    read_question_set_json,
+)
+from helpers import constants, env
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-
-DATASETS_QUESTION_SETS_GIT_FOLDER = "datasets/question_sets"
-DATASETS_QUESTION_SETS_RAW_BASE_URL = (
-    "https://raw.githubusercontent.com/forecastingresearch/forecastbench-datasets"
-    f"/refs/heads/main/{DATASETS_QUESTION_SETS_GIT_FOLDER}"
-)
-QUESTION_SET_READ_TIMEOUT_SECONDS = 30
-
-
-# ---------------------------------------------------------------------------
-# Question bank loading
-# ---------------------------------------------------------------------------
-
-
-def _read_acled_dfr(local_question_bank_dir: str) -> pd.DataFrame:
-    """Read the ACLED fetch file and build the resolution DataFrame.
-
-    The dff -> dfr transform (year-prefix fix, one-hot encode, aggregate) is owned by the
-    domain layer; this is just the IO wrapper that reads the fetch file off the unzipped
-    question bank and delegates to it, so the transform lives in exactly one place.
-    """
-    from sources.acled import FETCH_COLUMN_DTYPE, AcledSource
-
-    filenames = data_utils.generate_filenames("acled")
-    local_filename = f"{local_question_bank_dir}/{filenames['jsonl_fetch']}"
-    dff = pd.read_json(
-        local_filename,
-        lines=True,
-        dtype=FETCH_COLUMN_DTYPE,
-        convert_dates=False,
-    )
-    dfr, _, _ = AcledSource._prepare_resolution_data(dff)
-    return dfr
-
-
-def load_question_bank(sources_to_get: list[str] | None = None) -> QuestionBank:
-    """Load the question bank from GCS/local.
-
-    Args:
-        sources_to_get: List of source names. Defaults to ALL_SOURCE_NAMES.
-
-    Returns:
-        QuestionBank: {source_name: SourceQuestionBank}.
-    """
-    if sources_to_get is None:
-        sources_to_get = ALL_SOURCE_NAMES
-
-    logger.info("Getting resolution values...")
-    today = dates.get_date_today()
-
-    # Check market dfq files are up-to-date
-    any_out_of_date_dfq = False
-    for source in MARKET_SOURCE_NAMES:
-        if SOURCE_METADATA[source]["dfq_is_frozen"]:
-            # Nothing writes these question files any more, so they are out of date by design.
-            # A source we no longer fetch but still update is not frozen: its dfq is rewritten
-            # every night, and a stale one means the update job stopped running.
-            continue
-        last_updated_dfq = data_utils.get_last_modified_time_of_dfq_from_cloud_storage(source)
-        any_out_of_date_dfq |= last_updated_dfq is None or last_updated_dfq.date() < today
-        if last_updated_dfq is None or last_updated_dfq.date() < today:
-            last_updated = last_updated_dfq.date() if last_updated_dfq else "(does not exist)"
-            logger.error(
-                colored(
-                    f"ERROR: dfq for `{source}` is out of date. "
-                    f"dfq was last updated {last_updated} but today is {today}. "
-                    "Run fetch/update.",
-                    "red",
-                )
-            )
-
-    last_updated_tarball = gcp.storage.get_last_modified_time(
-        bucket_name=env.QUESTION_BANK_BUCKET,
-        filename=f"{env.QUESTION_BANK_BUCKET}.tar.gz",
-    )
-    if last_updated_tarball is None or last_updated_tarball.date() < today:
-        last_updated = last_updated_tarball.date() if last_updated_tarball else "(does not exist)"
-        logger.warning(
-            colored(
-                f"WARNING: Question Bank tarball is out of date."
-                f"dfq was last updated {last_updated} but today is {today}. "
-                "Run fetch/update.",
-                "yellow",
-            )
-        )
-
-    if any_out_of_date_dfq:
-        raise ValueError("Market-based dfq files need updating.")
-
-    question_bank = _build_question_bank(sources_to_get)
-    return question_bank
-
-
-def _build_question_bank(sources_to_get: list[str]) -> QuestionBank:
-    """Read question and resolution DataFrames from disk."""
-    local_question_bank_dir = data_utils.get_local_file_dir(bucket=env.QUESTION_BANK_BUCKET)
-    question_bank: QuestionBank = {}
-
-    # Load question DataFrames
-    for source in sources_to_get:
-        filenames = data_utils.generate_filenames(source)
-        source_question_file = filenames.get("jsonl_question")
-        local_filename = f"{local_question_bank_dir}/{source_question_file}"
-        dfq = pd.read_json(local_filename, lines=True, convert_dates=False)
-        if dfq.empty:
-            raise ValueError(f"Could not read {local_filename}")
-        dfq = QuestionFrame.validate(dfq)
-        question_bank[source] = SourceQuestionBank(dfq=dfq, dfr=pd.DataFrame())
-
-    # Load resolution DataFrames
-    for source in sources_to_get:
-        if source == "acled":
-            dfr = _read_acled_dfr(local_question_bank_dir)
-            question_bank[source].dfr = dfr
-        else:
-            files = [
-                os.path.join(root, filename)
-                for root, _, filenames_list in os.walk(f"{local_question_bank_dir}/{source}")
-                for filename in filenames_list
-                if "hash_mapping.json" not in filename
-            ]
-            validated = []
-            for f in files:
-                try:
-                    raw = pd.read_json(f, lines=True, convert_dates=False)
-                    validated.append(ResolutionFrame.validate(raw))
-                except (ValueError, pa.errors.SchemaError) as e:
-                    logger.warning(
-                        f"Skipped {source} resolution file as it could not be read or does not "
-                        f"match the ResolutionFrame schema: {os.path.basename(f)}: {e}"
-                    )
-                    continue
-            if len(validated) == 0:
-                raise ValueError(f"Could not find a resolution file for {source}.")
-            dfr = pd.concat(validated, ignore_index=True)
-            dfr["date"] = pd.to_datetime(dfr["date"], format="mixed")
-            question_bank[source].dfr = dfr
-
-    logger.info("Done!")
-    return question_bank
-
 
 # ---------------------------------------------------------------------------
 # Hash mapping IO
@@ -237,35 +98,6 @@ def upload_question_metadata(
 # ---------------------------------------------------------------------------
 # Upload functions
 # ---------------------------------------------------------------------------
-
-
-def upload_resolution_set(df: pd.DataFrame, forecast_due_date: str, question_set_filename: str):
-    """Upload resolution set to GCS.
-
-    Only uploads to the bucket; the file reaches the dataset repo later via
-    `push_datasets_to_git`.
-    """
-    basename = f"{forecast_due_date}_resolution_set.json"
-    local_filename = f"/tmp/{basename}"
-    df = df[["id", "source", "direction", "resolution_date", "resolved_to", "resolved"]]
-    df["direction"] = df["direction"].apply(lambda x: None if len(x) == 0 else x)
-    df["resolution_date"] = df["resolution_date"].dt.strftime("%Y-%m-%d").astype(str)
-    json_data = {
-        "forecast_due_date": forecast_due_date,
-        "question_set": question_set_filename,
-        "resolutions": df.to_dict(orient="records"),
-    }
-    with open(local_filename, "w") as json_file:
-        json.dump(json_data, json_file, indent=4)
-    logger.info(f"Wrote Resolution File {local_filename}.")
-
-    upload_folder = "datasets/resolution_sets"
-    gcp.storage.upload(
-        bucket_name=env.PUBLIC_RELEASE_BUCKET,
-        local_filename=local_filename,
-        destination_folder=upload_folder,
-    )
-    logger.info(f"Uploaded Resolution File {local_filename} to {upload_folder}.")
 
 
 # Bucket folder -> (git folder, basename pattern) for everything the nightly run publishes to
@@ -337,19 +169,6 @@ def push_datasets_to_git() -> None:
         logger.info(f"Pushed {len(files)} dataset files to git in a single commit.")
 
 
-def upload_processed_forecast_file(data: dict, forecast_due_date: str, filename: str):
-    """Upload processed forecast file to GCS."""
-    local_filename = "/tmp/tmp.json"
-    with open(local_filename, "w") as f:
-        f.write(json.dumps(data, indent=4))
-
-    gcp.storage.upload(
-        bucket_name=env.PROCESSED_FORECAST_SETS_BUCKET,
-        local_filename=local_filename,
-        filename=filename,
-    )
-
-
 def write_json_file(local_filename: str | os.PathLike, data: Any) -> None:
     """Write JSON data to a local file."""
     path = Path(local_filename)
@@ -395,77 +214,8 @@ def upload_forecast_file(local_filename: str | os.PathLike, filename: str) -> No
 
 
 # ---------------------------------------------------------------------------
-# Question set upload
-# ---------------------------------------------------------------------------
-
-
-def latest_question_set_filename(target: str) -> str:
-    """Return the name of the copy that always points at the latest question set of a kind.
-
-    Args:
-        target (str): The question set target, ``"llm"`` or ``"human"``
-    """
-    return f"latest-{target}.json"
-
-
-# ---------------------------------------------------------------------------
 # Question set download
 # ---------------------------------------------------------------------------
-
-
-def _normalize_question_set_filename(filename: str) -> str:
-    """Return a safe relative question-set filename for the datasets repo raw URL."""
-    normalized_filename = posixpath.normpath(filename)
-    if (
-        filename.startswith("/")
-        or normalized_filename in {".", ".."}
-        or normalized_filename.startswith("../")
-    ):
-        raise ValueError(f"Question set filename must be relative: {filename}")
-
-    return normalized_filename
-
-
-def _question_set_raw_url(filename: str) -> str:
-    """Return the raw GitHub URL for a published question-set file."""
-    normalized_filename = _normalize_question_set_filename(filename)
-    return f"{DATASETS_QUESTION_SETS_RAW_BASE_URL}/{quote(normalized_filename, safe='/')}"
-
-
-def _read_published_question_set_json(filename: str) -> dict:
-    """Read a question-set JSON object from the published datasets repo."""
-    with urlopen(
-        _question_set_raw_url(filename),
-        timeout=QUESTION_SET_READ_TIMEOUT_SECONDS,
-    ) as f:
-        content = f.read()
-
-    try:
-        return json.loads(content)
-    except json.JSONDecodeError:
-        pointer = content.decode("utf-8").strip()
-        if filename == latest_question_set_filename("llm") and pointer.endswith(".json"):
-            return _read_published_question_set_json(pointer)
-        raise
-
-
-def read_question_set_json(filename: str, run_locally: bool = False) -> dict:
-    """Download/read question set JSON and return the raw parsed object.
-
-    Args:
-        filename: Published dataset repo question-set filename or local path to the JSON.
-        run_locally: If True, read from local path instead of downloading.
-    """
-    if run_locally:
-        with open(filename, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    else:
-        data = _read_published_question_set_json(filename)
-
-    if not isinstance(data, dict) or data.get("questions") is None:
-        raise ValueError(f"Could not download/load question set {filename}")
-
-    return data
 
 
 def get_latest_llm_question_set_metadata(run_locally: bool = False) -> dict[str, str]:
@@ -479,123 +229,3 @@ def get_latest_llm_question_set_metadata(run_locally: bool = False) -> dict[str,
         "forecast_due_date": forecast_due_date,
         "question_set": question_set,
     }
-
-
-def download_and_read_question_set_file(filename: str, run_locally: bool = False) -> pd.DataFrame:
-    """Read question set JSON and return questions as DataFrame.
-
-    Args:
-        filename: Published dataset repo question-set filename or local path to the JSON.
-        run_locally: If True, read from local path instead of the published dataset repo.
-    """
-    data = read_question_set_json(filename, run_locally=run_locally)
-    questions = data.get("questions")
-    df = pd.DataFrame(questions)
-    df = BaseSource._make_columns_hashable(df)
-    return df
-
-
-# ---------------------------------------------------------------------------
-# Forecast file IO
-# ---------------------------------------------------------------------------
-
-
-def get_valid_forecast_files_and_dates(
-    bucket: str,
-    only_keep_date: str = "",
-) -> tuple[list[str], list[str]]:
-    """Return valid processed forecast filenames from bucket.
-
-    Args:
-        bucket: The GCP bucket to pull forecast files from.
-        only_keep_date: If provided, only include files starting with this date.
-    """
-    files = gcp.storage.list(bucket_name=bucket, mnt=env.BUCKET_MOUNT_POINT)
-    files = [
-        f
-        for f in files
-        if f.endswith(".json")
-        and not posixpath.basename(f).startswith(RunMode.TEST.output_file_prefix)
-    ]
-    if only_keep_date:
-        return [f for f in files if f.startswith(only_keep_date)]
-
-    # Get unique, valid, date-named folders
-    date_folders = set()
-    for f in files:
-        if "/" not in f:
-            continue
-        try:
-            folder = f.split("/", 1)[0]
-            datetime.strptime(folder, "%Y-%m-%d")
-            date_folders.add(folder)
-        except ValueError:
-            raise ValueError(f"Problem with file organization on {bucket}")
-
-    files = [f for f in files if f.split("/")[0] in date_folders]
-    return files, sorted(date_folders)
-
-
-def _skip_forecast_file(filename: str, reason: str) -> None:
-    """Log and alert on Slack that a forecast file is skipped, then return None for the caller.
-
-    Args:
-        filename (str): Path to the forecast JSON file.
-        reason (str): Why the file is skipped.
-    """
-    from helpers import slack
-
-    message = f"Problem processing {filename}. {reason}"
-    logger.error(colored(message, "yellow"))
-    slack.send_message(message=f"*FORECAST FILE SKIPPED*\n{message}")
-    return None
-
-
-def read_forecast_file(filename: str, f: TextIO | None = None) -> dict | None:
-    """Read a forecast JSON file and validate its content.
-
-    Args:
-        filename: Path to the forecast JSON file.
-        f: Open file handle. If None, filename will be opened.
-    """
-    logger.info(f"Reading forecast file {filename}")
-
-    try:
-        if f:
-            data = json.load(f)
-        else:
-            with open(filename, "r", encoding="utf-8") as f:
-                data = json.load(f)
-    except json.JSONDecodeError as e:
-        return _skip_forecast_file(filename, f"Invalid JSON: {e}")
-
-    if not data or not isinstance(data, dict):
-        return _skip_forecast_file(filename, "Can't load JSON.")
-
-    organization = data.get("organization")
-    model = data.get("model")
-    model_organization = data.get("model_organization")
-    question_set = data.get("question_set")
-    forecasts = data.get("forecasts")
-    if not organization or not model or not model_organization or not question_set or not forecasts:
-        return _skip_forecast_file(filename, "Missing required fields.")
-
-    if not isinstance(question_set, str):
-        return _skip_forecast_file(filename, "`question_set` is not a string.")
-    question_set_match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})-(llm|human)\.json", question_set)
-    if not question_set_match:
-        return _skip_forecast_file(filename, f"Issue with question set filename: {question_set}")
-    forecast_due_date = question_set_match.group(1)
-    if Path(filename).name[:10] != forecast_due_date:
-        return _skip_forecast_file(
-            filename, f"Forecast filename date does not match `question_set`: {question_set}"
-        )
-
-    df = pd.DataFrame(forecasts)
-    if df.empty:
-        return _skip_forecast_file(filename, "Couldn't load forecasts as df.")
-
-    df = df.drop(labels="reasoning", axis=1, errors="ignore")
-    data["df"] = df
-
-    return data

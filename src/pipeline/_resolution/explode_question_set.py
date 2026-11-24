@@ -1,14 +1,10 @@
 """Explode a question set into one row per (question x resolution_date x direction)."""
 
-from __future__ import annotations
-
 import itertools
 import logging
+from datetime import date
 
 import pandas as pd
-
-from helpers import dates
-from sources import MARKET_SOURCE_NAMES
 
 logger = logging.getLogger(__name__)
 
@@ -29,12 +25,19 @@ def get_resolution_dates(question_set_df: pd.DataFrame) -> list[str]:
     return sorted(resolution_dates)
 
 
-def explode_question_set(question_set_df: pd.DataFrame, forecast_due_date: str) -> pd.DataFrame:
+def explode_question_set(
+    question_set_df: pd.DataFrame,
+    forecast_due_date: str,
+    market_sources: list[str],
+    today: date,
+) -> pd.DataFrame:
     """Explode a question set DataFrame into resolvable rows.
 
     Args:
         question_set_df: DataFrame with columns [id, source, resolution_dates].
         forecast_due_date: ISO date string (YYYY-MM-DD).
+        market_sources: The names of the market sources, whose questions get every date.
+        today: Only the resolution dates before it are kept.
 
     Returns:
         Exploded DataFrame with columns [id, source, direction, forecast_due_date, resolution_date].
@@ -48,9 +51,7 @@ def explode_question_set(question_set_df: pd.DataFrame, forecast_due_date: str) 
 
     # Market questions get all resolution dates
     df["resolution_dates"] = df.apply(
-        lambda x: (
-            all_resolution_dates if x["source"] in MARKET_SOURCE_NAMES else x["resolution_dates"]
-        ),
+        lambda x: all_resolution_dates if x["source"] in market_sources else x["resolution_dates"],
         axis=1,
     )
 
@@ -58,7 +59,7 @@ def explode_question_set(question_set_df: pd.DataFrame, forecast_due_date: str) 
     df = df.explode("resolution_dates", ignore_index=True)
     df.rename(columns={"resolution_dates": "resolution_date"}, inplace=True)
     df["resolution_date"] = pd.to_datetime(df["resolution_date"]).dt.date
-    df = df[df["resolution_date"] < dates.get_date_today()]
+    df = df[df["resolution_date"] < today]
 
     # Expand combo question directions
     df["direction"] = df.apply(

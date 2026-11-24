@@ -1,16 +1,31 @@
 """The `forecastbench-datasets` repository: read over its raw URLs, pushed to with `adapters.git`."""
 
+import json
 import logging
 import os
+import posixpath
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from urllib.parse import quote
+from urllib.request import urlopen
+
+import pandas as pd
+
+from core.types import make_columns_hashable
 
 from . import env
 
 logger = logging.getLogger(__name__)
 
 DATASETS_QUESTION_SETS_GIT_FOLDER = "datasets/question_sets"
+
+DATASETS_QUESTION_SETS_RAW_BASE_URL = (
+    "https://raw.githubusercontent.com/forecastingresearch/forecastbench-datasets"
+    f"/refs/heads/main/{DATASETS_QUESTION_SETS_GIT_FOLDER}"
+)
+
+QUESTION_SET_READ_TIMEOUT_SECONDS = 30
 
 
 def latest_question_set_filename(target: str) -> str:
@@ -20,6 +35,75 @@ def latest_question_set_filename(target: str) -> str:
         target (str): The question set target, ``"llm"`` or ``"human"``
     """
     return f"latest-{target}.json"
+
+
+def _normalize_question_set_filename(filename: str) -> str:
+    """Return a safe relative question-set filename for the datasets repo raw URL."""
+    normalized_filename = posixpath.normpath(filename)
+    if (
+        filename.startswith("/")
+        or normalized_filename in {".", ".."}
+        or normalized_filename.startswith("../")
+    ):
+        raise ValueError(f"Question set filename must be relative: {filename}")
+
+    return normalized_filename
+
+
+def _question_set_raw_url(filename: str) -> str:
+    """Return the raw GitHub URL for a published question-set file."""
+    normalized_filename = _normalize_question_set_filename(filename)
+    return f"{DATASETS_QUESTION_SETS_RAW_BASE_URL}/{quote(normalized_filename, safe='/')}"
+
+
+def _read_published_question_set_json(filename: str) -> dict:
+    """Read a question-set JSON object from the published datasets repo."""
+    with urlopen(
+        _question_set_raw_url(filename),
+        timeout=QUESTION_SET_READ_TIMEOUT_SECONDS,
+    ) as f:
+        content = f.read()
+
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError:
+        pointer = content.decode("utf-8").strip()
+        if filename == latest_question_set_filename("llm") and pointer.endswith(".json"):
+            return _read_published_question_set_json(pointer)
+        raise
+
+
+def read_question_set_json(filename: str, run_locally: bool = False) -> dict:
+    """Download/read question set JSON and return the raw parsed object.
+
+    Args:
+        filename: Published dataset repo question-set filename or local path to the JSON.
+        run_locally: If True, read from local path instead of downloading.
+    """
+    if run_locally:
+        with open(filename, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    else:
+        data = _read_published_question_set_json(filename)
+
+    if not isinstance(data, dict) or data.get("questions") is None:
+        raise ValueError(f"Could not download/load question set {filename}")
+
+    return data
+
+
+def download_and_read_question_set_file(filename: str, run_locally: bool = False) -> pd.DataFrame:
+    """Read question set JSON and return questions as DataFrame.
+
+    Args:
+        filename: Published dataset repo question-set filename or local path to the JSON.
+        run_locally: If True, read from local path instead of the published dataset repo.
+    """
+    data = read_question_set_json(filename, run_locally=run_locally)
+    questions = data.get("questions")
+    df = pd.DataFrame(questions)
+    df = make_columns_hashable(df)
+    return df
 
 
 @dataclass(frozen=True)
@@ -75,3 +159,12 @@ class GitDatasetsRepository:
             commit_message=f"publish {question_set}.",
             mirrors=mirrors,
         )
+
+    def read_question_set(self, name: str, question_set: str) -> pd.DataFrame:
+        """Return the questions of a question set from the repository's raw files on GitHub.
+
+        Args:
+          name (str): The benchmark's name
+          question_set (str): The question set file's name, such as `2026-10-25-llm.json`
+        """
+        return download_and_read_question_set_file(question_set)

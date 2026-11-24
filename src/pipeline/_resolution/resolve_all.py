@@ -1,22 +1,15 @@
 """Resolve all questions across sources."""
 
-from __future__ import annotations
-
 import logging
+from collections.abc import Mapping
 from datetime import date
-from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
+from pandera.typing import DataFrame
 
-from _schemas import ExplodedQuestionSetFrame, ResolveReadyFrame
-from sources import DATASET_SOURCE_NAMES
-
-if TYPE_CHECKING:
-    from pandera.typing import DataFrame
-
-    from _fb_types import QuestionBank
-    from sources._base import BaseSource
+from core.protocols import Source
+from core.types import ExplodedQuestionSetFrame, QuestionBank, ResolveReadyFrame
 
 logger = logging.getLogger(__name__)
 
@@ -24,16 +17,18 @@ logger = logging.getLogger(__name__)
 def resolve_all(
     df: DataFrame[ExplodedQuestionSetFrame],
     question_bank: QuestionBank,
-    sources: dict[str, "BaseSource"],
+    sources: Mapping[str, Source],
     forecast_due_date: date,
+    dataset_sources: list[str],
 ) -> tuple[DataFrame[ResolveReadyFrame], list[str]]:
     """Resolve all questions in the exploded question set.
 
     Args:
         df: Exploded question set DataFrame.
         question_bank: {source_name: SourceQuestionBank}.
-        sources: {source_name: BaseSource instance}.
+        sources: {source_name: Source}.
         forecast_due_date: Forecast due date used for nullification gating.
+        dataset_sources: The names of the dataset sources, whose unresolved rows are dropped.
 
     Returns:
         (resolved_df, warnings_for_slack)
@@ -96,7 +91,7 @@ def resolve_all(
 
     # Remove unresolved data-source rows
     n_pre_drop = len(df)
-    df = df[~(df["source"].isin(DATASET_SOURCE_NAMES) & (~df["resolved"]))]
+    df = df[~(df["source"].isin(dataset_sources) & (~df["resolved"]))]
     unresolved_drop = n_pre_drop - len(df)
     if unresolved_drop > 0:
         logger.info(f"Dropped {unresolved_drop:,} dataset questions that have not yet resolved.")

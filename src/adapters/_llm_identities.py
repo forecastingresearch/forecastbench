@@ -4,9 +4,10 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 from utils.llm import model_runs
+from utils.llm.model_runs import ModelRun
 
-from helpers import constants
-from llm_forecaster.forecast_variants import (
+from core import constants
+from core.forecast_variants import (
     ALL_FORECAST_VARIANT_KEYS_WITHOUT_CONTEXT,
     SCRATCHPAD,
     SCRATCHPAD_WITH_FREEZE_VALUES,
@@ -21,16 +22,16 @@ from llm_forecaster.forecast_variants import (
     ForecastVariant,
     get_known_variant,
 )
-from llm_forecaster.output import display_model_name
 
-LLM_IDENTITY_COLUMNS = (
-    "model_key",
-    "model_run_key",
-    "model_run_slug",
-    "forecast_variant_key",
-    "uses_freeze_values",
-    "uses_tools",
-)
+
+def display_model_name(model_run: ModelRun, variant: ForecastVariant) -> str:
+    """Return the displayed model name for a model run and forecast variant."""
+    # The forecaster only produces the crowd-forecast variant now, and the leaderboard shows it
+    # under the plain slug. Retired variants such as zero-shot only appear in older files, which
+    # the leaderboard skips, so they keep their variant key in the name.
+    if variant == ZERO_SHOT_WITH_FREEZE_VALUES:
+        return model_run.slug
+    return f"{model_run.slug}-{variant.key}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -365,7 +366,7 @@ def identity_for_model_run_and_forecast_variant(
     return _identity_for_explicit_keys(model_run_key, forecast_variant_key)
 
 
-LegacyModelRunDeclaration = tuple[model_runs.ModelRun, ForecastVariant]
+type LegacyModelRunDeclaration = tuple[model_runs.ModelRun, ForecastVariant]
 
 
 def _legacy_model_name(base_model: str, variant: str) -> str:

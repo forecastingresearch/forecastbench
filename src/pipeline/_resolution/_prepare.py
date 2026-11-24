@@ -1,14 +1,11 @@
 """Prepare and validate forecast files for resolution."""
 
-from __future__ import annotations
-
 import logging
 
 import pandas as pd
 from pandas._libs.tslibs.np_datetime import OutOfBoundsDatetime
 
-from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
-from sources._base import BaseSource
+from core.types import make_columns_hashable
 
 logger = logging.getLogger(__name__)
 
@@ -20,8 +17,6 @@ _VALID_FORECAST_KEYS = [
     "resolution_date",
     "reasoning",
 ]
-
-_ALL_SOURCE_NAMES = MARKET_SOURCE_NAMES + DATASET_SOURCE_NAMES
 
 
 def convert_and_bound_dates(date_str):
@@ -37,6 +32,8 @@ def check_and_prepare_forecast_file(
     forecast_due_date: str,
     organization: str,
     valid_resolution_dates: list[str],
+    market_sources: list[str],
+    dataset_sources: list[str],
 ) -> pd.DataFrame:
     """Check and prepare the organization's forecast file.
 
@@ -46,6 +43,9 @@ def check_and_prepare_forecast_file(
         organization: The organization that created the forecasts.
         valid_resolution_dates: ISO dates asked in the question set this file was forecast on.
             Dataset forecasts on any other date are dropped.
+        market_sources: The names of the market sources.
+        dataset_sources: The names of the dataset sources. Forecasts on any other source are
+            dropped.
 
     Returns:
         Validated DataFrame ready for resolution.
@@ -57,7 +57,7 @@ def check_and_prepare_forecast_file(
     # Drop invalid sources
     df_len = len(df)
     df["source"] = df["source"].str.lower()
-    df = df[df["source"].isin(_ALL_SOURCE_NAMES)]
+    df = df[df["source"].isin(market_sources + dataset_sources)]
     if df_len != len(df):
         logger.warning(
             f"Preparing {organization} dataframe: Dropped {df_len - len(df)} rows because of "
@@ -79,13 +79,13 @@ def check_and_prepare_forecast_file(
     df_len = len(df)
     df["resolution_date"] = df["resolution_date"].str.slice(0, 10)
     df = df[
-        df["source"].isin(MARKET_SOURCE_NAMES)
+        df["source"].isin(market_sources)
         | (
-            (df["source"].isin(DATASET_SOURCE_NAMES))
+            (df["source"].isin(dataset_sources))
             & (df["resolution_date"].isin(valid_resolution_dates))
         )
     ]
-    df.loc[df["source"].isin(MARKET_SOURCE_NAMES), "resolution_date"] = pd.NaT
+    df.loc[df["source"].isin(market_sources), "resolution_date"] = pd.NaT
     df["resolution_date"] = df["resolution_date"].apply(convert_and_bound_dates)
     if df_len != len(df):
         logger.warning(
@@ -97,10 +97,10 @@ def check_and_prepare_forecast_file(
     df["forecast_due_date"] = pd.to_datetime(forecast_due_date)
 
     # Make columns hashable
-    df = BaseSource._make_columns_hashable(df)
+    df = make_columns_hashable(df)
 
     # Ensure no duplicate forecasts for dataset questions
-    df_dataset = df[df["source"].isin(DATASET_SOURCE_NAMES)]
+    df_dataset = df[df["source"].isin(dataset_sources)]
     df_tmp = df_dataset.drop_duplicates(
         subset=["id", "source", "resolution_date", "direction"], keep="first", ignore_index=True
     )
@@ -123,27 +123,34 @@ def check_and_prepare_forecast_file(
     return df
 
 
-def set_resolution_dates(df: pd.DataFrame, df_question_resolutions: pd.DataFrame) -> pd.DataFrame:
+def set_resolution_dates(
+    df: pd.DataFrame,
+    df_question_resolutions: pd.DataFrame,
+    market_sources: list[str],
+    dataset_sources: list[str],
+) -> pd.DataFrame:
     """Set resolution dates by merging forecast file with resolved question set.
 
     Args:
         df: Prepared forecast DataFrame.
         df_question_resolutions: Resolved question set DataFrame.
+        market_sources: The names of the market sources.
+        dataset_sources: The names of the dataset sources.
 
     Returns:
         Merged DataFrame with resolution dates set.
     """
     logger.info("Setting resolution dates.")
 
-    df_market_sources = df[df["source"].isin(MARKET_SOURCE_NAMES)].copy()
-    df_dataset_sources = df[df["source"].isin(DATASET_SOURCE_NAMES)].copy()
+    df_market_sources = df[df["source"].isin(market_sources)].copy()
+    df_dataset_sources = df[df["source"].isin(dataset_sources)].copy()
 
     # Market questions: drop resolution_date, join on existing resolution dates
     df_market_sources = df_market_sources.drop(
         columns=["resolution_date"] if "resolution_date" in df_market_sources.columns else []
     )
     df_market_sources = pd.merge(
-        df_question_resolutions[df_question_resolutions["source"].isin(MARKET_SOURCE_NAMES)],
+        df_question_resolutions[df_question_resolutions["source"].isin(market_sources)],
         df_market_sources,
         how="left",
         on=["id", "source", "direction", "forecast_due_date"],
@@ -151,7 +158,7 @@ def set_resolution_dates(df: pd.DataFrame, df_question_resolutions: pd.DataFrame
 
     # Data questions: match on resolution_date too
     df_dataset_sources = pd.merge(
-        df_question_resolutions[df_question_resolutions["source"].isin(DATASET_SOURCE_NAMES)],
+        df_question_resolutions[df_question_resolutions["source"].isin(dataset_sources)],
         df_dataset_sources,
         how="left",
         on=["id", "source", "direction", "forecast_due_date", "resolution_date"],

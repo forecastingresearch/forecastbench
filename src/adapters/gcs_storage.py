@@ -3,17 +3,36 @@
 import json
 import logging
 import os
+import posixpath
+import re
 import tempfile
-from dataclasses import dataclass
-from datetime import date, timezone
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import TextIO
 
 import pandas as pd
+import pandera.pandas as pa
 from pandera.typing import DataFrame
+from termcolor import colored
 from utils import gcp
 
-from core import constants
-from core.types import Audience, MetadataFrame, QuestionSet, StepOutcome, TaskOutcome, TaskStatus
+from core import constants, dates
+from core.run_mode import RunMode
+from core.types import (
+    Audience,
+    MetadataFrame,
+    QuestionBank,
+    QuestionFrame,
+    QuestionSet,
+    ResolutionFrame,
+    SourceQuestionBank,
+    StepOutcome,
+    TaskOutcome,
+    TaskStatus,
+    UnreadableForecastFileError,
+)
+from sources import ALL_SOURCE_NAMES, MARKET_SOURCE_NAMES, SOURCE_METADATA
 
 from . import data_utils, env
 from .git_datasets_repository import latest_question_set_filename
@@ -50,6 +69,243 @@ def load_question_metadata(local_filename: str | None = None) -> DataFrame[Metad
     return MetadataFrame.validate(dfmeta)
 
 
+def _read_acled_dfr(local_question_bank_dir: str) -> pd.DataFrame:
+    """Read the ACLED fetch file and build the resolution DataFrame.
+
+    The dff -> dfr transform (year-prefix fix, one-hot encode, aggregate) is owned by the
+    domain layer; this is just the IO wrapper that reads the fetch file off the unzipped
+    question bank and delegates to it, so the transform lives in exactly one place.
+    """
+    from sources.acled import FETCH_COLUMN_DTYPE, AcledSource
+
+    filenames = data_utils.generate_filenames("acled")
+    local_filename = f"{local_question_bank_dir}/{filenames['jsonl_fetch']}"
+    dff = pd.read_json(
+        local_filename,
+        lines=True,
+        dtype=FETCH_COLUMN_DTYPE,
+        convert_dates=False,
+    )
+    dfr, _, _ = AcledSource._prepare_resolution_data(dff)
+    return dfr
+
+
+def load_question_bank(
+    sources_to_get: list[str] | None = None, today: date | None = None
+) -> QuestionBank:
+    """Load the question bank from GCS/local.
+
+    Args:
+        sources_to_get: List of source names. Defaults to ALL_SOURCE_NAMES.
+        today: The day each market question file must have been written on. Defaults to the
+            clock's.
+
+    Returns:
+        QuestionBank: {source_name: SourceQuestionBank}.
+    """
+    if sources_to_get is None:
+        sources_to_get = ALL_SOURCE_NAMES
+
+    logger.info("Getting resolution values...")
+    if today is None:
+        today = dates.get_date_today()
+
+    # Check market dfq files are up-to-date
+    any_out_of_date_dfq = False
+    for source in MARKET_SOURCE_NAMES:
+        if SOURCE_METADATA[source]["dfq_is_frozen"]:
+            # Nothing writes these question files any more, so they are out of date by design.
+            # A source we no longer fetch but still update is not frozen: its dfq is rewritten
+            # every night, and a stale one means the update job stopped running.
+            continue
+        last_updated_dfq = data_utils.get_last_modified_time_of_dfq_from_cloud_storage(source)
+        any_out_of_date_dfq |= last_updated_dfq is None or last_updated_dfq.date() < today
+        if last_updated_dfq is None or last_updated_dfq.date() < today:
+            last_updated = last_updated_dfq.date() if last_updated_dfq else "(does not exist)"
+            logger.error(
+                colored(
+                    f"ERROR: dfq for `{source}` is out of date. "
+                    f"dfq was last updated {last_updated} but today is {today}. "
+                    "Run fetch/update.",
+                    "red",
+                )
+            )
+
+    last_updated_tarball = gcp.storage.get_last_modified_time(
+        bucket_name=env.QUESTION_BANK_BUCKET,
+        filename=f"{env.QUESTION_BANK_BUCKET}.tar.gz",
+    )
+    if last_updated_tarball is None or last_updated_tarball.date() < today:
+        last_updated = last_updated_tarball.date() if last_updated_tarball else "(does not exist)"
+        logger.warning(
+            colored(
+                f"WARNING: Question Bank tarball is out of date."
+                f"dfq was last updated {last_updated} but today is {today}. "
+                "Run fetch/update.",
+                "yellow",
+            )
+        )
+
+    if any_out_of_date_dfq:
+        raise ValueError("Market-based dfq files need updating.")
+
+    question_bank = _build_question_bank(sources_to_get)
+    return question_bank
+
+
+def _build_question_bank(sources_to_get: list[str]) -> QuestionBank:
+    """Read question and resolution DataFrames from disk."""
+    local_question_bank_dir = data_utils.get_local_file_dir(bucket=env.QUESTION_BANK_BUCKET)
+    question_bank: QuestionBank = {}
+
+    # Load question DataFrames
+    for source in sources_to_get:
+        filenames = data_utils.generate_filenames(source)
+        source_question_file = filenames.get("jsonl_question")
+        local_filename = f"{local_question_bank_dir}/{source_question_file}"
+        dfq = pd.read_json(local_filename, lines=True, convert_dates=False)
+        if dfq.empty:
+            raise ValueError(f"Could not read {local_filename}")
+        dfq = QuestionFrame.validate(dfq)
+        question_bank[source] = SourceQuestionBank(dfq=dfq, dfr=pd.DataFrame())
+
+    # Load resolution DataFrames
+    for source in sources_to_get:
+        if source == "acled":
+            dfr = _read_acled_dfr(local_question_bank_dir)
+            question_bank[source].dfr = dfr
+        else:
+            files = [
+                os.path.join(root, filename)
+                for root, _, filenames_list in os.walk(f"{local_question_bank_dir}/{source}")
+                for filename in filenames_list
+                if "hash_mapping.json" not in filename
+            ]
+            validated = []
+            for f in files:
+                try:
+                    raw = pd.read_json(f, lines=True, convert_dates=False)
+                    validated.append(ResolutionFrame.validate(raw))
+                except (ValueError, pa.errors.SchemaError) as e:
+                    logger.warning(
+                        f"Skipped {source} resolution file as it could not be read or does not "
+                        f"match the ResolutionFrame schema: {os.path.basename(f)}: {e}"
+                    )
+                    continue
+            if len(validated) == 0:
+                raise ValueError(f"Could not find a resolution file for {source}.")
+            dfr = pd.concat(validated, ignore_index=True)
+            dfr["date"] = pd.to_datetime(dfr["date"], format="mixed")
+            question_bank[source].dfr = dfr
+
+    logger.info("Done!")
+    return question_bank
+
+
+def get_valid_forecast_files_and_dates(
+    bucket: str,
+    only_keep_date: str = "",
+) -> tuple[list[str], list[str]] | list[str]:
+    """Return valid processed forecast filenames from bucket, and the date folders they are in.
+
+    Args:
+        bucket: The GCP bucket to pull forecast files from.
+        only_keep_date: If provided, only include files starting with this date, and return the
+            files alone.
+    """
+    files = gcp.storage.list(bucket_name=bucket, mnt=env.BUCKET_MOUNT_POINT)
+    files = [
+        f
+        for f in files
+        if f.endswith(".json")
+        and not posixpath.basename(f).startswith(RunMode.TEST.output_file_prefix)
+    ]
+    if only_keep_date:
+        return [f for f in files if f.startswith(only_keep_date)]
+
+    # Get unique, valid, date-named folders
+    date_folders = set()
+    for f in files:
+        if "/" not in f:
+            continue
+        try:
+            folder = f.split("/", 1)[0]
+            datetime.strptime(folder, "%Y-%m-%d")
+            date_folders.add(folder)
+        except ValueError:
+            raise ValueError(f"Problem with file organization on {bucket}")
+
+    files = [f for f in files if f.split("/")[0] in date_folders]
+    return files, sorted(date_folders)
+
+
+def _unreadable_forecast_file(filename: str, reason: str) -> UnreadableForecastFileError:
+    """Log that a forecast file is skipped and return the error that says why.
+
+    Args:
+        filename (str): Path to the forecast JSON file.
+        reason (str): Why the file is skipped.
+    """
+    message = f"Problem processing {filename}. {reason}"
+    logger.error(colored(message, "yellow"))
+    return UnreadableForecastFileError(message)
+
+
+def read_forecast_file(filename: str, f: TextIO | None = None) -> dict:
+    """Read a forecast JSON file and validate its content.
+
+    Args:
+        filename: Path to the forecast JSON file.
+        f: Open file handle. If None, filename will be opened.
+
+    Raises:
+        UnreadableForecastFileError: The file cannot be resolved; the error is logged first.
+    """
+    logger.info(f"Reading forecast file {filename}")
+
+    try:
+        if f:
+            data = json.load(f)
+        else:
+            with open(filename, "r", encoding="utf-8") as f:
+                data = json.load(f)
+    except json.JSONDecodeError as e:
+        raise _unreadable_forecast_file(filename, f"Invalid JSON: {e}")
+
+    if not data or not isinstance(data, dict):
+        raise _unreadable_forecast_file(filename, "Can't load JSON.")
+
+    organization = data.get("organization")
+    model = data.get("model")
+    model_organization = data.get("model_organization")
+    question_set = data.get("question_set")
+    forecasts = data.get("forecasts")
+    if not organization or not model or not model_organization or not question_set or not forecasts:
+        raise _unreadable_forecast_file(filename, "Missing required fields.")
+
+    if not isinstance(question_set, str):
+        raise _unreadable_forecast_file(filename, "`question_set` is not a string.")
+    question_set_match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})-(llm|human)\.json", question_set)
+    if not question_set_match:
+        raise _unreadable_forecast_file(
+            filename, f"Issue with question set filename: {question_set}"
+        )
+    forecast_due_date = question_set_match.group(1)
+    if Path(filename).name[:10] != forecast_due_date:
+        raise _unreadable_forecast_file(
+            filename, f"Forecast filename date does not match `question_set`: {question_set}"
+        )
+
+    df = pd.DataFrame(forecasts)
+    if df.empty:
+        raise _unreadable_forecast_file(filename, "Couldn't load forecasts as df.")
+
+    df = df.drop(labels="reasoning", axis=1, errors="ignore")
+    data["df"] = df
+
+    return data
+
+
 @dataclass(frozen=True)
 class GcsStorage:
     """`BenchmarkStorage` on today's buckets.
@@ -59,6 +315,8 @@ class GcsStorage:
 
     # A question set, a forecast file or a transcript is written under it before its upload.
     local_dir: str | os.PathLike
+    # Where each bucket's files are read, by bucket name: its mount, or its unpacked tarball.
+    _local_dirs: dict[str, str] = field(default_factory=dict, init=False, repr=False)
 
     def read_shared_metadata(self) -> DataFrame[MetadataFrame]:
         """Return the question bank's `question_metadata.jsonl`, through `/tmp`."""
@@ -166,6 +424,104 @@ class GcsStorage:
                 local_filename=f"{local_dir}/{question_set}",
             )
             return Path(local_filename).read_bytes()
+
+    def read_question_bank(self, night: date) -> QuestionBank:
+        """Return every source's questions and resolution values, from the question bank's mount.
+
+        Raises when the question file of a market source the job still updates was last written
+        before the night.
+
+        Args:
+          night (date): The night the bank must be current for
+        """
+        return load_question_bank(today=night)
+
+    def read_forecast_file_names(self, name: str, round_name: str) -> list[str]:
+        """Return the files in the forecast sets bucket whose name starts with the round's, sorted.
+
+        The bucket is read from its mount, or from its tarball, fetched now, when it has none.
+
+        Args:
+          name (str): The benchmark's name
+          round_name (str): The round's folder name in the bucket, such as `2025-03-02`
+        """
+        files, _ = get_valid_forecast_files_and_dates(bucket=env.FORECAST_SETS_BUCKET)
+        names = [f for f in files if f.startswith(round_name)]
+        self._local_dirs[env.FORECAST_SETS_BUCKET] = data_utils.get_local_file_dir(
+            bucket=env.FORECAST_SETS_BUCKET
+        )
+        return names
+
+    def read_forecast_file(self, name: str, filename: str) -> dict:
+        """Return one forecast file of the round `read_forecast_file_names` listed last.
+
+        Args:
+          name (str): The benchmark's name
+          filename (str): The file's name in the forecast sets bucket
+
+        Raises:
+          UnreadableForecastFileError: The file cannot be resolved; the message says why.
+        """
+        return read_forecast_file(
+            filename=f"{self._local_dirs[env.FORECAST_SETS_BUCKET]}/{filename}"
+        )
+
+    def write_resolution_set(
+        self, name: str, due_date: date, question_set: str, resolutions: pd.DataFrame
+    ) -> None:
+        """Write `<due_date>_resolution_set.json` and upload it to the public release bucket.
+
+        It lands in `datasets/resolution_sets/`, where `push_datasets` finds it. The
+        file goes through `/tmp`.
+
+        Args:
+          name (str): The benchmark's name
+          due_date (date): The forecast due date of the round
+          question_set (str): The name of the question set file the resolutions are for
+          resolutions (pd.DataFrame): One row per question, direction and resolution date
+        """
+        forecast_due_date = due_date.isoformat()
+        basename = f"{forecast_due_date}_resolution_set.json"
+        local_filename = f"/tmp/{basename}"
+        df = resolutions[
+            ["id", "source", "direction", "resolution_date", "resolved_to", "resolved"]
+        ]
+        df["direction"] = df["direction"].apply(lambda x: None if len(x) == 0 else x)
+        df["resolution_date"] = df["resolution_date"].dt.strftime("%Y-%m-%d").astype(str)
+        json_data = {
+            "forecast_due_date": forecast_due_date,
+            "question_set": question_set,
+            "resolutions": df.to_dict(orient="records"),
+        }
+        with open(local_filename, "w") as json_file:
+            json.dump(json_data, json_file, indent=4)
+        logger.info(f"Wrote Resolution File {local_filename}.")
+
+        upload_folder = "datasets/resolution_sets"
+        gcp.storage.upload(
+            bucket_name=env.PUBLIC_RELEASE_BUCKET,
+            local_filename=local_filename,
+            destination_folder=upload_folder,
+        )
+        logger.info(f"Uploaded Resolution File {local_filename} to {upload_folder}.")
+
+    def write_processed_forecast_file(self, name: str, filename: str, processed: dict) -> None:
+        """Upload the processed file to the processed forecast sets bucket, through `/tmp/tmp.json`.
+
+        Args:
+          name (str): The benchmark's name
+          filename (str): The forecast file's name, which the processed file takes
+          processed (dict): The processed forecast file, written as JSON in the key order given
+        """
+        local_filename = "/tmp/tmp.json"
+        with open(local_filename, "w") as f:
+            f.write(json.dumps(processed, indent=4))
+
+        gcp.storage.upload(
+            bucket_name=env.PROCESSED_FORECAST_SETS_BUCKET,
+            local_filename=local_filename,
+            filename=filename,
+        )
 
     def read_step_outcome(self, night: date, step: str) -> StepOutcome | None:
         """Return the outcome stored at `step_outcomes/<night>/<step>.json` in the workspace bucket.

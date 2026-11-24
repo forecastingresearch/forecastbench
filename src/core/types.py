@@ -17,6 +17,8 @@ import pandas as pd
 import pandera.pandas as pa
 from pandera.typing import DataFrame, Series
 
+from core.constants import RETIRED_FORECASTERS
+
 
 class QuestionType(Enum):
     """The shape of a question and of a forecast on it."""
@@ -175,6 +177,48 @@ class ExplodedQuestionSetFrame(pa.DataFrameModel):
 
         strict = False
         coerce = True
+
+
+class UnreadableForecastFileError(Exception):
+    """A forecast file that cannot be resolved: not JSON, a required field missing, or no forecasts.
+
+    The message says which file and why.
+    """
+
+
+def make_columns_hashable(df: pd.DataFrame) -> pd.DataFrame:
+    """Turn the lists in the `id` and `direction` columns into tuples, and a missing value into ().
+
+    A combination question's `id` and a forecast's `direction` are lists in the files and tuples
+    in the frames, so they can be compared, merged and grouped on. The frame is changed in place.
+
+    Args:
+      df (pd.DataFrame): Rows of a question set, a forecast file or a resolution
+
+    Returns:
+      df (pd.DataFrame): The same frame
+    """
+    for col in ["id", "direction"]:
+        if col in df.columns:
+            df[col] = df[col].apply(lambda x: tuple(x) if isinstance(x, list) else x)
+            df[col] = df[col].apply(lambda x: tuple() if pd.isna(x) else x)
+    return df
+
+
+def is_retired_forecaster(organization: object, model_organization: object, model: object) -> bool:
+    """Tell whether a file's organization, model organization and model name a retired forecaster.
+
+    The fields are compared, not hashed, so a field a file holds as a JSON list or object names no
+    retired forecaster and the file goes on as any other.
+
+    Args:
+      organization (object): The file's `organization`
+      model_organization (object): Its `model_organization`
+      model (object): Its `model`
+    """
+    return any(
+        (organization, model_organization, model) == retired for retired in RETIRED_FORECASTERS
+    )
 
 
 class ResolveReadyFrame(ExplodedQuestionSetFrame):

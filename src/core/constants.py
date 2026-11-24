@@ -2,7 +2,15 @@
 
 from datetime import datetime, timedelta
 
+# The organization FRI's own forecast files name, and the model organization of its comparison
+# forecasters, such as the Imputed Forecaster.
 BENCHMARK_NAME = "ForecastBench"
+
+# The forecasters FRI no longer runs, by organization, model organization and model. Their forecast
+# files and processed files stay in the buckets as last written: resolve leaves their forecast
+# files unresolved and the leaderboards leave their processed files out.
+RETIRED_FORECASTERS = frozenset({(BENCHMARK_NAME, BENCHMARK_NAME, "Naive Forecaster")})
+
 BENCHMARK_EMAIL = "forecastbench@forecastingresearch.org"
 BENCHMARK_URL = "https://www.forecastbench.org"
 BENCHMARK_USER_AGENT = f"{BENCHMARK_NAME}Bot/0.0 ({BENCHMARK_URL}; {BENCHMARK_EMAIL})"
@@ -21,13 +29,7 @@ BENCHMARK_START_DATE_EPOCHTIME_MS = BENCHMARK_START_DATE_EPOCHTIME * 1000
 QUESTION_BANK_DATA_STORAGE_START_DATETIME = BENCHMARK_START_DATE_DATETIME - timedelta(days=360)
 QUESTION_BANK_DATA_STORAGE_START_DATE = QUESTION_BANK_DATA_STORAGE_START_DATETIME.date()
 
-FORECAST_HORIZONS_IN_DAYS = [
-    7,  # 1 week
-    30,  # 1 month
-    90,  # 3 months
-    180,  # 6 months
-    365,  # 1 year
-]
+FORECAST_HORIZONS_IN_DAYS = [7, 30, 90, 180, 365]
 
 QUESTION_FILE_COLUMN_DTYPE = {
     "id": str,
