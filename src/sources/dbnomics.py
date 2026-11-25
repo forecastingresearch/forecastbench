@@ -12,9 +12,8 @@ import pandera.pandas as pa
 import requests
 from pandera.typing import DataFrame
 
-from _fb_types import UpdateResult
-from _schemas import DbnomicsFetchFrame, QuestionFrame, ResolutionFrame
-from helpers import constants, data_utils, dates
+from core import backoff_handlers, constants, dates
+from core.types import DbnomicsFetchFrame, QuestionFrame, ResolutionFrame, UpdateResult
 
 from ._dataset import DatasetSource
 from .dbnomics_questions import ECB_QUESTIONS, METEOFRANCE_STATIONS
@@ -284,7 +283,7 @@ class DbnomicsSource(DatasetSource):
         backoff.expo,
         requests.exceptions.RequestException,
         max_time=300,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _call_endpoint(self, id: str, today) -> pd.DataFrame | None:
         """Fetch a single DBnomics series and return its observation rows (or None if empty).

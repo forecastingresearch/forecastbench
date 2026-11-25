@@ -1,5 +1,6 @@
 """Compare Super performance to best LLM performance."""
 
+import logging
 import os
 import sys
 from datetime import datetime
@@ -14,8 +15,10 @@ from variables import (
     SUPER_FILE,
 )
 
-sys.path.append(os.path.join(os.path.dirname(__file__), "../.."))
-from src.helpers import resolution
+sys.path.append(os.path.join(os.path.dirname(__file__), "../../src"))
+from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
+
+logging.basicConfig(level=logging.INFO)
 
 
 def make_list_hashable(df, col):
@@ -97,7 +100,7 @@ def get_correct_resolution_dates_for_market_questions(df):
     """
     columns = df.columns
     results = []
-    for source in resolution.MARKET_SOURCES:
+    for source in MARKET_SOURCE_NAMES:
         print(source)
         df_source = df[df["source"] == source].copy()
         filename = f"{source}_questions.jsonl"
@@ -184,7 +187,7 @@ def main():
 
     df["resolution_date"] = pd.to_datetime(df["resolution_date"])
     filtered_df = get_correct_resolution_dates_for_market_questions(df.copy())
-    non_market_df = df[df["source"].isin(resolution.DATA_SOURCES)]
+    non_market_df = df[df["source"].isin(DATASET_SOURCE_NAMES)]
     df = (
         pd.concat([filtered_df, non_market_df], ignore_index=True)
         .sort_values(
@@ -197,8 +200,8 @@ def main():
     )
 
     def get_scores(group, score_col):
-        market_mean = group[group["source"].isin(resolution.MARKET_SOURCES)][score_col].mean()
-        non_market_mean = group[~group["source"].isin(resolution.MARKET_SOURCES)][score_col].mean()
+        market_mean = group[group["source"].isin(MARKET_SOURCE_NAMES)][score_col].mean()
+        non_market_mean = group[~group["source"].isin(MARKET_SOURCE_NAMES)][score_col].mean()
 
         if pd.isna(market_mean):
             return non_market_mean

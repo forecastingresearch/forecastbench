@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from calendar import WEDNESDAY
 from enum import Enum
 from typing import Any, ClassVar
 
@@ -15,9 +16,9 @@ import pandera.pandas as pa
 import requests
 from pandera.typing import DataFrame
 
-from _fb_types import UpdateResult
-from _schemas import AcledFetchFrame, AcledResolutionFrame, QuestionFrame
-from helpers import constants, data_utils, dates
+from core import backoff_handlers, constants, dates
+from core.types import AcledFetchFrame, AcledResolutionFrame, QuestionFrame, UpdateResult
+from rules import cadences
 
 from ._dataset import DatasetSource
 
@@ -138,6 +139,8 @@ class AcledSource(DatasetSource):
     """Armed Conflict Location & Event Data source with custom resolution logic."""
 
     name: ClassVar[str] = "acled"
+    # Fetched and updated on Wednesdays only. See Issue #115.
+    cadence = cadences.weekly(WEDNESDAY)
     resolution_schema: ClassVar[type] = AcledResolutionFrame
     additional_required_metadata_keys: ClassVar[set[str]] = {"retired_country_spellings"}
     question_types: ClassVar[frozenset[str]] = frozenset(_QUESTIONS)
@@ -223,7 +226,7 @@ class AcledSource(DatasetSource):
         backoff.expo,
         (requests.exceptions.Timeout, requests.exceptions.ConnectionError),
         max_time=60,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _get_access_token(self) -> str:
         """
@@ -263,7 +266,7 @@ class AcledSource(DatasetSource):
         backoff.expo,
         requests.exceptions.RequestException,
         max_time=3600,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _get_page(
         self, endpoint: str, headers: dict[str, str], params: dict[str, Any]
@@ -623,9 +626,8 @@ class AcledSource(DatasetSource):
     # ------------------------------------------------------------------
     # Private: aggregation helpers
     #
-    # The implementations live in helpers/acled.py (a light module the unrefactored
-    # base_eval naive forecaster imports without the fetch deps). We delegate here rather
-    # than the reverse so importing this heavy source module is not forced on base_eval.
+    # The implementations live in helpers/acled.py, a light module without the fetch deps, and
+    # these methods delegate to them.
     # ------------------------------------------------------------------
 
     @staticmethod

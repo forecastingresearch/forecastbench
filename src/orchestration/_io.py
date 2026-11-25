@@ -6,19 +6,16 @@ All GCS, filesystem, git, and Slack interactions live here.
 from __future__ import annotations
 
 import logging
-import os
-from pathlib import Path
 
 import pandera.pandas as pa
-from _schemas import MetadataFrame
 from pandera.typing import DataFrame
 from utils import gcp
 
-from adapters.gcs_storage import (
-    get_valid_forecast_files_and_dates as get_valid_forecast_files_and_dates,
-)
+from adapters import env
+
+# The ACLED and Wikipedia update jobs load the hash mappings through `_io`, and the metadata jobs
+# the question metadata.
 from adapters.gcs_storage import load_hash_mapping as load_hash_mapping
-from adapters.gcs_storage import load_question_bank as load_question_bank
 from adapters.gcs_storage import load_question_metadata as load_question_metadata
 
 # The question set reader lives with the repository it reads; the smoke test reads it through `_io`.
@@ -26,10 +23,12 @@ from adapters.git_datasets_repository import (
     latest_question_set_filename,
     read_question_set_json,
 )
-from helpers import constants, env
+from core import constants
+from core.types import MetadataFrame
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
 
 # ---------------------------------------------------------------------------
 # Hash mapping IO
@@ -73,26 +72,6 @@ def upload_question_metadata(
         bucket_name=env.QUESTION_BANK_BUCKET,
         local_filename=local_filename,
     )
-
-
-# ---------------------------------------------------------------------------
-# Upload functions
-# ---------------------------------------------------------------------------
-
-
-def write_text_file(local_filename: str | os.PathLike, text: str) -> None:
-    """Write text to a local file."""
-    path = Path(local_filename)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-
-
-def append_text_file(local_filename: str | os.PathLike, text: str) -> None:
-    """Append text to a local file."""
-    path = Path(local_filename)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
-        f.write(text)
 
 
 # ---------------------------------------------------------------------------

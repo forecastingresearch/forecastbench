@@ -6,8 +6,8 @@ Importable by any Cloud Run Job without triggering source-specific dependencies.
 
 from datetime import date
 
-from _fb_types import NullifiedQuestion, SourceType
-from helpers.constants import BENCHMARK_START_DATE_DATETIME_DATE
+from core.constants import BENCHMARK_START_DATE_DATETIME_DATE
+from core.types import NullifiedQuestion, SourceType
 
 SOURCE_METADATA = {
     "acled": {

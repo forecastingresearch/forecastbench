@@ -8,14 +8,14 @@ from typing import TYPE_CHECKING, ClassVar
 import numpy as np
 import pandas as pd
 
-from _fb_types import SourceType
+from core.types import SourceType
 
 from ._base import BaseSource
 
 if TYPE_CHECKING:
     from pandera.typing import DataFrame
 
-    from _schemas import QuestionFrame, ResolutionFrame, ResolveReadyFrame
+    from core.types import QuestionFrame, ResolutionFrame, ResolveReadyFrame
 
 logger = logging.getLogger(__name__)
 

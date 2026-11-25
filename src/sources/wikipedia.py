@@ -19,9 +19,8 @@ import pandas as pd
 import pandera.pandas as pa
 from pandera.typing import DataFrame
 
-from _fb_types import UpdateResult, WikipediaFetchResult
-from _schemas import QuestionFrame
-from helpers import constants, dates
+from core import constants, dates
+from core.types import QuestionFrame, UpdateResult, WikipediaFetchResult
 
 from ._dataset import DatasetSource
 
@@ -356,12 +355,9 @@ class WikipediaSource(DatasetSource):
     def _make_session() -> requests.Session:
         """Create an HTTP session with retry logic."""
         # NB: requests/bs4 are imported lazily here (and in _get_edit_history) rather than at module
-        # top level so that importing `sources.wikipedia` stays light. `helpers.wikipedia` (imported
-        # by the `base_eval` naive forecaster) and `sources.registry` (imported by resolve) both
-        # import this module, and neither job scrapes Wikipedia. A top-level import would force
-        # beautifulsoup4/lxml into their images.
-        # TODO: revisit once base_eval and resolve are refactored — if they stop importing this
-        # module at load time, these can move back to module-level imports.
+        # top level: the Wikipedia update job imports this module and does not scrape, and its
+        # image has neither library.
+        # TODO: move them back to module-level imports once the source jobs run from the one image.
         import requests
         from requests.adapters import HTTPAdapter
         from urllib3.util.retry import Retry

@@ -22,6 +22,10 @@ LLM_IDENTITY_COLUMNS = (
     "uses_tools",
 )
 
+# A market source mints no market that closes within this many days of the fetch, so a market can
+# still be published. A source cannot read a benchmark's `freeze_window_days`, which it equals.
+PUBLICATION_LEAD_DAYS = 10
+
 BENCHMARK_EMAIL = "forecastbench@forecastingresearch.org"
 BENCHMARK_URL = "https://www.forecastbench.org"
 BENCHMARK_USER_AGENT = f"{BENCHMARK_NAME}Bot/0.0 ({BENCHMARK_URL}; {BENCHMARK_EMAIL})"

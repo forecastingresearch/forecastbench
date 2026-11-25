@@ -12,7 +12,7 @@ import pandera.pandas as pa
 from pandera.typing import DataFrame
 from tqdm.asyncio import tqdm_asyncio
 
-from _schemas import MetadataFrame, QuestionFrame
+from core.types import MetadataFrame, QuestionFrame
 from helpers import metadata_llm, metadata_prompts, question_curation
 
 logger = logging.getLogger(__name__)

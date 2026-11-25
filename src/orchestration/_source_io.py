@@ -11,8 +11,9 @@ import pandas as pd
 from google.api_core.exceptions import NotFound
 from utils import gcp
 
-from _fb_types import WikipediaFetchResult
-from helpers import constants, data_utils, env
+from adapters import data_utils, env
+from core import constants
+from core.types import WikipediaFetchResult
 
 logger = logging.getLogger(__name__)
 

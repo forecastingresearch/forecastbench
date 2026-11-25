@@ -1,6 +1,6 @@
 """Metadata prompt text."""
 
-from . import constants
+from core import constants
 
 ASSIGN_CATEGORY_PROMPT = (
     """Question: {question}

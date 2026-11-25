@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from helpers import decorator, keys
+from adapters import keys
+from core import decorator
 from orchestration import _source_io
 from sources.metaculus import MetaculusSource
 

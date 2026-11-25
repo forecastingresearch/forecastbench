@@ -8,7 +8,7 @@ from utils.llm.model_registry import (
     validate_provider_keys,
 )
 
-from .openai_safety import get_openai_safety_identifier
+from adapters.openai_safety import get_openai_safety_identifier
 
 _METADATA_MODEL_RUN_KEY = "gpt-6.1-terra-run-variant-07"
 

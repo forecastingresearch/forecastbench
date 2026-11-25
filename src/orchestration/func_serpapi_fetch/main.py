@@ -6,7 +6,8 @@ from typing import Any
 
 import requests
 
-from helpers import decorator, keys
+from adapters import keys
+from core import decorator
 from orchestration import _source_io
 from sources.serpapi import SerpapiSource
 from sources.serpapi_helpers import is_finite_number
@@ -40,7 +41,7 @@ def warn_on_monthly_usage(api_key: str) -> None:
             f"Subscription renewal: {renewal}"
         )
         logger.warning(message)
-        import_module("helpers.slack").send_message(message=message)
+        import_module("adapters.slack").send_message(message=message)
     except Exception as exc:
         # Request exception text can contain the API key in the URL.
         logger.warning(f"SerpAPI monthly usage notification failed ({type(exc).__name__}).")
@@ -67,7 +68,7 @@ def driver(_: Any) -> None:
         message = ":warning: SerpAPI: no valid measurements for " + ", ".join(empty_categories)
         logger.warning(message)
         try:
-            import_module("helpers.slack").send_message(message=message)
+            import_module("adapters.slack").send_message(message=message)
         except Exception:
             logger.exception("Failed to send the SerpAPI category warning to Slack.")
     logger.info("Done.")

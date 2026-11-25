@@ -6,7 +6,8 @@ import logging
 from importlib import import_module
 from typing import Any
 
-from helpers import data_utils, decorator
+from adapters import data_utils
+from core import decorator
 from orchestration import _source_io
 from sources.dbnomics import MAX_OBSERVATION_AGE_DAYS, DbnomicsSource
 
@@ -28,7 +29,7 @@ def _alert_stale_series(warnings: list[str]) -> None:
     if len(warnings) > 20:
         message += f"\n...and {len(warnings) - 20} more; see the update job logs for all IDs."
     try:
-        slack = import_module("helpers.slack")
+        slack = import_module("adapters.slack")
         slack.send_message(message=message)
     except Exception:
         logger.exception("Failed to send the DBnomics freshness Slack alert.")

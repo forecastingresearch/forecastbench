@@ -13,14 +13,14 @@ import pandera.pandas as pa
 import requests
 from pandera.typing import DataFrame
 
-from _fb_types import UpdateResult
-from _schemas import (
+from core import constants, dates
+from core.types import (
     QuestionFrame,
     ResolutionFrame,
     ResolveReadyFrame,
     SerpapiFetchFrame,
+    UpdateResult,
 )
-from helpers import constants, dates
 
 from ._dataset import DatasetSource
 from .serpapi_helpers import (

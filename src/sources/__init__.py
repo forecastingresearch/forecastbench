@@ -1,8 +1,8 @@
 """Source metadata re-exports. Lightweight — no concrete source imports.
 
 For source instances:
-- import from ``sources.registry`` for all sources (heavyweight, use cautiously)
-- import from the specific source module for a single source (lighter weight)
+- look them up in ``main.registries.SOURCES``, which imports a source's module on first lookup
+- import from the specific source module for a single source
   e.g. ``from sources.infer import InferSource``
 """
 

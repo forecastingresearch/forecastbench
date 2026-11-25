@@ -3,15 +3,15 @@
 import json
 import logging
 import os
-import shutil
 from typing import Tuple
 
 import pandas as pd
 from utils import archiving, gcp
 
-from . import constants, env
+from core import constants
 
-logging.basicConfig(level=logging.INFO)
+from . import env
+
 logger = logging.getLogger(__name__)
 
 
@@ -189,74 +189,6 @@ def upload_questions(dfq, source):
     )
 
 
-def upload_resolutions(dfr, source):
-    """
-    Write resolution data frame to disk and upload to cloud storage.
-
-    This function handles file naming through the `generate_filenames` utility and ensures
-    that data is sorted before upload. It leverages GCP storage utilities for the upload process.
-
-    Parameters:
-    - dfr (pandas.DataFrame): DataFrame containing resolutiondata.
-    - source (str): The source name.
-    """
-    filenames = generate_filenames(source)
-    local_resolution_filename = filenames["local_resolution"]
-
-    dfr = dfr.sort_values(by=["id", "date"], ignore_index=True)
-
-    dfr.to_json(local_resolution_filename, orient="records", lines=True, date_format="iso")
-
-    gcp.storage.upload(
-        bucket_name=env.QUESTION_BANK_BUCKET,
-        local_filename=local_resolution_filename,
-    )
-
-
-def upload_questions_and_resolution(dfq, dfr, source):
-    """
-    Upload both questions and resolutions.
-
-    Wrapper for `upload_questions` and `upload_resolutions`.
-
-    Parameters:
-    - dfq (pandas.DataFrame): DataFrame containing question data.
-    - dfr (pandas.DataFrame): DataFrame containing resolutiondata.
-    - source (str): The source name.
-    """
-    upload_questions(dfq, source)
-    upload_resolutions(dfq, source)
-
-
-def read_jsonl(file_path):
-    """
-    Read a JSONL file and return its content as a list of dictionaries.
-
-    Args:
-        file_path (str): The path to the JSONL file.
-
-    Returns:
-        list: A list of dictionaries, each representing a JSON object from the file.
-    """
-    data = []
-    with open(file_path, "r", encoding="utf-8") as file:
-        for line in file:
-            if line.strip():
-                json_object = json.loads(line)
-                data.append(json_object)
-    return data
-
-
-def list_files(directory):
-    """List all filenames under a directory."""
-    filenames = []
-    for filename in os.listdir(directory):
-        file_path = os.path.join(directory, filename)
-        if os.path.isfile(file_path):
-            filenames.append(filename)
-    return filenames
-
-
 def get_mounted_bucket(bucket: str) -> str:
     """Return the local mount directory for a given GCP bucket.
 
@@ -274,30 +206,6 @@ def get_mounted_bucket(bucket: str) -> str:
 
     mount_dir = f"{env.BUCKET_MOUNT_POINT}/{bucket}/"
     return mount_dir if bucket and os.path.isdir(mount_dir) else "."
-
-
-def get_workspace_dir(
-    bucket: str = "",
-    folder: str = "scratch",
-    recreate_folder: bool = False,
-) -> str:
-    """
-    Create or prepare a workspace directory.
-
-    Args:
-        bucket (str): Optional GCP bucket name. If provided and
-                      `/{env.BUCKET_MOUNT_POINT}/{bucket}` exists, use it as base
-                      directory; otherwise use the current directory.
-        folder (str): Name of the subdirectory to create under the base directory.
-        recreate_folder (bool): If True and the target directory exists, remove it first before
-                      creating a new one; if False and the directory exists, raise FileExistsError.
-
-    Returns:
-        str: The full path to the workspace directory.
-    """
-    base = get_mounted_bucket(bucket=bucket)
-    path = os.path.join(base, folder)
-    return make_directory(path=path, recreate_folder=recreate_folder)
 
 
 def write_file_to_bucket(
@@ -332,38 +240,15 @@ def write_file_to_bucket(
     return local_filename, destination_filename
 
 
-def make_directory(path: str, recreate_folder: bool = False) -> str:
-    """Create a directory at the given path, optionally recreating it if it exists.
-
-    Args:
-        path (str): The directory path to create.
-        recreate_folder (bool, optional): If False (default), raise FileExistsError if
-            the directory already exists. If True, delete the existing directory and
-            recreate it.
-
-    Returns:
-        str: The path of the created directory.
-    """
-    if os.path.exists(path):
-        if not recreate_folder:
-            raise FileExistsError(
-                f"Directory {path} already exists. Pass `recreate_folder=True` to overwrite."
-            )
-        shutil.rmtree(path)
-    logger.info(f"Creating {path}")
-    os.makedirs(path)
-    return path
-
-
 def get_forecast_filename(forecast_due_date: str, model_name: str) -> str:
     """Generate the forecast filename for a given date and model.
 
     Args:
         forecast_due_date (str): Forecast due date (YYYY-MM-DD).
-        model_name (str): Model name (e.g., "Naive Forecaster").
+        model_name (str): Model name (e.g., "Always 0.5").
 
     Returns:
-        str: Filename like "{date}.ForecastBench.naive-forecaster.json".
+        str: Filename like "{date}.ForecastBench.always-0.5.json".
     """
     model_name_for_file = model_name.lower().replace(" ", "-")
     return f"{forecast_due_date}.{constants.BENCHMARK_NAME}.{model_name_for_file}.json"

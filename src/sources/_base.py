@@ -10,15 +10,15 @@ from typing import TYPE_CHECKING, Any, ClassVar, Union
 import numpy as np
 import pandas as pd
 
-from _fb_types import NullifiedQuestion, SourceType, UpdateResult
-from _schemas import ResolutionFrame
+from core.types import NullifiedQuestion, ResolutionFrame, SourceType, UpdateResult
 
 from ._metadata import SOURCE_METADATA
 
 if TYPE_CHECKING:
     from pandera.typing import DataFrame
 
-    from _schemas import QuestionFrame, ResolveReadyFrame
+    from core.plugins import Cadence
+    from core.types import QuestionFrame, ResolveReadyFrame
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +35,9 @@ class BaseSource(ABC):
     resolution_criteria: ClassVar[str]
     nullified_questions: ClassVar[list[NullifiedQuestion]]
     resolution_schema: ClassVar[type] = ResolutionFrame
+    # The nights the source is fetched and updated on; None: every night. Not a `ClassVar`, which
+    # would type a callable as a method of the source.
+    cadence: Cadence | None = None
 
     # Questions retired from the sampling pool, see `is_retired()`. Both come from SOURCE_METADATA,
     # which defaults them to empty; the class defaults only serve test stubs without an entry.

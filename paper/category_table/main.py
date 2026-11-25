@@ -1,13 +1,16 @@
 """Get list of sources and number of unresolved questions."""
 
+import logging
 import os
 import sys
 
 import pandas as pd
 from variables import BUCKET_NAME
 
-sys.path.append(os.path.join(os.path.dirname(__file__), "../.."))
-from src.helpers import resolution
+sys.path.append(os.path.join(os.path.dirname(__file__), "../../src"))
+from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
+
+logging.basicConfig(level=logging.INFO)
 
 dfm = pd.read_json(
     f"gs://{BUCKET_NAME}/question_metadata.jsonl",
@@ -18,7 +21,7 @@ dfm = pd.read_json(
 dfm = dfm[dfm["valid_question"].astype(bool)].reset_index(drop=True)
 
 unresolved_ids = []
-for source in sorted(set(resolution.MARKET_SOURCES).union(set(resolution.DATA_SOURCES))):
+for source in sorted(set(MARKET_SOURCE_NAMES).union(set(DATASET_SOURCE_NAMES))):
     print(source)
     filename = f"{source}_questions.jsonl"
     dfq = pd.read_json(
@@ -35,9 +38,9 @@ dfm = dfm[dfm["id"].astype(str).isin(unresolved_ids)].reset_index(drop=True)
 # Make pivot table
 dfm = dfm.pivot_table(index="category", columns="source", aggfunc="size", fill_value=0)
 
-not_in_data_sources = sorted([col for col in dfm.columns if col not in resolution.DATA_SOURCES])
+not_in_data_sources = sorted([col for col in dfm.columns if col not in DATASET_SOURCE_NAMES])
 ordered_columns = not_in_data_sources + sorted(
-    [col for col in resolution.DATA_SOURCES if col in dfm.columns]
+    [col for col in DATASET_SOURCE_NAMES if col in dfm.columns]
 )
 dfm = dfm.reindex(columns=ordered_columns)
 dfm["Total"] = dfm.sum(axis=1)

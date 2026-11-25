@@ -4,7 +4,9 @@ import logging
 import time
 from typing import Any
 
-from helpers import data_utils, decorator, question_curation
+from adapters import data_utils
+from core import decorator
+from helpers import question_curation
 from metadata import tag
 from orchestration import _io
 
