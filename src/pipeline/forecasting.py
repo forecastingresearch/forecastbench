@@ -5,6 +5,7 @@ import os
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
+from typing import Self
 
 import numpy as np
 import pandas as pd
@@ -21,9 +22,10 @@ from core.constants import BENCHMARK_NAME
 from core.forecast_variants import active_forecast_variants
 from core.protocols import Deps
 from core.run_mode import RunMode
-from core.stage import Task
+from core.stage import Pipeline, Stage, Task
 from core.types import (
     Audience,
+    OnFailure,
     Output,
     QuestionSet,
     QuestionType,
@@ -46,6 +48,7 @@ from ._resolution.explode_question_set import get_resolution_dates
 from ._resolution.forecast_files import process_forecast_file
 from ._resolution.question_sets import resolve_human_question_set, resolve_llm_question_set
 from .shared import is_stale
+from .splits import leaderboards, models, rounds
 
 logger = logging.getLogger(__name__)
 
@@ -575,6 +578,43 @@ class ForecastingBenchmark(Benchmark):
         storage = deps.benchmark_storage
         storage.write_leaderboard_csv(self.name, spec.name, leaderboard_csv(document))
         log_leaderboard_made(spec.name, rounds)
+
+    @property
+    def pipeline(self) -> Pipeline[Self]:
+        """The benchmark's steps by name, with what each needs, when it runs and how it splits.
+
+        `shared_metadata` and `update_resolution_series` are the global stages of the source
+        side. The two forecast steps run on, and fail on their own, once the set is published.
+        """
+        return {
+            "create_question_set": Stage(
+                self.create_question_set,
+                needs=["shared_metadata", "update_resolution_series"],
+                runs_when=is_curation_window,
+            ),
+            "publish_question_set": Stage(
+                self.publish_question_set, needs=[], runs_when=is_publication_day
+            ),
+            "run_llm_forecasts": Stage(
+                self.run_llm_forecasts,
+                needs=["publish_question_set"],
+                runs_when=is_publication_day,
+                split=models,
+                on_failure=OnFailure.CONTINUE,
+            ),
+            "run_baseline_forecasts": Stage(
+                self.run_baseline_forecasts,
+                needs=["publish_question_set"],
+                runs_when=is_publication_day,
+                on_failure=OnFailure.CONTINUE,
+            ),
+            "resolve_forecasts": Stage(
+                self.resolve_forecasts, needs=["update_resolution_series"], split=rounds
+            ),
+            "compute_leaderboards": Stage(
+                self.compute_leaderboards, needs=["resolve_forecasts"], split=leaderboards
+            ),
+        }
 
 
 def is_too_young_to_resolve(round_name: str, night: date) -> bool:

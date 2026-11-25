@@ -1,5 +1,6 @@
 """`GcsStorage`: the benchmark stages' storage, in the GCS buckets `adapters.env` names."""
 
+import fnmatch
 import json
 import logging
 import os
@@ -24,6 +25,7 @@ from core.run_mode import RunMode
 from core.types import (
     Audience,
     MetadataFrame,
+    Output,
     QuestionBank,
     QuestionFrame,
     QuestionSet,
@@ -50,6 +52,35 @@ PARITY_DATES_PATH = "simulated_llm_parity/parity_dates.tournament_leaderboard.js
 
 # Where the workspace bucket holds the outcome of each step of each night, one JSON file per step.
 STEP_OUTCOMES_FOLDER = "step_outcomes"
+
+# Where the public release holds each kind of file the datasets repository publishes, and the
+# pattern of their names. The patterns keep out the files of the same folder that are not
+# published, such as the dated question fixed effects files from before one file per leaderboard
+# (`question_fixed_effects.2026-08-27.tournament_leaderboard.json`).
+RELEASE_FOLDERS = {
+    Output.RESOLUTION_SETS: ("datasets/resolution_sets", "*_resolution_set.json"),
+    Output.LEADERBOARDS: ("leaderboards/csv", "leaderboard_*.csv"),
+    Output.QUESTION_FIXED_EFFECTS: (
+        "question-fixed-effects",
+        "question_fixed_effects.[!0-9]*.json",
+    ),
+    Output.PARITY_DATES: ("simulated_llm_parity", "parity_dates.*.json"),
+}
+
+
+def load_hash_mapping(source_name: str) -> str:
+    """Download hash mapping JSON for a source. Returns raw JSON string."""
+    remote_filename = f"{source_name}/hash_mapping.json"
+    local_filename = f"/tmp/hash_mapping_{source_name}.json"
+    gcp.storage.download_no_error_message_on_404(
+        bucket_name=env.QUESTION_BANK_BUCKET,
+        filename=remote_filename,
+        local_filename=local_filename,
+    )
+    if os.path.exists(local_filename) and os.path.getsize(local_filename) > 0:
+        with open(local_filename, "r") as f:
+            return f.read()
+    return ""
 
 
 def load_question_metadata(local_filename: str | None = None) -> DataFrame[MetadataFrame]:
@@ -565,6 +596,17 @@ class GcsStorage:
         """
         return load_question_bank(today=night)
 
+    def read_forecast_rounds(self, name: str) -> list[str]:
+        """Return the date-named folders of the forecast sets bucket that hold a forecast file.
+
+        The bucket is read from its mount when it has one.
+
+        Args:
+          name (str): The benchmark's name
+        """
+        _, rounds = get_valid_forecast_files_and_dates(bucket=env.FORECAST_SETS_BUCKET)
+        return list(rounds)
+
     def read_forecast_file_names(self, name: str, round_name: str) -> list[str]:
         """Return the files in the forecast sets bucket whose name starts with the round's, sorted.
 
@@ -730,6 +772,31 @@ class GcsStorage:
         """
         self._write_release(PARITY_DATES_PATH, parity_dates)
 
+    def read_release_files(self) -> dict[Output, dict[str, bytes]]:
+        """Return the files of the public release bucket the datasets repository publishes.
+
+        Each kind's folder is listed, a file in a folder below it included, and the files whose
+        names fit the kind's pattern are downloaded, by name, in the order listed. Two files of one
+        name in a kind's folders are one file: the last one listed.
+        """
+        files: dict[Output, dict[str, bytes]] = {}
+        with tempfile.TemporaryDirectory() as local_dir:
+            for kind, (folder, pattern) in RELEASE_FOLDERS.items():
+                files[kind] = {}
+                for blob_name in gcp.storage.list_with_prefix(
+                    bucket_name=env.PUBLIC_RELEASE_BUCKET, prefix=f"{folder}/"
+                ):
+                    basename = posixpath.basename(blob_name)
+                    if not fnmatch.fnmatch(basename, pattern):
+                        continue
+                    local_filename = gcp.storage.download(
+                        bucket_name=env.PUBLIC_RELEASE_BUCKET,
+                        filename=blob_name,
+                        local_filename=f"{local_dir}/{basename}",
+                    )
+                    files[kind][basename] = Path(local_filename).read_bytes()
+        return files
+
     def read_step_outcome(self, night: date, step: str) -> StepOutcome | None:
         """Return the outcome stored at `step_outcomes/<night>/<step>.json` in the workspace bucket.
 
@@ -762,6 +829,36 @@ class GcsStorage:
                 for task in stored["tasks"]
             ],
         )
+
+    def write_step_outcome(self, outcome: StepOutcome) -> None:
+        """Store the outcome in the workspace bucket at `step_outcomes/<night>/<step>.json`.
+
+        One JSON object: the night, the step, and each task's unit, key, status by name and log URI.
+
+        Args:
+          outcome (StepOutcome): The outcome
+        """
+        stored = {
+            "night": outcome.night.isoformat(),
+            "step": outcome.step,
+            "tasks": [
+                {
+                    "unit": task.unit,
+                    "key": task.key,
+                    "status": task.status.name,
+                    "log_uri": task.log_uri,
+                }
+                for task in outcome.tasks
+            ],
+        }
+        with tempfile.TemporaryDirectory() as local_dir:
+            local_filename = f"{local_dir}/{outcome.step}.json"
+            Path(local_filename).write_text(json.dumps(stored, indent=2))
+            gcp.storage.upload(
+                bucket_name=env.WORKSPACE_BUCKET,
+                local_filename=local_filename,
+                destination_folder=f"{STEP_OUTCOMES_FOLDER}/{outcome.night.isoformat()}",
+            )
 
     def forecast_file_exists(self, name: str, filename: str) -> bool:
         """Whether the forecast sets bucket holds the file.

@@ -10,6 +10,7 @@ from pandera.typing import DataFrame
 
 from .types import (
     MetadataFrame,
+    Output,
     QuestionBank,
     QuestionFrame,
     QuestionSet,
@@ -141,6 +142,19 @@ class BenchmarkStorage(Protocol):
             source has no question or resolution file.
         """
 
+    def read_forecast_rounds(self, name: str) -> list[str]:
+        """Return the benchmark's rounds: the folders its forecast files are submitted in, sorted.
+
+        A folder is named for its round's forecast due date, which need not be zero-padded, such
+        as `2025-3-02`. Only a folder that holds a JSON file other than a test run's is a round.
+
+        Args:
+          name (str): The benchmark's name
+
+        Raises:
+          ValueError: A folder that holds such a file is not named for a date.
+        """
+
     def read_forecast_file_names(self, name: str, round_name: str) -> list[str]:
         """Return the names of the forecast files submitted for one round, in order.
 
@@ -243,6 +257,15 @@ class BenchmarkStorage(Protocol):
           parity_dates (str): The dates, written as UTF-8 text as given
         """
 
+    def read_release_files(self) -> dict[Output, dict[str, bytes]]:
+        """Return every file staged for the datasets repository, by kind, as stored.
+
+        The kinds are the resolution sets, the leaderboard CSVs, the question fixed effects and
+        the parity dates, in that order; each kind holds its files by name, in the order they are
+        listed, with every kind's files of every benchmark. A leaderboard document is not staged
+        for the repository.
+        """
+
     def read_step_outcome(self, night: date, step: str) -> StepOutcome | None:
         """Return how each task of a step ended on a night, as the orchestrator recorded it.
 
@@ -252,6 +275,13 @@ class BenchmarkStorage(Protocol):
 
         Returns:
           StepOutcome | None: The outcome, or None when none is recorded, as before the step ends
+        """
+
+    def write_step_outcome(self, outcome: StepOutcome) -> None:
+        """Record how each task of a step ended on a night, in place of any record of it.
+
+        Args:
+          outcome (StepOutcome): The outcome, under its night and step
         """
 
     def forecast_file_exists(self, name: str, filename: str) -> bool:
@@ -339,6 +369,17 @@ class DatasetsRepository(Protocol):
           name (str): The benchmark's name
           due_date (date): The forecast due date of the question set
           content (bytes): The question set file, published as given
+        """
+
+    def write_release(self, files: Mapping[Output, Mapping[str, bytes]]) -> None:
+        """Publish the night's release: every file given, in its kind's folder, in one commit.
+
+        One commit, pushed to the repository and to its mirrors. Nothing is pushed when no file
+        is given.
+
+        Args:
+          files (Mapping[Output, Mapping[str, bytes]]): Each kind's files by name, published as
+            given, in the order given
         """
 
     def read_question_set_json(self, name: str, question_set: str) -> dict:

@@ -101,6 +101,7 @@ class SourceQuestionBank:
 
 type QuestionBank = dict[str, SourceQuestionBank]
 
+
 # Wikipedia's fetch() returns one DataFrame per page, keyed by id_root (columns vary per page).
 # Shared between WikipediaSource.fetch()/update() and the orchestration fetch IO.
 type WikipediaFetchResult = dict[str, pd.DataFrame]
@@ -611,6 +612,11 @@ class StepOutcome:
     night: date
     step: str  # the graph name, such as `binary.resolve_forecasts`
     tasks: list[TaskOutcome]  # in the order the tasks were launched
+
+    @property
+    def succeeded(self) -> list[TaskOutcome]:
+        """The tasks that succeeded."""
+        return [task for task in self.tasks if task.status is TaskStatus.SUCCEEDED]
 
     @property
     def failed_keys(self) -> list[str]:

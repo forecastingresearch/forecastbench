@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import posixpath
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -12,7 +13,7 @@ from urllib.request import urlopen
 
 import pandas as pd
 
-from core.types import make_columns_hashable
+from core.types import Output, make_columns_hashable
 
 from . import env
 
@@ -24,6 +25,15 @@ DATASETS_QUESTION_SETS_RAW_BASE_URL = (
     f"/refs/heads/main/{DATASETS_QUESTION_SETS_GIT_FOLDER}"
 )
 QUESTION_SET_READ_TIMEOUT_SECONDS = 30
+
+# Where each kind of release goes in the repository. The resolution sets and the leaderboard CSVs
+# keep the folders they have always had.
+RELEASE_GIT_FOLDERS = {
+    Output.RESOLUTION_SETS: "datasets/resolution_sets",
+    Output.LEADERBOARDS: "leaderboards/csv",
+    Output.QUESTION_FIXED_EFFECTS: "datasets/question_fixed_effects",
+    Output.PARITY_DATES: "datasets/parity_dates",
+}
 
 
 def latest_question_set_filename(target: str) -> str:
@@ -146,6 +156,48 @@ class GitDatasetsRepository:
             commit_message=f"publish {question_set}.",
             mirrors=mirrors,
         )
+
+    def write_release(self, files: Mapping[Output, Mapping[str, bytes]]) -> None:
+        """Push the night's release in one commit, each file in its kind's folder.
+
+        Everything the nightly run publishes goes out in a single commit, from one job at the end
+        of the run, so no two jobs push to the repository at once. The files are staged under
+        `<local_dir>/<folder>/`. Under `RUNNING_LOCALLY` nothing is staged or pushed.
+
+        Args:
+          files (Mapping[Output, Mapping[str, bytes]]): Each kind's files by name, published as
+            given, in the order given
+        """
+        # `adapters.git` imports GitPython, which not every job that stages this module installs.
+        from . import git, keys
+
+        if env.RUNNING_LOCALLY:
+            logger.info("Running locally; not pushing datasets to git.")
+            return
+
+        staged = {}
+        for kind, named_files in files.items():
+            folder = RELEASE_GIT_FOLDERS[kind]
+            for filename, content in named_files.items():
+                os.makedirs(f"{self.local_dir}/{folder}", exist_ok=True)
+                local_filename = f"{self.local_dir}/{folder}/{filename}"
+                Path(local_filename).write_bytes(content)
+                staged[local_filename] = f"{folder}/{filename}"
+
+        if not staged:
+            logger.warning("No dataset files found in the bucket; nothing to push.")
+            return
+
+        mirrors = keys.get_secret_that_may_not_exist("HUGGING_FACE_REPO_URL")
+        mirrors = [mirrors] if mirrors else []
+        committed = git.clone_and_push_files(
+            repo_url=keys.API_GITHUB_DATASET_REPO_URL,
+            files=staged,
+            commit_message="datasets: automatic nightly update.",
+            mirrors=mirrors,
+        )
+        if committed:
+            logger.info(f"Pushed {len(staged)} dataset files to git in a single commit.")
 
     def read_question_set_json(self, name: str, question_set: str) -> dict:
         """Return a question set as its raw file on GitHub holds it.

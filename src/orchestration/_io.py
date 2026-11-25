@@ -5,7 +5,6 @@ All GCS, filesystem, git, and Slack interactions live here.
 
 from __future__ import annotations
 
-import fnmatch
 import logging
 import os
 from pathlib import Path
@@ -18,6 +17,7 @@ from utils import gcp
 from adapters.gcs_storage import (
     get_valid_forecast_files_and_dates as get_valid_forecast_files_and_dates,
 )
+from adapters.gcs_storage import load_hash_mapping as load_hash_mapping
 from adapters.gcs_storage import load_question_bank as load_question_bank
 from adapters.gcs_storage import load_question_metadata as load_question_metadata
 
@@ -34,21 +34,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Hash mapping IO
 # ---------------------------------------------------------------------------
-
-
-def load_hash_mapping(source_name: str) -> str:
-    """Download hash mapping JSON for a source. Returns raw JSON string."""
-    remote_filename = f"{source_name}/hash_mapping.json"
-    local_filename = f"/tmp/hash_mapping_{source_name}.json"
-    gcp.storage.download_no_error_message_on_404(
-        bucket_name=env.QUESTION_BANK_BUCKET,
-        filename=remote_filename,
-        local_filename=local_filename,
-    )
-    if os.path.exists(local_filename) and os.path.getsize(local_filename) > 0:
-        with open(local_filename, "r") as f:
-            return f.read()
-    return ""
 
 
 def upload_hash_mapping(raw_json: str, source_name: str) -> None:
@@ -93,75 +78,6 @@ def upload_question_metadata(
 # ---------------------------------------------------------------------------
 # Upload functions
 # ---------------------------------------------------------------------------
-
-
-# Bucket folder -> (git folder, basename pattern) for everything the nightly run publishes to
-# the dataset repo. The resolution sets and the leaderboard html & csv keep the locations they
-# already have in the repo; the parity dates and the question fixed effects are new to it. The
-# patterns keep files that live in the same bucket folder but are not published (e.g. the SOTA
-# graph csv files) out of the repo.
-DATASET_PUSH_FOLDERS = (
-    ("datasets/resolution_sets", "datasets/resolution_sets", "*_resolution_set.json"),
-    ("leaderboards/html", "leaderboards/html", "leaderboard_*.html"),
-    ("leaderboards/csv", "leaderboards/csv", "leaderboard_*.csv"),
-    # `[!0-9]` skips the dated files that predate the switch to one file per leaderboard
-    # (question_fixed_effects.2026-08-27.tournament_leaderboard.json) if any are left in the bucket.
-    (
-        "question-fixed-effects",
-        "datasets/question_fixed_effects",
-        "question_fixed_effects.[!0-9]*.json",
-    ),
-    ("simulated_llm_parity", "datasets/parity_dates", "parity_dates.*.json"),
-)
-
-
-def push_datasets_to_git() -> None:
-    """Push resolution sets, leaderboards, parity dates & question fixed effects to git.
-
-    Everything the nightly run publishes goes out in a single commit. Run as one job at the
-    end of the run rather than having each of the parallel resolve and leaderboard jobs push
-    its own files, which avoids the race condition of concurrent pushes to the repository.
-    """
-    from helpers import git, keys
-
-    if env.RUNNING_LOCALLY:
-        logger.info("Running locally; not pushing datasets to git.")
-        return
-
-    files = {}
-    for bucket_folder, git_folder, pattern in DATASET_PUSH_FOLDERS:
-        blob_names = [
-            blob_name
-            for blob_name in gcp.storage.list_with_prefix(
-                bucket_name=env.PUBLIC_RELEASE_BUCKET,
-                prefix=f"{bucket_folder}/",
-            )
-            if fnmatch.fnmatch(os.path.basename(blob_name), pattern)
-        ]
-        for blob_name in blob_names:
-            basename = os.path.basename(blob_name)
-            local_filename = f"/tmp/{basename}"
-            gcp.storage.download(
-                bucket_name=env.PUBLIC_RELEASE_BUCKET,
-                filename=blob_name,
-                local_filename=local_filename,
-            )
-            files[local_filename] = f"{git_folder}/{basename}"
-
-    if not files:
-        logger.warning("No dataset files found in the bucket; nothing to push.")
-        return
-
-    mirrors = keys.get_secret_that_may_not_exist("HUGGING_FACE_REPO_URL")
-    mirrors = [mirrors] if mirrors else []
-    committed = git.clone_and_push_files(
-        repo_url=keys.API_GITHUB_DATASET_REPO_URL,
-        files=files,
-        commit_message="datasets: automatic nightly update.",
-        mirrors=mirrors,
-    )
-    if committed:
-        logger.info(f"Pushed {len(files)} dataset files to git in a single commit.")
 
 
 def write_text_file(local_filename: str | os.PathLike, text: str) -> None:
