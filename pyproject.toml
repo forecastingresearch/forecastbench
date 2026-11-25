@@ -37,3 +37,186 @@ convention = "pep257"
 
 [tool.ruff.format]
 exclude = ["*.md"]
+
+# The dependency rules between the components under `src/`, one contract per rule. A component is
+# `core`, `rules`, `pipeline`, `sources`, `benchmarks`, `adapters` or `main`; every dependency
+# points toward `core`.
+#
+# import-linter stops on a package it cannot find, so `root_packages` and `source_modules` name
+# only the components that exist. A component that arrives is added to `root_packages` and to
+# `source_modules` of each contract whose rule constrains it, and a rule gets its contract with
+# the first component it constrains. `forbidden_modules` may name what does not exist yet.
+#
+# The other packages under `src/` hold code that has not moved into a component. No component may
+# import them, and their own imports are not checked.
+#
+# Every contract checks direct imports only. Each component has a rule of its own, so an import
+# that breaks one is reported once, in the module that makes it.
+[tool.importlinter]
+root_packages = ["adapters", "benchmarks", "core", "main", "pipeline", "rules", "sources"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+id = "core-imports-nothing"
+name = "core imports nothing from the project"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["core"]
+forbidden_modules = [
+    "rules", "pipeline", "sources", "benchmarks", "adapters", "main",
+    "base_eval", "helpers", "metadata",
+    "nightly_update_workflow", "orchestration", "tests",
+]
+
+[[tool.importlinter.contracts]]
+id = "rules-pipeline-adapters-import-core"
+name = "rules, pipeline and adapters import core only"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["adapters", "pipeline", "rules"]
+forbidden_modules = [
+    "rules", "pipeline", "sources", "benchmarks", "adapters", "main",
+    "base_eval", "helpers", "metadata",
+    "nightly_update_workflow", "orchestration", "tests",
+]
+# `GcsStorage` reads the sources' names and `SOURCE_METADATA`, and builds ACLED's resolution frames
+# from its fetch file with `AcledSource`. How it should reach them instead, through a protocol, from
+# `main`, or not at all once the source phase writes ACLED's series, is the user's to decide. Until
+# then these two imports are exempt. import-linter fails when an ignored import no longer exists, so
+# each line goes with its fix.
+ignore_imports = [
+    "adapters.gcs_storage -> sources",
+    "adapters.gcs_storage -> sources.acled",
+]
+
+[[tool.importlinter.contracts]]
+id = "sources-imports-core-and-rules"
+name = "sources imports core and rules only"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["sources"]
+forbidden_modules = [
+    "pipeline", "benchmarks", "adapters", "main",
+    "base_eval", "helpers", "metadata",
+    "nightly_update_workflow", "orchestration", "tests",
+]
+
+[[tool.importlinter.contracts]]
+id = "benchmarks-imports-core-rules-pipeline"
+name = "benchmarks imports core, rules and pipeline only"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["benchmarks"]
+forbidden_modules = [
+    "sources", "adapters", "main",
+    "base_eval", "helpers", "metadata",
+    "nightly_update_workflow", "orchestration", "tests",
+]
+
+[[tool.importlinter.contracts]]
+id = "pipeline-never-imports-sources-benchmarks-main"
+name = "pipeline never imports sources, benchmarks or main"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["pipeline"]
+forbidden_modules = ["sources", "benchmarks", "main"]
+
+# "Only adapters import GCS, LLM provider or HTTP libraries", in two contracts with the same list:
+# one for `benchmarks`, `core`, `pipeline` and `rules`, and one for `sources`, which still import
+# `requests`, `urllib3` and `yfinance` and so run in warn mode until the source phase (see `lint` in
+# the `Makefile`). An external package can be named by its top-level name only. `google` therefore
+# stands for the GCS client and the Gemini SDK, and `utils` is fri-utils, which wraps GCS and the
+# LLM providers. `main` is left out: it may import the Cloud Run client, which `google` would
+# forbid as well. `yfinance` is a client library over HTTP: a source reaches the network through
+# `PlatformApi`.
+[[tool.importlinter.contracts]]
+id = "no-infrastructure-libraries-in-benchmarks-core-pipeline-rules"
+name = "no GCS, LLM provider or HTTP library in benchmarks, core, pipeline or rules"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["benchmarks", "core", "pipeline", "rules"]
+forbidden_modules = [
+    "google", "gcsfs", "utils",
+    "openai", "anthropic", "together", "typesafe_sdk",
+    "requests", "httpx", "httpx2", "urllib3", "yfinance",
+]
+
+[[tool.importlinter.contracts]]
+id = "no-infrastructure-libraries-in-sources"
+name = "no GCS, LLM provider or HTTP library in sources (warn mode)"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["sources"]
+forbidden_modules = [
+    "google", "gcsfs", "utils",
+    "openai", "anthropic", "together", "typesafe_sdk",
+    "requests", "httpx", "httpx2", "urllib3", "yfinance",
+]
+
+[[tool.importlinter.contracts]]
+id = "only-main-imports-adapters-benchmarks-sources"
+name = "only main imports adapters, benchmarks and the concrete sources"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["benchmarks", "core", "pipeline", "rules", "sources"]
+forbidden_modules = ["adapters", "benchmarks", "sources"]
+
+# `make lint` type-checks the paths in `files`, and an error fails it. Imports are followed for
+# their types, but only the listed paths are reported, so code that has not moved into a
+# component is not held to the check. To check more code, add its path to `files`.
+[tool.mypy]
+files = [
+    "src/adapters",
+    "src/benchmarks",
+    "src/core",
+    "src/main",
+    "src/pipeline",
+    "src/rules",
+    # `BaseSource` against the `Source` protocol.
+    "src/tests/contract/test_source_protocol.py",
+    # One function per plug-in signature, each in the config field it fills.
+    "src/tests/unit/pipeline/test_forecasting.py",
+    # The fakes of the leaderboard step, `FakeProcessedForecastFiles` among them.
+    "src/tests/unit/pipeline/test_compute_leaderboards.py",
+    # The fakes of the LLM forecast step, `FakeLLMClient` among them, against the protocols.
+    "src/tests/unit/pipeline/test_run_llm_forecasts.py",
+    # The steps of a forecasting benchmark, with the units their predicates and splits take.
+    "src/tests/unit/pipeline/test_pipeline.py",
+    # The registries, typed by the units they hold.
+    "src/tests/unit/main/test_registries.py",
+]
+mypy_path = "src"
+# A job's `main.py` is named for its path under `src`, so two jobs' entry points do not clash.
+explicit_package_bases = true
+follow_imports = "silent"
+# A library that ships no type information is treated as `Any`.
+disable_error_code = ["import-untyped"]
+
+# The leaderboard computation, moved as it was from the leaderboard job's entry point, whose annotations
+# `mypy` did not check. The step that calls it is checked.
+[[tool.mypy.overrides]]
+module = ["pipeline._leaderboard"]
+ignore_errors = true
+
+# The datasets repository's push, moved as it was from `helpers`, which `mypy` did not check: a bare
+# `return` where it returns an optional tuple, and the mirrors' list rebound to a secret's string.
+[[tool.mypy.overrides]]
+module = ["adapters.git"]
+disable_error_code = ["return-value", "list-item"]
+
+# The LLM identities, kept as they were written before `mypy` checked them: `normalize_llm_identity`
+# rebinds an identity to an optional one and passes optional fields on.
+[[tool.mypy.overrides]]
+module = ["adapters._llm_identities"]
+disable_error_code = ["assignment", "arg-type"]
+
+# The LLM smoke test, kept as it was written before `mypy` checked it: an empty list without a type
+# annotation.
+[[tool.mypy.overrides]]
+module = ["main.smoke_test"]
+disable_error_code = ["var-annotated"]
+
+# The sampling plots import plotly when a local run shows them; the jobs do not install it.
+[[tool.mypy.overrides]]
+module = ["plotly", "plotly.*"]
+ignore_missing_imports = true

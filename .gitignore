@@ -21,6 +21,8 @@ __pycache__/
 .gcloudignore
 tmp.yaml
 Dockerfile
+# The one image of the graph's steps.
+!/Dockerfile
 
 # Makefile
 .make_failures.log

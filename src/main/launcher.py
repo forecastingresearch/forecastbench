@@ -14,7 +14,7 @@ from main import cloud_run
 class Launch:
     """One execution of a Cloud Run job."""
 
-    job: str  # the job's name, the deployment's suffix included
+    job: str  # the job's name
     task_count: int
     env: Mapping[str, str]  # overrides of the job's environment
     timeout: int | None  # of one task, in seconds; None: the job definition's

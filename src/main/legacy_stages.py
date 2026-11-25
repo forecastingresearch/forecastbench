@@ -27,7 +27,7 @@ HOUR = 3600
 class LegacyJob:
     """One of today's Cloud Run jobs, as a task of a stage launches it."""
 
-    name: str  # the job's name, without the deployment's suffix
+    name: str  # the job's name
     timeout: int  # of its one task, in seconds: what the job is launched with today
     env: Mapping[str, str] = field(default_factory=dict)  # overrides of the job's environment
 

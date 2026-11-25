@@ -9,9 +9,8 @@ the steps of its benchmark that need it; nothing else blocks. A `CONTINUE` step 
 its pipeline needs is detached: it is started and not awaited. When a step ends, its
 `StepOutcome` is stored.
 
-`python -m main.orchestrator` runs the night `NIGHT` names, or the clock's UTC date, against the
-jobs named with the deployment's `JOB_NAME_SUFFIX`, and fails when a task it awaited failed or a
-step was skipped.
+`python -m main.orchestrator` runs the night `NIGHT` names, or the clock's UTC date, and fails when
+a task it awaited failed or a step was skipped.
 """
 
 import logging
@@ -114,7 +113,7 @@ def _unit_name(unit: Unit) -> str | None:
 
 
 def image_plan[U: Unit](
-    name: str, stage: Stage[U], unit: U, suffix: str, night: date, deps: Deps
+    name: str, stage: Stage[U], unit: U, night: date, deps: Deps
 ) -> list[Planned]:
     """Return the one execution of the step's job definition that runs its tasks, if it has any.
 
@@ -129,11 +128,11 @@ def image_plan[U: Unit](
         "UNITS": ",".join(_unit_name(task.unit) or "" for task in tasks),
         "KEYS": ",".join(task.key or "" for task in tasks),
     }
-    return [Planned(Launch(job_name(name, suffix), len(tasks), env, None), tasks)]
+    return [Planned(Launch(job_name(name), len(tasks), env, None), tasks)]
 
 
 def legacy_plan[U: Source | None](
-    name: str, stage: LegacyStage[U], units: list[U], suffix: str, night: date, deps: Deps
+    name: str, stage: LegacyStage[U], units: list[U], night: date, deps: Deps
 ) -> list[Planned]:
     """Return one execution of today's job for each unit the stage runs for on the night."""
     planned = []
@@ -143,7 +142,7 @@ def legacy_plan[U: Source | None](
         job = stage.job(unit)
         planned.append(
             Planned(
-                Launch(job.name + suffix, 1, dict(job.env), job.timeout),
+                Launch(job.name, 1, dict(job.env), job.timeout),
                 [Task(night=night, stage=name, unit=unit, key=None)],
             )
         )
@@ -151,7 +150,7 @@ def legacy_plan[U: Source | None](
 
 
 def benchmark_steps[B: Benchmark](
-    registered: str, benchmark: B, global_names: set[str], suffix: str
+    registered: str, benchmark: B, global_names: set[str]
 ) -> dict[str, GraphStep]:
     """Return a benchmark's steps under `<benchmark>.<step>`.
 
@@ -181,7 +180,7 @@ def benchmark_steps[B: Benchmark](
             benchmark=registered,
             on_failure=stage.on_failure,
             detached=stage.on_failure is OnFailure.CONTINUE and step not in needed,
-            plan=partial(image_plan, name, stage, benchmark, suffix),
+            plan=partial(image_plan, name, stage, benchmark),
         )
     return steps
 
@@ -192,7 +191,6 @@ def build_graph(
     source_stages: Mapping[str, LegacyStage[Source]],
     once_stages: Mapping[str, LegacyStage[None]],
     sources: Mapping[str, Source],
-    suffix: str = "",
 ) -> dict[str, GraphStep]:
     """Return every step of the night by its graph name.
 
@@ -205,7 +203,6 @@ def build_graph(
       source_stages (Mapping[str, LegacyStage[Source]]): The stages that run once per source
       once_stages (Mapping[str, LegacyStage[None]]): The other stages that launch today's jobs
       sources (Mapping[str, Source]): The registered sources, by name
-      suffix (str): The deployment's suffix, which ends every job's name
 
     Raises:
       ConfigError: Two global stages share a name, a benchmark's step takes a global stage's
@@ -216,7 +213,7 @@ def build_graph(
         raise ConfigError(f"Two global stages share a name: {sorted(global_names)}.")
     steps: dict[str, GraphStep] = {}
     for registered, benchmark in benchmarks.items():
-        steps |= benchmark_steps(registered, benchmark, set(global_names), suffix)
+        steps |= benchmark_steps(registered, benchmark, set(global_names))
     awaited = [name for name, step in steps.items() if not step.detached]
 
     def global_needs(needs: list[str]) -> list[str]:
@@ -229,7 +226,7 @@ def build_graph(
             benchmark=None,
             on_failure=None,
             detached=False,
-            plan=partial(legacy_plan, name, source_stage, list(sources.values()), suffix),
+            plan=partial(legacy_plan, name, source_stage, list(sources.values())),
             report=source_stage.report,
         )
     for name, once_stage in once_stages.items():
@@ -239,7 +236,7 @@ def build_graph(
             benchmark=None,
             on_failure=None,
             detached=False,
-            plan=partial(legacy_plan, name, once_stage, [None], suffix),
+            plan=partial(legacy_plan, name, once_stage, [None]),
             report=once_stage.report,
         )
     for name, closing_stage in closing_stages.items():
@@ -249,7 +246,7 @@ def build_graph(
             benchmark=None,
             on_failure=None,
             detached=False,
-            plan=partial(image_plan, name, closing_stage, None, suffix),
+            plan=partial(image_plan, name, closing_stage, None),
         )
     for name, step in steps.items():
         unknown = [need for need in step.needs if need not in steps]
@@ -463,7 +460,6 @@ def main() -> None:
             LEGACY_SOURCE_STAGES,
             LEGACY_ONCE_STAGES,
             SOURCES,
-            os.environ.get("JOB_NAME_SUFFIX", ""),
         )
         clean = run_night(night, graph, CloudRunLauncher(), deps)
     except Exception as error:

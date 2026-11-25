@@ -54,17 +54,16 @@ SERVICE_ACCOUNT_VARIABLES = {
 }
 
 
-def job_name(graph_name: str, suffix: str = "") -> str:
+def job_name(graph_name: str) -> str:
     """Return the Cloud Run job name of a step: its graph name in the form Cloud Run accepts.
 
     An underscore becomes a dash and the dot after a benchmark two dashes:
-    `binary.resolve_forecasts` is `binary--resolve-forecasts`. The suffix ends the name.
+    `binary.resolve_forecasts` is `binary--resolve-forecasts`.
 
     Args:
       graph_name (str): `<benchmark>.<step>`, or the name of a closing stage
-      suffix (str): The deployment's suffix, such as `-new`, or none
     """
-    return graph_name.replace("_", "-").replace(".", "--") + suffix
+    return graph_name.replace("_", "-").replace(".", "--")
 
 
 @dataclass(frozen=True)
@@ -79,7 +78,6 @@ class DeployConfig:
     # Every job's environment, `NAME=value` pairs separated by commas.
     default_env: str
     build_env: str  # `prod` for production
-    job_name_suffix: str = ""  # ends every job's name and the image's
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str]) -> "DeployConfig":
@@ -107,16 +105,12 @@ class DeployConfig:
             bucket_mount_point=required("BUCKET_MOUNT_POINT"),
             default_env=required("DEFAULT_CLOUD_FUNCTION_ENV_VARS"),
             build_env=required("BUILD_ENV"),
-            job_name_suffix=environ.get("JOB_NAME_SUFFIX", ""),
         )
 
     @property
     def image(self) -> str:
         """The one image every definition runs, in the repository `--source` deploys build into."""
-        return (
-            f"{self.region}-docker.pkg.dev/{self.project}/cloud-run-source-deploy/"
-            f"forecastbench{self.job_name_suffix}"
-        )
+        return f"{self.region}-docker.pkg.dev/{self.project}/cloud-run-source-deploy/forecastbench"
 
 
 @dataclass(frozen=True)
@@ -132,7 +126,7 @@ class Mount:
 class JobDefinition:
     """The Cloud Run job of one step, or of the orchestrator."""
 
-    name: str  # the job's name, `job_name` of the step with the deployment's suffix
+    name: str  # the job's name, `job_name` of the step
     stage: str | None  # the step's graph name, what a task's `STAGE` holds; None: the orchestrator
     resources: Resources
     service_account: str
@@ -153,8 +147,7 @@ def job_definitions(config: DeployConfig) -> Iterator[JobDefinition]:
     """Yield the job definition of every step of the graph, then the orchestrator's.
 
     Each job's environment is the deployment's, with `NUM_CPUS`, the job's CPUs, and
-    `TEST_OR_PROD`, `PROD` for a `prod` build and `TEST` for any other. The orchestrator's also
-    holds `JOB_NAME_SUFFIX`, which ends the name of every job it launches.
+    `TEST_OR_PROD`, `PROD` for a `prod` build and `TEST` for any other.
 
     Args:
       config (DeployConfig): The deployment
@@ -166,9 +159,9 @@ def job_definitions(config: DeployConfig) -> Iterator[JobDefinition]:
     test_or_prod = "PROD" if config.build_env == "prod" else "TEST"
     names: set[str] = set()
     jobs: list[tuple[str, str | None, Resources]] = [
-        (job_name(stage, config.job_name_suffix), stage, size_of(stage)) for stage in graph_names()
+        (job_name(stage), stage, size_of(stage)) for stage in graph_names()
     ]
-    jobs.append((ORCHESTRATOR_JOB + config.job_name_suffix, None, ORCHESTRATOR))
+    jobs.append((ORCHESTRATOR_JOB, None, ORCHESTRATOR))
     for name, stage, resources in jobs:
         if not JOB_NAME.fullmatch(name):
             raise ValueError(f"{name!r}, the job of {stage}, is not a name Cloud Run accepts.")
@@ -176,8 +169,6 @@ def job_definitions(config: DeployConfig) -> Iterator[JobDefinition]:
             raise ValueError(f"Two steps have the job name {name!r}.")
         names.add(name)
         env = {**default_env, "NUM_CPUS": str(resources.cpus), "TEST_OR_PROD": test_or_prod}
-        if stage is None:
-            env["JOB_NAME_SUFFIX"] = config.job_name_suffix
         yield JobDefinition(
             name=name,
             stage=stage,

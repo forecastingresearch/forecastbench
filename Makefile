@@ -43,7 +43,7 @@ export BUCKET_MOUNT_POINT := /mnt
 
 export DEFAULT_CLOUD_FUNCTION_ENV_VARS=CLOUD_PROJECT=$(CLOUD_PROJECT),GOOGLE_CLOUD_PROJECT=$(CLOUD_PROJECT),QUESTION_BANK_BUCKET=$(QUESTION_BANK_BUCKET),QUESTION_SETS_BUCKET=$(QUESTION_SETS_BUCKET),FORECAST_SETS_BUCKET=$(FORECAST_SETS_BUCKET),FORECAST_SETS_TRANSCRIPTS_BUCKET=$(FORECAST_SETS_TRANSCRIPTS_BUCKET),PROCESSED_FORECAST_SETS_BUCKET=$(PROCESSED_FORECAST_SETS_BUCKET),PUBLIC_RELEASE_BUCKET=$(PUBLIC_RELEASE_BUCKET),WEBSITE_BUCKET=$(WEBSITE_BUCKET),WEBSITE_STAGING_ASSETS_BUCKET=$(WEBSITE_STAGING_ASSETS_BUCKET),CLOUD_DEPLOY_REGION=$(CLOUD_DEPLOY_REGION),LLM_BASELINE_DOCKER_IMAGE_NAME=$(LLM_BASELINE_DOCKER_IMAGE_NAME),LLM_BASELINE_DOCKER_REPO_NAME=$(LLM_BASELINE_DOCKER_REPO_NAME),LLM_BASELINE_STAGING_BUCKET=$(LLM_BASELINE_STAGING_BUCKET),LLM_BASELINE_SERVICE_ACCOUNT=$(LLM_BASELINE_SERVICE_ACCOUNT),LLM_BASELINE_PUB_SUB_TOPIC_NAME=$(LLM_BASELINE_PUB_SUB_TOPIC_NAME),RUNNING_LOCALLY=0,BUCKET_MOUNT_POINT=$(BUCKET_MOUNT_POINT),WORKSPACE_BUCKET=$(WORKSPACE_BUCKET)
 
-.PHONY: all clean lint test deploy install-requirements setup-python-env
+.PHONY: all clean lint test deploy install-requirements setup-python-env benchmark-jobs
 
 MAKE_LINT_ERROR_OUT ?= 0
 RUFF_CHECK_FLAGS := $(if $(filter 1,$(MAKE_LINT_ERROR_OUT)),,--fix --exit-zero)
@@ -54,10 +54,23 @@ ALL_REQUIREMENTS_STAMP := .venv/.all-requirements-installed
 ROOT_REQUIREMENTS_NO_RUNTIME := .venv/.root-requirements-no-runtime.txt
 SRC_REQUIREMENTS := $(shell find src -type f -name requirements.txt ! -path '*/upload/*')
 
+# The import contracts of `pyproject.toml`, by id, in two runs. A broken contract of the blocking
+# list fails the target. The warn list holds the contracts the sources still break: `lint-imports`
+# reports them and the leading `-` keeps them from failing the target. The source phase moves the
+# warn list into the blocking one. Every contract is in exactly one list.
+IMPORT_CONTRACTS_BLOCKING := core-imports-nothing rules-pipeline-adapters-import-core \
+	benchmarks-imports-core-rules-pipeline pipeline-never-imports-sources-benchmarks-main \
+	no-infrastructure-libraries-in-benchmarks-core-pipeline-rules \
+	only-main-imports-adapters-benchmarks-sources
+IMPORT_CONTRACTS_WARN := sources-imports-core-and-rules no-infrastructure-libraries-in-sources
+
 lint:
 	ruff check $(RUFF_CHECK_FLAGS) .
 	ruff format $(RUFF_FORMAT_FLAGS) .
 	ruff check .
+	PYTHONPATH=src lint-imports --no-logo $(addprefix --contract ,$(IMPORT_CONTRACTS_BLOCKING))
+	-PYTHONPATH=src lint-imports --no-logo $(addprefix --contract ,$(IMPORT_CONTRACTS_WARN))
+	mypy
 
 test: setup-python-env
 	@. ${ROOT_DIR}.venv/bin/activate && python -m pytest src/tests/ $(ARGS)
@@ -98,6 +111,14 @@ install-requirements: $(ALL_REQUIREMENTS_STAMP)
 setup-python-env: install-requirements
 	@:
 
+# The one image and the job definition of each step of the graph and of the orchestrator, from
+# `main.deploy`. `ARGS=--print` prints them as JSON and deploys nothing; what the environment's
+# set-up prints goes to stderr, so stdout holds the JSON alone. A failure fails `make`; within
+# `deploy` it is logged as any rule's is.
+benchmark-jobs:
+	@$(MAKE) --no-print-directory setup-python-env >&2
+	@. ${ROOT_DIR}.venv/bin/activate && PYTHONPATH=src python -m main.deploy $(ARGS)
+
 check-failures:
 	@echo "Checking for failures..."
 	@if [ -f $(MAKE_FAILURE_LOG) ] && [ -s $(MAKE_FAILURE_LOG) ]; then \
@@ -120,30 +141,17 @@ check-failures:
 all: deploy
 	@$(MAKE) check-failures
 
-deploy: orchestration questions metadata resolve leaderboards curate-questions website baselines
+deploy: orchestration questions metadata website
+	$(MAKE) benchmark-jobs || echo "* benchmark-jobs" >> $(MAKE_FAILURE_LOG)
 
 questions: manifold metaculus acled infer kalshi yfinance polymarket wikipedia fred dbnomics serpapi
 
-orchestration: nightly-worker-job nightly-manager-job compress_buckets push-datasets-to-git
+orchestration: compress_buckets
 
 metadata: tag-questions validate-questions
 
-resolve: resolve-forecasts
-
-leaderboards: leaderboard-tournament leaderboard-preliminary
-
-curate-questions: create-question-set publish-question-set
-
 website:
 	$(MAKE) -C src/www.forecastbench.org || echo "* $@" >> $(MAKE_FAILURE_LOG)
-
-create-question-set:
-	$(MAKE) -C src/orchestration/func_question_set_create || echo "* $@" >> $(MAKE_FAILURE_LOG)
-
-publish-question-set:
-	$(MAKE) -C src/orchestration/func_question_set_publish || echo "* $@" >> $(MAKE_FAILURE_LOG)
-
-baselines: llm-forecaster naive-and-dummy-forecasters
 
 manifold: manifold-update-questions
 
@@ -232,38 +240,6 @@ tag-questions:
 
 validate-questions:
 	$(MAKE) -C src/orchestration/func_metadata_validate || echo "* $@" >> $(MAKE_FAILURE_LOG)
-
-resolve-forecasts:
-	$(MAKE) -C src/orchestration/func_resolve || echo "* $@" >> $(MAKE_FAILURE_LOG)
-
-naive-and-dummy-forecasters:
-	$(MAKE) -C src/base_eval/naive_and_dummy_forecasters || echo "* $@" >> $(MAKE_FAILURE_LOG)
-
-leaderboard-prereqs:
-	$(MAKE) -C src/leaderboard Dockerfile .gcloudignore
-
-leaderboard-tournament: leaderboard-prereqs
-	$(MAKE) -C src/leaderboard deploy-tournament || echo "* $@" >> $(MAKE_FAILURE_LOG)
-
-leaderboard-preliminary: leaderboard-prereqs
-	$(MAKE) -C src/leaderboard deploy-preliminary || echo "* $@" >> $(MAKE_FAILURE_LOG)
-
-nightly-worker-job:
-	$(MAKE) -C src/nightly_update_workflow/worker || echo "* $@" >> $(MAKE_FAILURE_LOG)
-
-nightly-manager-job:
-	$(MAKE) -C src/nightly_update_workflow/manager || echo "* $@" >> $(MAKE_FAILURE_LOG)
-
-push-datasets-to-git:
-	$(MAKE) -C src/orchestration/func_push_datasets_to_git || echo "* $@" >> $(MAKE_FAILURE_LOG)
-
-llm-forecaster: llm-forecaster-manager llm-forecaster-worker
-
-llm-forecaster-manager:
-	$(MAKE) -C src/orchestration/func_llm_forecaster_manager || echo "* $@" >> $(MAKE_FAILURE_LOG)
-
-llm-forecaster-worker:
-	$(MAKE) -C src/orchestration/func_llm_forecaster_worker || echo "* $@" >> $(MAKE_FAILURE_LOG)
 
 compress_buckets:
 	$(MAKE) -C src/nightly_update_workflow/compress_buckets || echo "* $@" >> $(MAKE_FAILURE_LOG)

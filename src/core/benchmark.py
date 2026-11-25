@@ -108,10 +108,7 @@ class Benchmark(ABC):
 
 @dataclass(frozen=True)
 class QuestionSamplingConfig:
-    """How a forecasting benchmark draws its question sets.
-
-    Construction checks what needs no source catalog; `validate` checks the rest.
-    """
+    """How a forecasting benchmark draws its question sets."""
 
     # Share of its source type's questions that each (source, question type) supplies.
     shares: dict[tuple[str, QuestionType], float]
@@ -125,20 +122,6 @@ class QuestionSamplingConfig:
     category_weights: dict[str, float]  # the probability each category is kept before binning
     unknown_bin_weight: float  # for questions whose bin cannot be determined
     sampler: Sampler  # draws the question sets from the candidates
-
-    def __post_init__(self) -> None:
-        """Check that each audience has sizes for the same source types, the human ones smaller."""
-        llm = self.question_set_sizes[Audience.LLM]
-        human = self.question_set_sizes[Audience.HUMAN]
-        if llm.keys() != human.keys():
-            raise ValueError(
-                "question_set_sizes must name the same source types for the LLM and the human set"
-            )
-        if any(human[source_type] >= llm[source_type] for source_type in llm):
-            raise ValueError(
-                "The human question set is drawn from the LLM set, so each human size in "
-                "question_set_sizes must be smaller than the LLM size"
-            )
 
 
 @dataclass(frozen=True)
