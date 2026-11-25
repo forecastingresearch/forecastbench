@@ -8,23 +8,30 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from _fb_types import SourceQuestionBank
-from resolve.explode_question_set import explode_question_set
-from resolve.resolve_all import resolve_all
-from sources.registry import MARKET_SOURCES
+from core.types import SourceQuestionBank
+from main.registries import SOURCES
+from pipeline._resolution.explode_question_set import explode_question_set
+from pipeline._resolution.resolve_all import resolve_all
+from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
 from tests.factories import make_question_df, make_question_set_df, make_resolution_df
+
+MARKET_SOURCES = {name: SOURCES[name] for name in MARKET_SOURCE_NAMES}
 
 # A dataset "date driver" supplies the global resolution dates that market questions inherit during
 # explode (a market-only set would have none); it is filtered out before resolving.
 _DATE_DRIVER = {"id": "dd", "source": "fred", "resolution_dates": ["2025-01-31"]}
 _FORECAST_DUE = date(2025, 1, 1)
+# The tests freeze the clock on this day; the market sources resolve to the day before.
+_TODAY = date(2025, 2, 1)
 
 
 def _exploded(name, ids):
     """Explode a question set for ``name`` (plus the date driver), keeping only this source."""
     rows = [{"id": qid, "source": name, "resolution_dates": "N/A"} for qid in ids]
     rows.append(_DATE_DRIVER)
-    exploded = explode_question_set(make_question_set_df(rows), "2025-01-01")
+    exploded = explode_question_set(
+        make_question_set_df(rows), "2025-01-01", MARKET_SOURCE_NAMES, _TODAY
+    )
     return exploded[exploded["source"] == name].copy()
 
 
@@ -44,6 +51,7 @@ class TestResolveFailFast:
                 question_bank=bank,
                 sources={name: MARKET_SOURCES[name]},
                 forecast_due_date=_FORECAST_DUE,
+                dataset_sources=DATASET_SOURCE_NAMES,
             )
 
     def test_unknown_source_raises(self, name, freeze_today):
@@ -54,6 +62,7 @@ class TestResolveFailFast:
                 question_bank={},
                 sources={},
                 forecast_due_date=_FORECAST_DUE,
+                dataset_sources=DATASET_SOURCE_NAMES,
             )
 
 
@@ -76,6 +85,7 @@ def test_nullified_id_is_dropped(name, freeze_today):
         question_bank=bank,
         sources={name: MARKET_SOURCES[name]},
         forecast_due_date=_FORECAST_DUE,
+        dataset_sources=DATASET_SOURCE_NAMES,
     )
 
     # Exactly the sibling survives: an empty frame would pass the two membership checks alone.
@@ -96,6 +106,7 @@ def test_resolved_output_value_and_date_invariants(name, freeze_today):
         question_bank=bank,
         sources={name: MARKET_SOURCES[name]},
         forecast_due_date=_FORECAST_DUE,
+        dataset_sources=DATASET_SOURCE_NAMES,
     )
 
     assert resolved["id"].tolist() == ["q1"]  # never vacuous over an empty frame

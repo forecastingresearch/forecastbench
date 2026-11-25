@@ -1,6 +1,6 @@
 """Sampling excludes INFER, Manifold and Wikipedia, which the registry still resolves.
 
-Sampling shares in each source type sum to 1.
+Sampling shares in each source type sum to 1, and the sampled sources keep their order.
 """
 
 import math
@@ -52,3 +52,13 @@ def test_manifold_still_a_market_source_for_resolution():
 )
 def test_sampling_shares_sum_to_one(sources):
     assert math.isclose(sum(source["sampling_share"] for source in sources.values()), 1)
+
+
+def test_the_sampled_sources_are_walked_markets_first_in_the_benchmarks_order():
+    """Question set creation draws source by source from one seeded generator."""
+    markets = ["metaculus", "kalshi", "polymarket"]
+    datasets = ["acled", "dbnomics", "fred", "serpapi", "yfinance"]
+
+    assert question_curation.MARKET_SOURCES == markets
+    assert question_curation.DATA_SOURCES == datasets
+    assert list(question_curation.FREEZE_QUESTION_SOURCES) == markets + datasets

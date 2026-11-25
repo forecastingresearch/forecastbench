@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from helpers import constants, question_curation
+from core import constants
+from helpers import question_curation
 from metadata import _tag as tag
 from metadata import _validate as validate
 from orchestration.func_metadata_tag import main as tag_job

@@ -2,7 +2,7 @@
 
 import pytest
 
-from question_sampling._allocation import _round_by_largest_remainder, allocate_by_share
+from rules._allocation import _round_by_largest_remainder, allocate_by_share
 
 DATASET_SHARES = {
     "acled": 0.95 / 3,

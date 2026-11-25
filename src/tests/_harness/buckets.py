@@ -4,7 +4,7 @@ With ``GCP_STORAGE_LOCAL_ROOT`` set, the pinned ``utils/gcp/storage.py`` serves 
 ``<root>/<bucket>`` (a missing bucket directory raises rather than reaching GCS); ForecastBench's
 own code reads ``BUCKET_MOUNT_POINT`` the same way. ``LocalBucket`` points both, plus the
 ``*_BUCKET`` names, at a temp dir; its seed and read helpers use the production filename
-conventions (``helpers.data_utils.generate_filenames``, ``orchestration._source_io``).
+conventions (``adapters.data_utils.generate_filenames``, ``orchestration._source_io``).
 """
 
 import json
@@ -96,7 +96,7 @@ class LocalBucket:
     def seed_forecast_set(self, date: str, filename: str, payload: object) -> Path:
         """Write a raw forecast set at ``FORECAST_SETS_BUCKET/<date>/<filename>``.
 
-        ``func_resolve`` lists the bucket and groups by the leading ``<date>`` folder, so the
+        the resolve step lists the bucket and groups by the leading ``<date>`` folder, so the
         date prefix is what makes the file discoverable.
         """
         return self.seed_json("FORECAST_SETS_BUCKET", f"{date}/{filename}", payload)
@@ -154,7 +154,7 @@ class LocalBucket:
         return json.loads(path.read_text(encoding="utf-8"))
 
     def read_processed_forecast_set(self, date: str, filename: str) -> object:
-        """Read back a processed forecast set written by ``func_resolve``."""
+        """Read back a processed forecast set written by the resolve step."""
         return self.read_json("PROCESSED_FORECAST_SETS_BUCKET", f"{date}/{filename}")
 
     def list_processed_forecast_files(self) -> set[str]:

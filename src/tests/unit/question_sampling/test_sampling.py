@@ -8,8 +8,10 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
-from question_sampling._prepare import drop_invalid_questions, drop_missing_freeze_datetime
-from question_sampling._sampling import human_sample_questions, llm_sample_questions
+from benchmarks.binary import binary
+from pipeline._candidates import drop_invalid_questions, drop_missing_freeze_datetime
+from rules._sampling import human_sample_questions, llm_sample_questions
+from sources import MARKET_SOURCE_NAMES
 from tests.factories import make_question_df
 
 FORECAST_DATETIME = datetime(2026, 10, 13, tzinfo=timezone.utc)
@@ -116,12 +118,16 @@ class TestLLMDataSamplingIsSeeded:
             5,
             random_state=np.random.RandomState(0),
             forecast_datetime=FORECAST_DATETIME,
+            cfg=binary.question_sampling,
+            market_sources=MARKET_SOURCE_NAMES,
         )
         b = llm_sample_questions(
             self._values(),
             5,
             random_state=np.random.RandomState(0),
             forecast_datetime=FORECAST_DATETIME,
+            cfg=binary.question_sampling,
+            market_sources=MARKET_SOURCE_NAMES,
         )
         assert len(a) == 5
         pd.testing.assert_frame_equal(
@@ -135,12 +141,16 @@ class TestLLMDataSamplingIsSeeded:
             5,
             random_state=np.random.RandomState(0),
             forecast_datetime=FORECAST_DATETIME,
+            cfg=binary.question_sampling,
+            market_sources=MARKET_SOURCE_NAMES,
         )
         c = llm_sample_questions(
             self._values(),
             5,
             random_state=np.random.RandomState(99),
             forecast_datetime=FORECAST_DATETIME,
+            cfg=binary.question_sampling,
+            market_sources=MARKET_SOURCE_NAMES,
         )
         # Drawing 5 of 20, two seeds giving the same id set is vanishingly unlikely.
         assert set(a["id"]) != set(c["id"])

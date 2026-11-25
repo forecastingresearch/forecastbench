@@ -9,15 +9,17 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from leaderboard.main import (
+from benchmarks.binary import binary
+from pipeline._leaderboard import (
     BRIER_INDEX_COL_PREFIX,
     HUMAN_PUBLIC,
     HUMAN_SUPERFORECASTER,
     get_comparison_p_val,
     get_comparison_p_val_col,
     get_confidence_interval,
-    two_way_fixed_effects,
 )
+
+ADJUSTMENT = binary.scoring.difficulty_adjustment
 
 
 def _human_row(comparison: dict, model_pk: str) -> dict:
@@ -79,7 +81,7 @@ def test_percentile_ci_equals_np_quantile_at_025_975():
         df_leaderboard=leaderboard,
         df_simulated_scores=sim,
         question_type=qtype,
-        primary_scoring_func=two_way_fixed_effects,
+        primary_scoring_func=ADJUSTMENT,
         method="percentile",
     )
 
@@ -111,7 +113,7 @@ def test_percentile_ci_maps_by_model_pk_not_row_order():
         df_leaderboard=leaderboard,
         df_simulated_scores=sim,
         question_type=qtype,
-        primary_scoring_func=two_way_fixed_effects,
+        primary_scoring_func=ADJUSTMENT,
         method="percentile",
     )
     by_pk = out.set_index("model_pk")
@@ -144,7 +146,7 @@ def test_bca_ci_is_ordered_and_reduces_to_percentile_when_unbiased():
         df_leaderboard=leaderboard,
         df_simulated_scores=sim,
         question_type=qtype,
-        primary_scoring_func=two_way_fixed_effects,
+        primary_scoring_func=ADJUSTMENT,
         method="bca",
     )
     by_pk = out.set_index("model_pk")

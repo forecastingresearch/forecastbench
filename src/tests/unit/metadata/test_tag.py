@@ -10,8 +10,10 @@ import pytest
 import truststore
 from utils.llm.provider_registry import PROVIDERS
 
-from _schemas import MetadataFrame
-from helpers import constants, keys, metadata_llm, question_curation
+from adapters import keys
+from core import constants
+from core.types import MetadataFrame
+from helpers import metadata_llm, question_curation
 from metadata import _tag as metadata_tag
 from tests.factories import FakeJevClient
 

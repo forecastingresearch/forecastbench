@@ -6,9 +6,8 @@ from unittest.mock import MagicMock, Mock, patch
 import pandas as pd
 import pytest
 
-from _fb_types import NullifiedQuestion
-from _schemas import YfinanceFetchFrame
-from helpers import constants
+from core import constants
+from core.types import NullifiedQuestion, YfinanceFetchFrame
 from sources._metadata import SOURCE_METADATA
 from sources.yfinance import YfinanceSource
 from tests.factories import (

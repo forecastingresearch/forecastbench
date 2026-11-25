@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from _schemas import QuestionFrame, ResolutionFrame
+from core.types import QuestionFrame, ResolutionFrame
 from sources.manifold import ManifoldSource
 from tests.factories import (
     make_forecast_df,

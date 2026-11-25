@@ -1,0 +1,552 @@
+"""`ForecastingBenchmark`: the four configs and what is derived from them.
+
+`mypy` checks this module from `make lint`, so the functions below are held to the plug-in
+signatures of the config fields they fill.
+"""
+
+import json
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+import pandas as pd
+import pytest
+from numpy.random import RandomState
+from pandera.typing import DataFrame
+
+from core import constants
+from core.benchmark import (
+    Benchmark,
+    ForecasterConfig,
+    ForecastLeaderboardSpec,
+    ForecastScoringConfig,
+    PublicationConfig,
+    QuestionSamplingConfig,
+)
+from core.protocols import Deps
+from core.stage import Task
+from core.types import (
+    Audience,
+    Candidates,
+    Column,
+    Forecast,
+    Output,
+    ProcessedForecastSet,
+    QuestionSetFrame,
+    QuestionSubset,
+    QuestionType,
+    SourceType,
+    StepOutcome,
+    Table,
+    TaskOutcome,
+    TaskStatus,
+)
+from main.registries import SOURCES
+from pipeline.forecasting import ForecastingBenchmark, StaleSources
+from tests.factories import make_question_df
+from tests.fakes import (
+    FakeBenchmarkStorage,
+    FakeDatasetsRepository,
+    FakeForecasterIdentities,
+    FakeNotifier,
+)
+
+BINARY, NUMERIC = QuestionType.BINARY, QuestionType.NUMERIC
+MARKET, DATASET = SourceType.MARKET, SourceType.DATASET
+
+
+def every_night(night: date) -> bool:
+    return True
+
+
+def no_questions(
+    candidates: Candidates,
+    cfg: QuestionSamplingConfig,
+    meta: Table,
+    random_state: RandomState | None,
+    forecast_datetime: datetime,
+    show_plots: bool,
+) -> dict[Audience, DataFrame[QuestionSetFrame]]:
+    return {
+        Audience.LLM: DataFrame[QuestionSetFrame](),
+        Audience.HUMAN: DataFrame[QuestionSetFrame](),
+    }
+
+
+def always_half(rows: Table) -> Forecast:
+    return 0.5
+
+
+def no_scores(forecasts: Table) -> Table:
+    return forecasts.assign(score=0.0)
+
+
+def unadjusted(scores: Table, source_type: SourceType) -> Table:
+    return scores
+
+
+def has_forecasts(forecast_set: ProcessedForecastSet) -> str | None:
+    if forecast_set.forecasts is None or not forecast_set.forecasts.empty:
+        return None
+    return "No forecasts."
+
+
+def forecasting_benchmark(
+    shares: dict[tuple[str, QuestionType], float],
+    published_outputs: set[Output] | None = None,
+) -> ForecastingBenchmark:
+    return ForecastingBenchmark(
+        name="example",
+        models=["model-run-01"],
+        leaderboards=[
+            ForecastLeaderboardSpec(
+                "tournament",
+                ranking_column="score",
+                columns=[Column("score", "Score", ["score"])],
+                forecast_set_filters=[has_forecasts],
+                question_subset=QuestionSubset.ALL,
+            )
+        ],
+        question_sampling=QuestionSamplingConfig(
+            shares=shares,
+            question_set_sizes={
+                Audience.LLM: {MARKET: 250, DATASET: 250},
+                Audience.HUMAN: {MARKET: 130, DATASET: 70},
+            },
+            horizons=[7, 30],
+            freeze_window_days=10,
+            market_resolution_window_days={"min": 7, "max": 365},
+            market_value_bins=[],
+            time_horizon_bins=[],
+            category_weights={},
+            unknown_bin_weight=0.0,
+            sampler=no_questions,
+        ),
+        publication=PublicationConfig(
+            published_outputs={Output.QUESTION_SETS}
+            if published_outputs is None
+            else published_outputs,
+            is_publication_day=every_night,
+        ),
+        forecasters=ForecasterConfig(
+            forecast_variants=["zero-shot"],
+            dummy_forecasters={"Always 0.5": always_half},
+        ),
+        scoring=ForecastScoringConfig(
+            scoring_rules=[no_scores],
+            difficulty_adjustment=unadjusted,
+            comparison_forecasters=[],
+            human_baselines=[],
+            n_bootstrap_replicates=1999,
+        ),
+    )
+
+
+def test_required_question_types_lists_each_source_once_with_the_types_its_shares_name() -> None:
+    benchmark = forecasting_benchmark(
+        {
+            ("kalshi", BINARY): 1.0,
+            ("fred", BINARY): 0.5,
+            ("fred", NUMERIC): 0.25,
+            ("acled", NUMERIC): 0.25,
+        }
+    )
+
+    assert benchmark.required_question_types() == {
+        "kalshi": {BINARY},
+        "fred": {BINARY, NUMERIC},
+        "acled": {NUMERIC},
+    }
+
+
+def test_a_forecasting_benchmark_is_a_benchmark_the_orchestrator_can_read() -> None:
+    benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0, ("fred", BINARY): 1.0})
+
+    assert isinstance(benchmark, Benchmark)
+    assert benchmark.name == "example"
+    assert benchmark.models == ["model-run-01"]
+    assert list(benchmark.pipeline) == [
+        "create_question_set",
+        "publish_question_set",
+        "run_llm_forecasts",
+        "run_baseline_forecasts",
+        "resolve_forecasts",
+        "compute_leaderboards",
+    ]
+
+
+NIGHT = date(2026, 10, 25)
+# Non-ASCII text and a final newline: a step that parsed the set and wrote it back would show.
+QUESTION_SET = '{\n    "question": "Will the “Südmo – décor” index rise? ✓"\n}\n'.encode()
+
+
+def publish_tonight(
+    benchmark: ForecastingBenchmark, stored: dict[tuple[str, date], bytes]
+) -> FakeDatasetsRepository:
+    storage, repository = FakeBenchmarkStorage(), FakeDatasetsRepository()
+    storage.llm_question_set_files.update(stored)
+    task = Task(night=NIGHT, stage="example.publish_question_set", unit=benchmark, key=None)
+
+    benchmark.publish_question_set(
+        task, Deps(storage, repository, FakeNotifier(), FakeForecasterIdentities(), sources={})
+    )
+
+    return repository
+
+
+def test_publish_question_set_releases_the_set_due_that_night_as_stored() -> None:
+    benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0})
+
+    repository = publish_tonight(
+        benchmark,
+        {
+            ("example", date(2026, 10, 11)): b"{}",
+            ("example", NIGHT): QUESTION_SET,
+            ("example", date(2026, 11, 8)): b"[]",
+        },
+    )
+
+    assert repository.question_sets == {("example", NIGHT): QUESTION_SET}
+    assert repository.latest_question_sets == {"example": NIGHT}
+
+
+def test_publish_question_set_releases_nothing_when_question_sets_are_not_published() -> None:
+    """A benchmark that publishes no question sets may store none: the step reads nothing."""
+    benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0}, published_outputs=set())
+
+    repository = publish_tonight(benchmark, {})
+
+    assert repository.question_sets == {}
+
+
+def test_publish_question_set_fails_when_no_set_is_due_that_night() -> None:
+    benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0})
+
+    with pytest.raises(FileNotFoundError):
+        publish_tonight(benchmark, {("example", date(2026, 10, 11)): b"{}"})
+
+
+CURATION_NIGHT = date(2026, 10, 15)
+
+
+def question_set_rows(ids: list[str]) -> pd.DataFrame:
+    """Rows of a published question set, one per id."""
+    return pd.DataFrame(
+        [
+            {
+                "id": question_id,
+                "source": "fred",
+                "question": "Will the series be higher on the resolution date?",
+                "resolution_criteria": "Resolves to the value at the source's page.",
+                "background": "N/A",
+                "market_info_open_datetime": "N/A",
+                "market_info_close_datetime": "N/A",
+                "market_info_resolution_criteria": "N/A",
+                "url": "https://example.org/series",
+                "freeze_datetime": "2026-10-15T00:00:00+00:00",
+                "freeze_datetime_value": "4.1",
+                "freeze_datetime_value_explanation": "The latest value of the series.",
+                "source_intro": "The question comes from a data series.",
+                "resolution_dates": ["2026-11-01", "2026-11-24"],
+            }
+            for question_id in ids
+        ]
+    )
+
+
+class RecordingSampler:
+    """A sampler that draws fixed sets and keeps what each call was given."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def __call__(
+        self,
+        candidates: Candidates,
+        cfg: QuestionSamplingConfig,
+        meta: Table,
+        random_state: RandomState | None,
+        forecast_datetime: datetime,
+        show_plots: bool,
+    ) -> dict[Audience, DataFrame[QuestionSetFrame]]:
+        self.calls.append(
+            {
+                "candidates": candidates,
+                "cfg": cfg,
+                "random_state": random_state,
+                "forecast_datetime": forecast_datetime,
+                "show_plots": show_plots,
+            }
+        )
+        return {
+            Audience.LLM: DataFrame[QuestionSetFrame](question_set_rows(["q1", "q2"])),
+            Audience.HUMAN: DataFrame[QuestionSetFrame](question_set_rows(["q2"])),
+        }
+
+
+def create_tonight(
+    storage: FakeBenchmarkStorage,
+) -> tuple[ForecastingBenchmark, RecordingSampler]:
+    """Run `create_question_set` of a benchmark sampling kalshi and fred on the curation night."""
+    sampler = RecordingSampler()
+    benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0, ("fred", BINARY): 1.0})
+    benchmark = replace(
+        benchmark, question_sampling=replace(benchmark.question_sampling, sampler=sampler)
+    )
+    task = Task(night=CURATION_NIGHT, stage="example.create_question_set", unit=benchmark, key=None)
+
+    benchmark.create_question_set(
+        task,
+        Deps(
+            storage,
+            FakeDatasetsRepository(),
+            FakeNotifier(),
+            FakeForecasterIdentities(),
+            sources=SOURCES,
+        ),
+    )
+
+    return benchmark, sampler
+
+
+def bank_of_two_sources() -> FakeBenchmarkStorage:
+    """A kalshi market that is eligible and one that is not; a fred bank with one question."""
+    close = "2026-12-01T00:00:00+00:00"
+    storage = FakeBenchmarkStorage()
+    storage.questions = {
+        "kalshi": make_question_df(
+            [
+                {
+                    "id": "open",
+                    "resolved": False,
+                    "freeze_datetime_value": "0.4",
+                    "market_info_close_datetime": close,
+                },
+                {"id": "closed", "freeze_datetime_value": "0.4", "resolved": True},
+            ]
+        ),
+        "fred": make_question_df(
+            [{"id": "GDP", "freeze_datetime_value": "1.5", "forecast_horizons": [7, 30, 90]}]
+        ),
+    }
+    storage.shared_metadata = pd.DataFrame(
+        [
+            {"source": source, "id": question_id, "category": "Economics & Business"}
+            | {"valid_question": True, "english": True}
+            for source, question_id in [("kalshi", "open"), ("kalshi", "closed"), ("fred", "GDP")]
+        ]
+    )
+    storage.current_through = {"kalshi": CURATION_NIGHT, "fred": CURATION_NIGHT}
+    return storage
+
+
+def test_create_question_set_stores_the_drawn_sets_due_the_freeze_window_after_the_night(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("RANDOM_SEED", raising=False)
+    storage = bank_of_two_sources()
+
+    benchmark, _sampler = create_tonight(storage)
+
+    due = CURATION_NIGHT + timedelta(days=benchmark.question_sampling.freeze_window_days)
+    question_set = storage.question_sets[("example", due)]
+    assert question_set.forecast_due_date == date(2026, 10, 25)
+    assert question_set.llm["id"].tolist() == ["q1", "q2"]
+    assert question_set.human["id"].tolist() == ["q2"]
+    assert storage.latest_question_sets == {
+        ("example", Audience.LLM): due,
+        ("example", Audience.HUMAN): due,
+    }
+
+
+def test_create_question_set_samples_each_source_s_eligible_questions_by_source_type(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("RANDOM_SEED", raising=False)
+    monkeypatch.delenv("RUNNING_LOCALLY", raising=False)
+
+    benchmark, sampler = create_tonight(bank_of_two_sources())
+
+    (call,) = sampler.calls
+    candidates = call["candidates"]
+    assert list(candidates) == [MARKET, DATASET]
+    assert candidates[MARKET]["kalshi"]["id"].tolist() == ["open"]
+    assert candidates[DATASET]["fred"]["id"].tolist() == ["GDP"]
+    assert (candidates[DATASET]["fred"]["freeze_datetime"] == "2026-10-15T00:00:00+00:00").all()
+    assert call["cfg"] is benchmark.question_sampling
+    assert call["forecast_datetime"] == datetime(2026, 10, 25, tzinfo=timezone.utc)
+    assert call["random_state"] is None
+    assert call["show_plots"] is False
+
+
+def test_create_question_set_leaves_out_a_source_whose_bank_is_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A source with questions none of which is eligible keeps its empty frame instead."""
+    monkeypatch.delenv("RANDOM_SEED", raising=False)
+    storage = bank_of_two_sources()
+    storage.questions["kalshi"] = pd.DataFrame(columns=constants.QUESTION_FILE_COLUMNS)
+    storage.questions["fred"]["forecast_horizons"] = [[]]
+
+    _benchmark, sampler = create_tonight(storage)
+
+    (call,) = sampler.calls
+    assert list(call["candidates"]) == [DATASET]
+    assert call["candidates"][DATASET]["fred"].empty
+
+
+def test_create_question_set_draws_from_one_generator_seeded_by_random_seed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("RANDOM_SEED", "7")
+    monkeypatch.setenv("RUNNING_LOCALLY", "1")
+
+    _benchmark, sampler = create_tonight(bank_of_two_sources())
+
+    (call,) = sampler.calls
+    assert call["random_state"].randint(1_000_000) == RandomState(7).randint(1_000_000)
+    assert call["show_plots"] is True
+
+
+@pytest.mark.parametrize(
+    "current_through, message",
+    [
+        (
+            {"kalshi": CURATION_NIGHT - timedelta(days=1), "fred": CURATION_NIGHT},
+            "kalshi is current through 2026-10-14",
+        ),
+        ({"kalshi": CURATION_NIGHT}, "fred is current through no night"),
+    ],
+)
+def test_create_question_set_draws_nothing_when_a_sampled_source_is_not_current(
+    current_through: dict[str, date], message: str
+) -> None:
+    storage = FakeBenchmarkStorage()
+    # No bank: a read of the candidates would fail on its own.
+    storage.current_through = current_through
+
+    with pytest.raises(StaleSources, match=f"No question set is drawn on 2026-10-15: {message}"):
+        create_tonight(storage)
+
+    assert storage.question_sets == {}
+
+
+def test_create_question_set_names_every_stale_source() -> None:
+    storage = bank_of_two_sources()
+    storage.current_through = {"fred": CURATION_NIGHT - timedelta(days=2)}
+
+    with pytest.raises(StaleSources) as stale:
+        create_tonight(storage)
+
+    assert str(stale.value) == (
+        "No question set is drawn on 2026-10-15: kalshi is current through no night; "
+        "fred is current through 2026-10-13."
+    )
+
+
+def source_outcome(stage: str, statuses: dict[str, TaskStatus]) -> StepOutcome:
+    """The night's outcome of a source stage, one task per source."""
+    return StepOutcome(
+        CURATION_NIGHT,
+        stage,
+        [
+            TaskOutcome(name, None, status, f"https://logs/{name}")
+            for name, status in statuses.items()
+        ],
+    )
+
+
+@pytest.mark.parametrize("stage", ["fetch", "update_resolution_series"])
+def test_create_question_set_draws_nothing_when_a_sampled_source_s_task_failed_tonight(
+    stage: str,
+) -> None:
+    """An update can fail after it has written its question file: the file looks fresh."""
+    storage = bank_of_two_sources()
+    statuses = {
+        "kalshi": TaskStatus.FAILED,
+        "fred": TaskStatus.SUCCEEDED,
+        "acled": TaskStatus.FAILED,
+    }
+    storage.write_step_outcome(source_outcome(stage, statuses))
+    # No metadata: a read of the candidates would fail on its own.
+    storage.shared_metadata = None
+
+    with pytest.raises(StaleSources) as stale:
+        create_tonight(storage)
+
+    assert str(stale.value) == (
+        f"No question set is drawn on 2026-10-15: kalshi's {stage} task failed tonight."
+    )
+    assert storage.question_sets == {}
+
+
+def test_create_question_set_draws_when_every_sampled_source_s_tasks_succeeded_tonight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("RANDOM_SEED", raising=False)
+    storage = bank_of_two_sources()
+    succeeded = {"kalshi": TaskStatus.SUCCEEDED, "fred": TaskStatus.SUCCEEDED}
+    for stage in ("fetch", "update_resolution_series"):
+        storage.write_step_outcome(source_outcome(stage, succeeded))
+    # Another night's failure is not tonight's.
+    storage.write_step_outcome(
+        replace(
+            source_outcome("fetch", {"kalshi": TaskStatus.FAILED}),
+            night=CURATION_NIGHT - timedelta(days=1),
+        )
+    )
+
+    _benchmark, sampler = create_tonight(storage)
+
+    assert len(sampler.calls) == 1
+
+
+def test_create_question_set_draws_on_a_thursday_from_acled_s_files_of_the_wednesday_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("RANDOM_SEED", raising=False)
+    storage = bank_of_two_sources()
+    storage.questions["acled"] = pd.DataFrame(columns=constants.QUESTION_FILE_COLUMNS)
+    storage.current_through["acled"] = CURATION_NIGHT - timedelta(days=1)
+    assert CURATION_NIGHT.strftime("%A") == "Thursday"
+    sampler = RecordingSampler()
+    benchmark = forecasting_benchmark(
+        {("kalshi", BINARY): 1.0, ("fred", BINARY): 0.5, ("acled", BINARY): 0.5}
+    )
+    benchmark = replace(
+        benchmark, question_sampling=replace(benchmark.question_sampling, sampler=sampler)
+    )
+    task = Task(night=CURATION_NIGHT, stage="example.create_question_set", unit=benchmark, key=None)
+
+    benchmark.create_question_set(
+        task,
+        Deps(
+            storage,
+            FakeDatasetsRepository(),
+            FakeNotifier(),
+            FakeForecasterIdentities(),
+            sources=SOURCES,
+        ),
+    )
+
+    assert len(sampler.calls) == 1
+
+
+def test_the_set_created_on_the_curation_night_is_published_on_its_due_date(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One storage across both steps, as a night and the publication day ten days on share it."""
+    monkeypatch.delenv("RANDOM_SEED", raising=False)
+    storage, repository = bank_of_two_sources(), FakeDatasetsRepository()
+    benchmark, _sampler = create_tonight(storage)
+    due = CURATION_NIGHT + timedelta(days=benchmark.question_sampling.freeze_window_days)
+    task = Task(night=due, stage="example.publish_question_set", unit=benchmark, key=None)
+
+    benchmark.publish_question_set(
+        task, Deps(storage, repository, FakeNotifier(), FakeForecasterIdentities(), sources={})
+    )
+
+    published = json.loads(repository.question_sets[("example", due)])
+    assert published["forecast_due_date"] == "2026-10-25"
+    assert [question["id"] for question in published["questions"]] == ["q1", "q2"]
+    assert repository.latest_question_sets == {"example": due}

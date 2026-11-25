@@ -7,15 +7,23 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from _fb_types import NullifiedQuestion, SourceQuestionBank
-from _schemas import KalshiFetchFrame, QuestionFrame, ResolutionFrame
-from question_sampling._prepare import drop_questions_that_resolve_too_soon
-from resolve._impute import impute_missing_forecasts
-from resolve._prepare import check_and_prepare_forecast_file, set_resolution_dates
-from resolve.explode_question_set import explode_question_set, get_resolution_dates
-from resolve.resolve_all import resolve_all
+from benchmarks.binary import binary
+from core.types import (
+    KalshiFetchFrame,
+    NullifiedQuestion,
+    QuestionFrame,
+    ResolutionFrame,
+    SourceQuestionBank,
+    SourceType,
+)
+from main.registries import SOURCES
+from pipeline._candidates import drop_questions_that_resolve_too_soon
+from pipeline._resolution._impute import impute_missing_forecasts
+from pipeline._resolution._prepare import check_and_prepare_forecast_file, set_resolution_dates
+from pipeline._resolution.explode_question_set import explode_question_set, get_resolution_dates
+from pipeline._resolution.resolve_all import resolve_all
+from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
 from sources.kalshi import KalshiSource, MarketNotFoundError
-from sources.registry import SOURCES
 from tests.factories import (
     make_kalshi_api_market,
     make_kalshi_candlestick,
@@ -1390,9 +1398,10 @@ class TestUpdate:
 
         assert row["market_info_close_datetime"] == "2026-07-25T05:00:00+00:00"
         curated = drop_questions_that_resolve_too_soon(
-            source="kalshi",
+            source_type=SourceType.MARKET,
             dfq=result.dfq,
             forecast_datetime=datetime(2026, 8, 2, tzinfo=timezone.utc),
+            cfg=binary.question_sampling,
         )
         assert curated.empty
 
@@ -1422,9 +1431,10 @@ class TestUpdate:
         assert bool(row["resolved"]) is False
         assert row["market_info_close_datetime"] == "2026-07-24T05:00:00+00:00"
         curated = drop_questions_that_resolve_too_soon(
-            source="kalshi",
+            source_type=SourceType.MARKET,
             dfq=result.dfq,
             forecast_datetime=datetime(2026, 8, 2, tzinfo=timezone.utc),
+            cfg=binary.question_sampling,
         )
         assert curated.empty
 
@@ -1939,7 +1949,9 @@ class TestKalshiEndToEnd:
             ]
         )
 
-        exploded = explode_question_set(question_set_df, "2025-01-01")
+        exploded = explode_question_set(
+            question_set_df, "2025-01-01", MARKET_SOURCE_NAMES, date(2025, 2, 1)
+        )
         exploded = exploded[exploded["source"] == "kalshi"].copy()
         assert len(exploded) > 0
 
@@ -1962,6 +1974,7 @@ class TestKalshiEndToEnd:
             question_bank=question_bank,
             sources={"kalshi": SOURCES["kalshi"]},
             forecast_due_date=date(2025, 1, 1),
+            dataset_sources=DATASET_SOURCE_NAMES,
         )
         assert len(resolved) > 0
         assert resolved["resolved_to"].notna().all()
@@ -1977,10 +1990,17 @@ class TestKalshiEndToEnd:
             }
         )
         prepared = check_and_prepare_forecast_file(
-            forecast_df, "2025-01-01", "test_org", get_resolution_dates(question_set_df)
+            forecast_df,
+            "2025-01-01",
+            "test_org",
+            get_resolution_dates(question_set_df),
+            MARKET_SOURCE_NAMES,
+            DATASET_SOURCE_NAMES,
         )
-        merged = set_resolution_dates(prepared, resolved)
-        result = impute_missing_forecasts(merged, "test_org", "test_model_org", "test_model")
+        merged = set_resolution_dates(prepared, resolved, MARKET_SOURCE_NAMES, DATASET_SOURCE_NAMES)
+        result = impute_missing_forecasts(
+            merged, "test_org", "test_model_org", "test_model", MARKET_SOURCE_NAMES
+        )
 
         m1_rows = result[result["id"] == "m1"]
         assert len(m1_rows) > 0

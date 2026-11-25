@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from _fb_types import NullifiedQuestion, SourceType
+from core.types import NullifiedQuestion, SourceType
 from sources._base import BaseSource
 from sources._metadata import SOURCE_METADATA
 from tests.factories import make_forecast_df, make_question_df
@@ -272,6 +272,55 @@ class TestMakeColumnsHashable:
         df = pd.DataFrame({"other": [1, 2]})
         result = BaseSource._make_columns_hashable(df)
         assert len(result) == 2
+
+    @pytest.mark.parametrize(
+        "columns",
+        [
+            {"id": [["a", "b"], "c", ("d", "e")], "direction": [[1, -1], (), None]},
+            {"id": ["a", np.nan, None], "direction": [np.nan, [-1, 1], ()]},
+            {"id": [["a", "b"]], "source": ["fred"], "forecast": [0.5]},
+            {"other": [1, [2]]},
+        ],
+        ids=["lists", "missing", "id-only", "neither"],
+    )
+    def test_gives_the_frame_core_s_copy_gives(self, columns):
+        """The resolve code and the question set reader use `core.types`' copy of this helper."""
+        from core.types import make_columns_hashable
+
+        pd.testing.assert_frame_equal(
+            BaseSource._make_columns_hashable(pd.DataFrame(columns)),
+            make_columns_hashable(pd.DataFrame(columns)),
+        )
+
+
+class TestIsComboInCore:
+    """`core.types.is_combo` answers as `BaseSource._is_combo` does."""
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            "fred-1",
+            ("fred-1", "fred-2"),
+            pd.Series({"id": ("fred-1", "fred-2"), "source": "fred"}),
+            pd.Series({"id": "fred-1", "source": "fred"}),
+        ],
+        ids=["id", "combination-id", "combination-row", "row"],
+    )
+    def test_gives_the_answer_core_s_copy_gives(self, row):
+        """The leaderboard uses `core.types`' copy of this helper."""
+        from core.types import is_combo
+
+        assert is_combo(row) == BaseSource._is_combo(row)
+
+    @pytest.mark.parametrize("row", [5, None, pd.Series({"source": "fred"})], ids=str)
+    def test_raises_what_core_s_copy_raises(self, row):
+        from core.types import is_combo
+
+        with pytest.raises(ValueError) as copy:
+            is_combo(row)
+        with pytest.raises(ValueError) as original:
+            BaseSource._is_combo(row)
+        assert str(copy.value) == str(original.value)
 
 
 # ---------------------------------------------------------------------------

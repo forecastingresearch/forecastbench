@@ -17,17 +17,17 @@ _HTTP_TIMEOUT = 30
 
 
 def _resolve_secret_or_skip(attr_name: str) -> str:
-    """Resolve a credential via ``helpers.keys``, or ``pytest.skip`` when it is unavailable.
+    """Resolve a credential via ``adapters.keys``, or ``pytest.skip`` when it is unavailable.
 
     Live tests lift the fake-secrets guard, so this is a real Secret Manager lookup.
 
     Args:
-        attr_name (str): A ``helpers.keys`` secret attribute, e.g. ``"API_KEY_METACULUS"``.
+        attr_name (str): An ``adapters.keys`` secret attribute, e.g. ``"API_KEY_METACULUS"``.
     """
-    from helpers import keys
+    from adapters import keys
 
     if attr_name not in keys._SECRET_NAMES:
-        raise AssertionError(f"{attr_name!r} is not a known helpers.keys secret (test typo?)")
+        raise AssertionError(f"{attr_name!r} is not a known adapters.keys secret (test typo?)")
     try:
         value = getattr(keys, attr_name)
     except Exception as exc:

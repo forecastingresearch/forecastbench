@@ -8,25 +8,25 @@ and the results are golden-pinned.
 import pandas as pd
 import pytest
 
-from leaderboard.main import (
-    brier_skill_score,
+from benchmarks.binary import binary
+from pipeline._leaderboard import (
     combine_forecasting_rounds,
     generate_simulated_leaderboards,
     peer_score,
     score_models,
-    two_way_fixed_effects,
 )
 from tests._golden import check_golden
-from tests.factories import make_leaderboard_entries
+from tests.factories import leaderboard_scoring, leaderboard_sources, make_leaderboard_entries
 
-_SCORERS = [two_way_fixed_effects, peer_score, brier_skill_score]
+_ADJUSTMENT = binary.scoring.difficulty_adjustment
+_RULES = binary.scoring.scoring_rules
+_SCORERS = [_ADJUSTMENT, peer_score]
 _GOLDEN_COLS = [
     "model_pk",
     "two_way_fixed_effects_dataset",
     "two_way_fixed_effects_market",
     "two_way_fixed_effects_overall",
     "peer_score_overall",
-    "brier_skill_score_overall",
     "brier_index_overall",
     "n_dataset",
     "n_market",
@@ -38,7 +38,7 @@ _GOLDEN_COLS = [
 def scored():
     # Module-scoped: score_models (the pyfixest 2FE fit) is the expensive step; the tests only read.
     combined = combine_forecasting_rounds([make_leaderboard_entries()])
-    return score_models(combined, _SCORERS)
+    return score_models(combined, _SCORERS, **leaderboard_scoring())
 
 
 def test_score_models_runs_2fe_without_rank_deficiency(scored):
@@ -46,7 +46,6 @@ def test_score_models_runs_2fe_without_rank_deficiency(scored):
     assert set(lb["model"]) == {
         "Good Model",
         "Bad Model",
-        "Naive Forecaster",
         "Imputed Forecaster",
         "Always 0.5",
     }
@@ -77,8 +76,12 @@ def test_simulated_leaderboards_are_deterministic_with_seed(monkeypatch):
     monkeypatch.setenv("NUM_CPUS", "1")  # joblib runs sequentially in-process
     monkeypatch.setenv("RANDOM_SEED", "0")  # env.RANDOM_SEED seeds every bootstrap replicate
     combined = combine_forecasting_rounds([make_leaderboard_entries()])
-    a = generate_simulated_leaderboards(combined, two_way_fixed_effects, N=2)
-    b = generate_simulated_leaderboards(combined, two_way_fixed_effects, N=2)
+    a = generate_simulated_leaderboards(
+        combined, _ADJUSTMENT, N=2, scoring_rules=_RULES, **leaderboard_sources()
+    )
+    b = generate_simulated_leaderboards(
+        combined, _ADJUSTMENT, N=2, scoring_rules=_RULES, **leaderboard_sources()
+    )
     for left, right in zip(a, b):
         pd.testing.assert_frame_equal(left, right)
 
@@ -93,5 +96,7 @@ def test_bootstrap_overall_scores_golden(monkeypatch):
     monkeypatch.setenv("NUM_CPUS", "1")
     monkeypatch.setenv("RANDOM_SEED", "0")
     combined = combine_forecasting_rounds([make_leaderboard_entries()])
-    _, _, overall = generate_simulated_leaderboards(combined, two_way_fixed_effects, N=2)
+    _, _, overall = generate_simulated_leaderboards(
+        combined, _ADJUSTMENT, N=2, scoring_rules=_RULES, **leaderboard_sources()
+    )
     check_golden("leaderboard_2fe_bootstrap", overall.reset_index(), key="model_pk")

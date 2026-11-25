@@ -7,8 +7,8 @@ from unittest.mock import Mock, patch
 import pandas as pd
 import pytest
 
-from helpers import constants
-from helpers import dbnomics as dbnomics_helper
+from core import constants
+from sources._metadata import SOURCE_METADATA
 from sources.dbnomics import DBNOMICS_QUESTIONS, DbnomicsSource
 from tests.factories import (
     make_dbnomics_api_response,
@@ -42,19 +42,17 @@ def _empty_dfq():
 
 
 # ---------------------------------------------------------------------------
-# Backwards-compat shim
+# Identity
 # ---------------------------------------------------------------------------
 
 
-class TestHelperShim:
-    """The helpers/dbnomics.py shim still exposes identity for question_curation."""
+class TestIdentity:
+    """`sources._metadata` holds the DBnomics intro and resolution criteria."""
 
     def test_exposes_intro_and_criteria(self):
-        assert isinstance(dbnomics_helper.SOURCE_INTRO, str) and dbnomics_helper.SOURCE_INTRO
-        assert (
-            isinstance(dbnomics_helper.RESOLUTION_CRITERIA, str)
-            and dbnomics_helper.RESOLUTION_CRITERIA
-        )
+        identity = SOURCE_METADATA["dbnomics"]
+        assert isinstance(identity["source_intro"], str) and identity["source_intro"]
+        assert isinstance(identity["resolution_criteria"], str) and identity["resolution_criteria"]
 
 
 # ---------------------------------------------------------------------------

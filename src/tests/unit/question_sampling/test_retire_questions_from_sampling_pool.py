@@ -6,12 +6,12 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from _fb_types import NullifiedQuestion, SourceType
-from question_sampling._prepare import drop_nullified_questions, drop_retired_questions
+from core.types import NullifiedQuestion, SourceType
+from main.registries import SOURCES
+from pipeline._candidates import drop_nullified_questions, drop_retired_questions
 from sources import SOURCE_METADATA
 from sources._base import BaseSource
 from sources.acled import AcledSource
-from sources.registry import SOURCES
 
 ACLED_MORE = "last30Days.gt.30DayAvgOverPast360Days"
 ACLED_X10 = "last30DaysTimes10.gt.30DayAvgOverPast360DaysPlus1"

@@ -4,12 +4,13 @@ from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
-from question_sampling._prepare import (
-    MAX_DAYS_TO_MARKET_RESOLUTION,
-    drop_questions_that_resolve_too_late,
-)
+from benchmarks.binary import binary
+from core.types import SourceType
+from pipeline._candidates import drop_questions_that_resolve_too_late
 
 FORECAST_DATETIME = datetime(2026, 10, 13, tzinfo=timezone.utc)
+CFG = binary.question_sampling
+MAX_DAYS_TO_MARKET_RESOLUTION = CFG.market_resolution_window_days["max"]
 
 
 def _market_frame(rows: dict[str, tuple[int | None, int | None]]) -> pd.DataFrame:
@@ -49,7 +50,7 @@ def test_market_questions_resolving_after_the_cap_are_dropped():
         }
     )
     result = drop_questions_that_resolve_too_late(
-        source="polymarket", dfq=dfq, forecast_datetime=FORECAST_DATETIME
+        source_type=SourceType.MARKET, dfq=dfq, forecast_datetime=FORECAST_DATETIME, cfg=CFG
     )
     assert result["id"].tolist() == ["early", "under_cap", "at_cap", "both_under_cap"]
 
@@ -57,7 +58,7 @@ def test_market_questions_resolving_after_the_cap_are_dropped():
 def test_empty_market_frame_stays_empty():
     dfq = _market_frame({})
     result = drop_questions_that_resolve_too_late(
-        source="polymarket", dfq=dfq, forecast_datetime=FORECAST_DATETIME
+        source_type=SourceType.MARKET, dfq=dfq, forecast_datetime=FORECAST_DATETIME, cfg=CFG
     )
     assert result.empty
 
@@ -71,6 +72,6 @@ def test_data_questions_are_untouched():
         }
     )
     result = drop_questions_that_resolve_too_late(
-        source="acled", dfq=dfq, forecast_datetime=FORECAST_DATETIME
+        source_type=SourceType.DATASET, dfq=dfq, forecast_datetime=FORECAST_DATETIME, cfg=CFG
     )
     assert result["id"].tolist() == ["a"]

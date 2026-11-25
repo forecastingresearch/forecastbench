@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from _schemas import MetadataFrame
+from core.types import MetadataFrame
 from helpers import metadata_llm, metadata_prompts
+from main.legacy_stages import LEGACY_ONCE_STAGES
 from tests.factories import make_question_df
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -121,16 +122,16 @@ def test_validate_deploy_keeps_the_job_name_and_stages_the_metadata_package():
     )
     root_makefile = (ROOT / "Makefile").read_text()
 
-    # The nightly worker dispatches the job by this exact name.
+    # The orchestrator launches the job by this exact name.
     job_name = re.search(r"gcloud run jobs deploy \\\s+(\S+)", deploy_recipe).group(1)
     assert job_name == "func-metadata-validate-questions"
+    assert LEGACY_ONCE_STAGES["shared_metadata"].job(None).name == job_name
     assert "--service-account $(QUESTION_BANK_BUCKET_SERVICE_ACCOUNT)" in makefile
     assert "include $(ROOT_DIR)orchestration_upload.mk" in makefile
     assert "ORCHESTRATION_EXTRA_PACKAGES = metadata" in makefile
     assert f"cp -r {ROOT}/src/metadata upload/metadata" in deploy_recipe
     assert f"cp -r {ROOT}/src/helpers upload/" in deploy_recipe
     assert f"cp {ROOT}/src/orchestration/_io.py upload/orchestration/" in deploy_recipe
-    assert f"cp {ROOT}/src/_schemas.py upload/" in deploy_recipe
     assert (
         f"cat {ROOT}/requirements.runtime.txt requirements.txt > upload/requirements.txt"
         in deploy_recipe

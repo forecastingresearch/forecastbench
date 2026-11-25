@@ -1,42 +1,51 @@
-"""End-to-end: question set, ``runner.run_model`` and the written forecast file, offline.
+"""End-to-end: question set, ``binary.run_llm_forecasts`` and the written forecast file, offline.
 
-The model boundary is mocked. The question set uses the real published record shape (14 keys,
-captured from a live ``*-llm.json``); the ``@live`` companion reads the actual published set to
-catch upstream shape drift.
+The model boundary is the fake client, which answers from a script. The question set uses the real
+published record shape (14 keys, captured from a live ``*-llm.json``); the ``@live`` companion
+reads the actual published set to catch upstream shape drift.
 """
 
 import ast
 import json
 import re
-from types import SimpleNamespace
+from datetime import date
 
 import pandas as pd
 import pytest
-from utils.llm.provider_registry import PROVIDERS
 
-from llm_forecaster import output, runner
-from llm_forecaster import question_set as question_set_module
-from llm_forecaster.forecast_variants import ZERO_SHOT, ZERO_SHOT_WITH_FREEZE_VALUES
-from orchestration import _llm_forecaster_io
-from sources import DATASET_SOURCE_NAMES
+from benchmarks.binary import binary
+from core.forecast_variants import ZERO_SHOT, ZERO_SHOT_WITH_FREEZE_VALUES
+from core.protocols import Deps
+from core.stage import Task
+from pipeline._llm_forecasting import output
+from sources import DATASET_SOURCE_NAMES, SOURCE_METADATA
 from tests._golden import check_golden
+from tests.fakes import (
+    FakeBenchmarkStorage,
+    FakeDatasetsRepository,
+    FakeForecasterIdentities,
+    FakeLLMClient,
+    FakeNotifier,
+)
 
 _FORECAST_DUE_DATE = "2026-05-10"
-_TODAY = "2026-05-06"
 _QUESTION_SET_FILENAME = "2026-05-10-llm.json"
 
 
-class FixedRun:
+class FixedRun(FakeLLMClient):
     """A stable model-run identity so the golden's model columns never drift."""
 
-    model_run_key = "test-model-run-variant-01"
-    slug = "test-model"
-    provider = PROVIDERS["OpenAI"]
-    lab = SimpleNamespace(name="TestLab")
-    provider_model_id = "test-provider-model-id"
-    options: dict = {}
-
     calls: list[str] = []
+
+    def __init__(self) -> None:
+        super().__init__(
+            self.get_response,
+            model_run="test-model-run-variant-01",
+            slug="test-model",
+            lab="TestLab",
+            provider="OpenAI",
+            provider_model_id="test-provider-model-id",
+        )
 
     def get_response(self, prompt: str) -> str:
         """Return deterministic, cleanly-parseable forecasts (no extraction-model fallback)."""
@@ -46,6 +55,35 @@ class FixedRun:
             resolution_dates = ast.literal_eval(match.group(1))
             return " ".join(f"*0.{index + 1:02d}*" for index, _ in enumerate(resolution_dates))
         return "*0.42*"
+
+
+def _no_extraction(prompt: str) -> str:
+    raise AssertionError("the forecasts parse, so nothing is extracted")
+
+
+def _run_step(question_set: dict, monkeypatch) -> tuple[FakeBenchmarkStorage, FixedRun]:
+    """Run binary's step in test mode on the published question set; return the storage."""
+    due = question_set["forecast_due_date"]
+    monkeypatch.setenv("TEST_OR_PROD", "TEST")
+    storage = FakeBenchmarkStorage()
+    repository = FakeDatasetsRepository()
+    repository.question_set_files[("binary", f"{due}-llm.json")] = json.dumps(question_set).encode()
+    model_run = FixedRun()
+    deps = Deps(
+        benchmark_storage=storage,
+        datasets_repository=repository,
+        notifier=FakeNotifier(),
+        forecaster_identities=FakeForecasterIdentities(),
+        sources={},
+        llm=model_run,
+        extraction_llm=FakeLLMClient(_no_extraction),
+        source_types={name: meta["source_type"] for name, meta in SOURCE_METADATA.items()},
+    )
+    task = Task(
+        night=date.fromisoformat(due), stage="binary.run_llm_forecasts", unit=binary, key="test"
+    )
+    binary.run_llm_forecasts(task, deps)
+    return storage, model_run
 
 
 def _dataset_question(question_id: str) -> dict:
@@ -88,24 +126,23 @@ def _market_question(question_id: str, source: str) -> dict:
     }
 
 
-def _question_set() -> question_set_module.QuestionSet:
-    return question_set_module.QuestionSet(
-        forecast_due_date=_FORECAST_DUE_DATE,
-        question_set_filename=_QUESTION_SET_FILENAME,
-        questions=[
+def _question_set() -> dict:
+    return {
+        "forecast_due_date": _FORECAST_DUE_DATE,
+        "question_set": _QUESTION_SET_FILENAME,
+        "questions": [
             _dataset_question("fred-1"),
             _dataset_question("fred-2"),
             _market_question("metaculus-1", "metaculus"),
             _market_question("manifold-1", "manifold"),
         ],
-    )
+    }
 
 
-def _combined_forecast_frame(written_files) -> pd.DataFrame:
+def _combined_forecast_frame(written_files: list[dict]) -> pd.DataFrame:
     """One frame across the written variants for the golden, keyed by variant/source/id/date."""
     rows = []
-    for written_file in written_files:
-        data = json.loads(written_file.local_filename.read_text(encoding="utf-8"))
+    for data in written_files:
         for forecast_row in data["forecasts"]:
             rows.append(
                 {
@@ -119,38 +156,22 @@ def _combined_forecast_frame(written_files) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def test_llm_forecaster_pipeline_offline_writes_forecast_set(tmp_path):
-    question_set = _question_set()
-    model_run = FixedRun()
+def test_llm_forecaster_pipeline_offline_writes_forecast_set(monkeypatch):
     FixedRun.calls.clear()
 
-    forecast_results = runner.run_model(
-        model_run=model_run,
-        question_set=question_set,
-        output_dir=tmp_path,
-        is_test=True,
-        today_date=_TODAY,
-        raise_on_question_error=True,
+    storage, model_run = _run_step(_question_set(), monkeypatch)
+    written_files = list(storage.forecast_files.values())
+
+    assert [data["forecast_variant_key"] for data in written_files] == [
+        ZERO_SHOT_WITH_FREEZE_VALUES.key,
+    ]
+    assert (
+        f"{_FORECAST_DUE_DATE}/"
+        f"{output.final_filename(_FORECAST_DUE_DATE, model_run, ZERO_SHOT, is_test=True)}"
+        not in storage.forecast_files
     )
-    written_files = [
-        _llm_forecaster_io.write_final_forecast_file(
-            model_run=model_run,
-            question_set=question_set,
-            output_dir=tmp_path,
-            forecast_result=forecast_result,
-            is_test=True,
-        )
-        for forecast_result in forecast_results
-    ]
 
-    assert [written_file.variant for written_file in written_files] == [
-        ZERO_SHOT_WITH_FREEZE_VALUES,
-    ]
-    assert not (
-        tmp_path / output.final_filename(_FORECAST_DUE_DATE, model_run, ZERO_SHOT, is_test=True)
-    ).exists()
-
-    freeze_data = json.loads(written_files[0].local_filename.read_text(encoding="utf-8"))
+    freeze_data = written_files[0]
 
     assert set(freeze_data) == {
         "organization",
@@ -169,8 +190,8 @@ def test_llm_forecaster_pipeline_offline_writes_forecast_set(tmp_path):
     assert freeze_data["forecast_variant_key"] == ZERO_SHOT_WITH_FREEZE_VALUES.key
 
     # No display-only footnote marker leaks into the persisted JSON.
-    for written_file in written_files:
-        raw = written_file.local_filename.read_text(encoding="utf-8")
+    for data in written_files:
+        raw = json.dumps(data, indent=4)
         assert "†" not in raw
         assert "\\u2020" not in raw
 
@@ -210,61 +231,30 @@ def test_llm_forecaster_pipeline_offline_writes_forecast_set(tmp_path):
 
 
 @pytest.mark.live  # reads the published question set over the network
-def test_llm_forecaster_pipeline_accepts_real_published_question_set(tmp_path):
-    from orchestration import _io
+def test_llm_forecaster_pipeline_accepts_real_published_question_set(monkeypatch):
+    from adapters.git_datasets_repository import GitDatasetsRepository
 
-    published = _io.read_question_set_json("2026-05-24-llm.json", run_locally=False)
-    full_question_set = question_set_module.QuestionSet.from_question_set_json(published)
-    dataset_questions, market_questions = question_set_module.split_questions(
-        full_question_set.questions
+    published = GitDatasetsRepository(local_dir="/tmp").read_question_set_json(
+        "binary", "2026-05-24-llm.json"
     )
-    dataset_questions, market_questions = question_set_module.limit_questions_for_test_mode(
-        dataset_questions, market_questions, 2
-    )
-    question_set = question_set_module.QuestionSet(
-        forecast_due_date=full_question_set.forecast_due_date,
-        question_set_filename=full_question_set.question_set_filename,
-        questions=dataset_questions + market_questions,
-    )
-    model_run = FixedRun()
     FixedRun.calls.clear()
 
-    forecast_results = runner.run_model(
-        model_run=model_run,
-        question_set=question_set,
-        output_dir=tmp_path,
-        is_test=True,
-        today_date=full_question_set.forecast_due_date,
-        raise_on_question_error=True,
-    )
-    written_files = [
-        _llm_forecaster_io.write_final_forecast_file(
-            model_run=model_run,
-            question_set=question_set,
-            output_dir=tmp_path,
-            forecast_result=forecast_result,
-            is_test=True,
-        )
-        for forecast_result in forecast_results
-    ]
+    storage, model_run = _run_step(published, monkeypatch)
+    written_files = list(storage.forecast_files.items())
 
-    assert [written_file.variant for written_file in written_files] == [
-        ZERO_SHOT_WITH_FREEZE_VALUES,
+    assert [data["forecast_variant_key"] for _name, data in written_files] == [
+        ZERO_SHOT_WITH_FREEZE_VALUES.key,
     ]
-    for written_file in written_files:
-        data = json.loads(written_file.local_filename.read_text(encoding="utf-8"))
-        expected_row_count = sum(
-            (
-                len(question["resolution_dates"])
-                if question["source"] in set(DATASET_SOURCE_NAMES)
-                else 1
-            )
-            for question in question_set.questions
+    dataset = [q for q in published["questions"] if q["source"] in set(DATASET_SOURCE_NAMES)][:2]
+    market = [q for q in published["questions"] if q["source"] not in set(DATASET_SOURCE_NAMES)][:2]
+    for filename, data in written_files:
+        expected_row_count = sum(len(question["resolution_dates"]) for question in dataset) + len(
+            market
         )
         assert len(data["forecasts"]) == expected_row_count
-        assert (
-            output.final_filename(
-                full_question_set.forecast_due_date, model_run, written_file.variant, is_test=True
-            )
-            == written_file.local_filename.name
+        assert filename == output.destination_blob_name(
+            published["forecast_due_date"],
+            model_run,
+            ZERO_SHOT_WITH_FREEZE_VALUES,
+            is_test=True,
         )

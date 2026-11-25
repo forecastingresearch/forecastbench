@@ -7,8 +7,8 @@ updated nightly) and ``RETIRED_SOURCES`` (frozen question file; the update job i
 lists come from source metadata, so importing this module calls no source.
 """
 
+from main.registries import SOURCES
 from sources._metadata import SOURCE_METADATA
-from sources.registry import SOURCES
 
 IMPLEMENTED_SOURCES = [
     "acled",

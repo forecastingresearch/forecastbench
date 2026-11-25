@@ -6,25 +6,29 @@ human set is a subset of the LLM set.
 """
 
 import contextlib
+from dataclasses import replace
 from datetime import datetime
-from functools import partial
 from unittest.mock import patch
 
 import pandas as pd
 
-from helpers import constants, question_curation
+from benchmarks.binary import binary
+from core import constants
+from core.types import Audience, QuestionType, SourceType
+from helpers import question_curation
+from main import worker
+from main.registries import SOURCES
 from metadata import _tag as tag
 from metadata import _validate as validate
 from orchestration.func_metadata_tag import main as tag_job
 from orchestration.func_metadata_validate import main as validate_job
-from orchestration.func_question_set_create import main as curate
-from question_sampling._prepare import (
+from pipeline import forecasting
+from pipeline._candidates import (
     drop_invalid_questions,
     drop_missing_freeze_datetime,
     drop_questions_not_in_english,
 )
-from question_sampling._sampling import human_sample_questions
-from sources.registry import SOURCES
+from rules._sampling import human_sample_questions
 from tests._golden import check_golden
 from tests.factories import FakeJevClient, make_question_df
 
@@ -140,17 +144,35 @@ def test_question_set_pipeline_is_deterministic(local_bucket):
 
 
 # Fixed dates so the published filename + resolution dates (and thus the golden) are deterministic.
+# Naive, as the bank's datetimes below are: the freeze datetime is the night's naive midnight.
 _CURATE_FREEZE = datetime(2025, 1, 1)
-_CURATE_FORECAST = datetime(2025, 1, 11)  # FREEZE + FREEZE_WINDOW_IN_DAYS (10)
-_CURATE_CLOSE = "2025-03-12T00:00:00"  # FORECAST + 60d: a valid horizon bin, not "too soon"
-# One source per question type, so each takes its type's whole sampling share. The driver reads
-# only the keys and the share; intros and resolution criteria come from the source registry.
+_CURATE_CLOSE = "2025-03-12T00:00:00"  # due date + 60d: a valid horizon bin, not "too soon"
+# One source per question type, so each takes its type's whole sampling share. The metadata
+# drivers read only the keys; intros and resolution criteria come from the source registry.
 _CURATE_SOURCES = {
     "polymarket": {"sampling_share": 1.0},
     "fred": {"sampling_share": 1.0},
 }
 _CURATE_NUM_LLM_BY_TYPE = {"market": 4, "dataset": 4}
 _CURATE_NUM_HUMAN_BY_TYPE = {"market": 2, "dataset": 2}
+# `binary`, sampling those two sources with those sizes.
+_CURATE_BINARY = replace(
+    binary,
+    question_sampling=replace(
+        binary.question_sampling,
+        shares={(source, QuestionType.BINARY): 1.0 for source in _CURATE_SOURCES},
+        question_set_sizes={
+            audience: {
+                SourceType.MARKET: sizes["market"],
+                SourceType.DATASET: sizes["dataset"],
+            }
+            for audience, sizes in (
+                (Audience.LLM, _CURATE_NUM_LLM_BY_TYPE),
+                (Audience.HUMAN, _CURATE_NUM_HUMAN_BY_TYPE),
+            )
+        },
+    ),
+)
 _CURATE_GOLDEN_COLS = [
     "source",
     "id",
@@ -195,6 +217,9 @@ def _seed_curate_banks(local_bucket) -> None:
     ).to_dict("records")
     local_bucket.seed_questions("polymarket", polymarket)
     local_bucket.seed_questions("fred", fred)
+    # The fetch files the night's fetch jobs wrote.
+    local_bucket.seed_fetch("polymarket", [])
+    local_bucket.seed_fetch("fred", [])
 
 
 def _seed_curate_metadata(local_bucket) -> None:
@@ -244,7 +269,7 @@ _NOT_ENGLISH_QUESTION = ("polymarket3", "Market question 3?")  # classifier answ
 def _run_curate_driver(
     local_bucket, monkeypatch, metadata_from_drivers: bool = False
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Seed the banks, produce metadata, run the real curate driver; return (llm, human) sets.
+    """Seed the banks, produce metadata, run the create step through the worker; return the sets.
 
     Args:
       local_bucket (LocalBucket): The temp bucket.
@@ -267,27 +292,20 @@ def _run_curate_driver(
     else:
         _seed_curate_metadata(local_bucket)
 
-    monkeypatch.delenv("RUNNING_LOCALLY", raising=False)  # so the driver uploads to the bucket
+    monkeypatch.delenv("RUNNING_LOCALLY", raising=False)  # so the step uploads to the bucket
     monkeypatch.setenv("RANDOM_SEED", "0")
-    qc = curate.question_curation
+    for name, value in {
+        "NIGHT": _CURATE_FREEZE.date().isoformat(),
+        "STAGE": "binary.create_question_set",
+        "UNITS": "binary",
+        "KEYS": "",
+        "CLOUD_RUN_TASK_INDEX": "0",
+    }.items():
+        monkeypatch.setenv(name, value)
     with contextlib.ExitStack() as stack:
-        stack.enter_context(patch.object(qc, "FREEZE_QUESTION_SOURCES", _CURATE_SOURCES))
-        # The per-type totals are keyword defaults of the sampler; bind the test's on the call.
-        stack.enter_context(
-            patch.object(
-                curate,
-                "create_question_set",
-                partial(
-                    curate.create_question_set,
-                    num_llm_questions_by_type=_CURATE_NUM_LLM_BY_TYPE,
-                    num_human_questions_by_type=_CURATE_NUM_HUMAN_BY_TYPE,
-                ),
-            )
-        )
-        stack.enter_context(patch.object(qc, "FREEZE_DATETIME", _CURATE_FREEZE))
-        stack.enter_context(patch.object(qc, "FORECAST_DATETIME", _CURATE_FORECAST))
-        stack.enter_context(patch.object(qc, "is_today_question_curation_date", return_value=True))
-        curate.driver(None)
+        stack.enter_context(patch.object(worker, "BENCHMARKS", {"binary": _CURATE_BINARY}))
+        stack.enter_context(patch.object(forecasting, "NIGHT_TIMEZONE", None))
+        worker.main()
 
     def _read(target: str) -> pd.DataFrame:
         payload = local_bucket.read_json("QUESTION_SETS_BUCKET", f"2025-01-11-{target}.json")

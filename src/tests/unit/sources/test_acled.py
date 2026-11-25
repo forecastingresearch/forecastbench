@@ -4,13 +4,12 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 import backoff._sync
-import numpy as np
 import pandas as pd
 import pytest
 import requests
 
-from _schemas import AcledFetchFrame
-from helpers import acled, constants
+from core import constants
+from core.types import AcledFetchFrame
 from sources.acled import FETCH_COLUMN_DTYPE, FETCH_COLUMNS, AcledSource
 from tests.factories import (
     make_acled_api_auth_response,
@@ -1203,111 +1202,3 @@ class TestAcledResolveOrchestration:
 
         assert pd.isna(out.iloc[0]["resolved_to"])
         assert bool(out.iloc[0]["resolved"]) is True
-
-
-# ---------------------------------------------------------------------------
-# helpers.acled.get_forecast (naive forecaster; stochastic but seedable)
-# ---------------------------------------------------------------------------
-
-
-def _forecast_dfr(yhat=5.0, spread=1.0, periods=30):
-    """Build a Prophet-style frame (ds/yhat/yhat_upper/yhat_lower) for get_forecast."""
-    dates = pd.date_range("2024-01-01", periods=periods, freq="D")
-    return pd.DataFrame(
-        {
-            "ds": dates,
-            "yhat": [yhat] * periods,
-            "yhat_upper": [yhat + spread] * periods,
-            "yhat_lower": [yhat - spread] * periods,
-        }
-    )
-
-
-@pytest.fixture()
-def restore_global_rng():
-    """Leave NumPy's global RNG as it was: ``get_forecast`` draws from it, so tests seed it."""
-    state = np.random.get_state()
-    yield
-    np.random.set_state(state)
-
-
-@pytest.mark.usefixtures("restore_global_rng")
-class TestGetForecast:
-    """Test the naive forecaster's Monte-Carlo probability estimate (seeded for determinism)."""
-
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "helpers.acled.get_forecast stamps its draws on ref_date - i for i in range(30), so the"
-            " draw dated ref_date is excluded by sum_over_past_30_days ([ref-30, ref)): the"
-            " '30-day' sum is a 29-draw sum. Pre-existing upstream behaviour; flagged for the author."
-        ),
-    )
-    def test_zero_spread_forecast_sums_all_thirty_days(self):
-        """With no spread the simulated 30-day sum is exactly 30 * yhat = 150 (seed-free oracle)."""
-        kwargs = dict(
-            dfr=_forecast_dfr(spread=0.0),
-            country="Aruba",
-            col="Battles",
-            ref_date=date(2024, 1, 31),
-        )
-        assert acled.get_forecast(comparison_value=149, **kwargs) == 1.0
-        assert acled.get_forecast(comparison_value=151, **kwargs) == 0.0
-
-    def test_deterministic_under_fixed_seed(self):
-        """Two calls with the same np.random seed produce exactly the same probability.
-
-        get_forecast draws 1000 normal samples; seeding numpy makes it reproducible.
-        """
-        np.random.seed(0)
-        first = acled.get_forecast(
-            comparison_value=150,
-            dfr=_forecast_dfr(),
-            country="Aruba",
-            col="Battles",
-            ref_date=date(2024, 1, 31),
-        )
-        np.random.seed(0)
-        second = acled.get_forecast(
-            comparison_value=150,
-            dfr=_forecast_dfr(),
-            country="Aruba",
-            col="Battles",
-            ref_date=date(2024, 1, 31),
-        )
-        assert first == second
-        assert 0.0 <= first <= 1.0
-
-    def test_probability_decreases_as_comparison_value_rises(self):
-        """P(30-day sum > comparison_value) is monotonically non-increasing in comparison_value.
-
-        With 30 days of yhat=5 the simulated 30-day sum centers near 150. A threshold below the
-        center (130) must give a probability >= a threshold at the center (150) >= one well above
-        it (170); the extremes saturate toward 1.0 and 0.0. Seeded so the comparison is exact.
-        """
-        np.random.seed(123)
-        p_low = acled.get_forecast(
-            comparison_value=130,
-            dfr=_forecast_dfr(),
-            country="Aruba",
-            col="Battles",
-            ref_date=date(2024, 1, 31),
-        )
-        np.random.seed(123)
-        p_mid = acled.get_forecast(
-            comparison_value=150,
-            dfr=_forecast_dfr(),
-            country="Aruba",
-            col="Battles",
-            ref_date=date(2024, 1, 31),
-        )
-        np.random.seed(123)
-        p_high = acled.get_forecast(
-            comparison_value=170,
-            dfr=_forecast_dfr(),
-            country="Aruba",
-            col="Battles",
-            ref_date=date(2024, 1, 31),
-        )
-        assert p_low >= p_mid >= p_high
-        assert p_low > 0.5 > p_high

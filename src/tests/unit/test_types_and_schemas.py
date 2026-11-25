@@ -1,4 +1,4 @@
-"""Tests for _fb_types.py and _schemas.py: types, schemas, and source ClassVars."""
+"""Tests for the types and schemas of `core.types`, and the source ClassVars."""
 
 from datetime import date
 
@@ -6,12 +6,11 @@ import pandas as pd
 import pandera.pandas as pa
 import pytest
 
-from _fb_types import NullifiedQuestion, SourceQuestionBank, SourceType
-from _schemas import ForecastFrame
-from sources.registry import SOURCES
+from core.types import ForecastFrame, NullifiedQuestion, SourceQuestionBank, SourceType
+from main.registries import SOURCES
 
 # ---------------------------------------------------------------------------
-# _fb_types.py
+# The types
 # ---------------------------------------------------------------------------
 
 
@@ -57,7 +56,7 @@ class TestSourceQuestionBank:
 
 
 # ---------------------------------------------------------------------------
-# _schemas.py
+# The schemas
 # ---------------------------------------------------------------------------
 
 

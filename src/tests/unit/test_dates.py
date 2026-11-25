@@ -1,10 +1,10 @@
-"""Tests for helpers/dates.py: date conversion utilities."""
+"""Tests for core/dates.py: date conversion utilities."""
 
 from datetime import date, datetime, timezone
 
 import pytest
 
-from helpers import dates
+from core import dates
 
 
 class TestConvertIsoStrToDate:

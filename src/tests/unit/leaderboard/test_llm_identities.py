@@ -3,11 +3,19 @@
 from datetime import date
 
 import pandas as pd
+import pyfixest
 import pytest
+
+from adapters import _llm_identities as llm_identities
+from benchmarks.binary import binary
+from benchmarks.binary._leaderboards import PRELIMINARY
+from core.types import SourceType
+from tests.factories import leaderboard_names, leaderboard_run_values, make_leaderboard_entries
+from tests.fakes import FakeBenchmarkStorage, FakeForecasterIdentities, FakeNotifier
 
 
 def _import_leaderboard_main():
-    from leaderboard import main
+    from pipeline import _leaderboard as main
 
     return main
 
@@ -37,7 +45,7 @@ CANONICAL_FORECASTBENCH_LLM_WITH_FREEZE_VALUES = {
 
 
 def test_current_canonical_forecastbench_llm_identity_normalizes_with_keys():
-    from leaderboard.llm_identities import normalize_llm_identity
+    from adapters._llm_identities import normalize_llm_identity
 
     original = {
         **CANONICAL_FORECASTBENCH_LLM,
@@ -56,6 +64,22 @@ def test_current_canonical_forecastbench_llm_identity_normalizes_with_keys():
     assert normalized["extra"] is not original["extra"]
 
 
+def test_a_normalized_forecastbench_llm_identity_carries_the_identity_columns():
+    from adapters._llm_identities import normalize_llm_identity
+    from core.constants import LLM_IDENTITY_COLUMNS
+
+    identity = {key: CANONICAL_FORECASTBENCH_LLM[key] for key in ("organization", "model")}
+    identity.update(
+        model_organization=CANONICAL_FORECASTBENCH_LLM["model_organization"],
+        model_run_key=CANONICAL_FORECASTBENCH_LLM["model_run_key"],
+        forecast_variant_key=CANONICAL_FORECASTBENCH_LLM["forecast_variant_key"],
+    )
+
+    normalized = normalize_llm_identity(identity)
+
+    assert set(normalized) == {"organization", "model", "model_organization", *LLM_IDENTITY_COLUMNS}
+
+
 def test_leaderboard_org_logo_lookup_uses_shared_lab_and_provider_names():
     from utils.llm.lab_registry import LABS
     from utils.llm.provider_registry import PROVIDERS
@@ -66,6 +90,35 @@ def test_leaderboard_org_logo_lookup_uses_shared_lab_and_provider_names():
     assert main.get_org_logo(LABS["Moonshot"].name) == "moonshot.svg"
     assert main.get_org_logo(LABS["Google DeepMind"].name) == "deepmind.svg"
     assert main.get_org_logo(PROVIDERS["Google"].name) == "google.svg"
+    # The logos are keyed by the names the registry gives the labs today.
+    assert {
+        lab: main.get_org_logo(LABS[lab].name)
+        for lab in [
+            "Anthropic",
+            "DeepSeek",
+            "Moonshot",
+            "MiniMax",
+            "Google DeepMind",
+            "Meta",
+            "Mistral AI",
+            "OpenAI",
+            "Qwen",
+            "xAI",
+            "Z.ai",
+        ]
+    } == {
+        "Anthropic": "anthropic.svg",
+        "DeepSeek": "deepseek.svg",
+        "Moonshot": "moonshot.svg",
+        "MiniMax": "minimax.svg",
+        "Google DeepMind": "deepmind.svg",
+        "Meta": "meta.svg",
+        "Mistral AI": "mistral.svg",
+        "OpenAI": "openai.svg",
+        "Qwen": "qwen.svg",
+        "xAI": "xai.svg",
+        "Z.ai": "zai.svg",
+    }
 
 
 def test_leaderboard_org_logo_lookup_keeps_legacy_and_external_names():
@@ -98,14 +151,18 @@ def test_leaderboard_org_logo_lookup_keeps_legacy_and_external_names():
     assert main.get_org_logo("Gougu") == "gougu.png"
     assert main.get_org_logo("CortexAlpha") == "cortexalpha.svg"
     assert main.get_org_logo("anonymous 4") == "anonymous_4.svg"
+    assert main.get_org_logo(" ANONYMOUS  07 ") == "anonymous_7.svg"
     assert main.get_org_logo("Unknown Org") == "default.svg"
 
 
 def test_legacy_variant_metadata_tracks_freeze_values_not_tools():
-    from leaderboard import llm_identities
-    from llm_forecaster import forecast_variants
+    from adapters import _llm_identities as llm_identities
+    from core import forecast_variants
 
     options = llm_identities.LEGACY_FORECAST_VARIANTS_BY_LABEL
+    active_variants = forecast_variants.active_forecast_variants(
+        binary.name, binary.forecasters.forecast_variants
+    )
     assert not hasattr(forecast_variants, "LEGACY_FORECAST_VARIANTS_BY_LABEL")
     assert not hasattr(llm_identities, "_LEGACY_LLM_VARIANT_OPTIONS")
     assert not hasattr(llm_identities, "_LegacyVariantOptions")
@@ -129,15 +186,15 @@ def test_legacy_variant_metadata_tracks_freeze_values_not_tools():
 
     assert not hasattr(options["zero shot"], "uses_tools")
     assert not hasattr(options["zero shot with web search"], "uses_tools")
-    assert options["scratchpad"].active is False
-    assert options["zero shot"].active is False
+    assert options["scratchpad"] not in active_variants
+    assert options["zero shot"] not in active_variants
 
 
 def test_uses_tools_is_derived_from_model_run_options():
     from utils.llm import model_runs
 
-    from leaderboard import llm_identities
-    from llm_forecaster.forecast_variants import ForecastVariant
+    from adapters import _llm_identities as llm_identities
+    from core.forecast_variants import ForecastVariant
 
     tool_run = model_runs.get_model_run("gpt-5.4-2026-03-05-run-variant-03")
     no_tool_run = model_runs.get_model_run("gpt-5.4-mini-2026-03-17-run-variant-01")
@@ -164,7 +221,7 @@ def test_uses_tools_is_derived_from_model_run_options():
 
 
 def test_legacy_model_run_map_is_generated_from_base_defaults_with_exact_provider_tool_rows():
-    from leaderboard import llm_identities
+    from adapters import _llm_identities as llm_identities
 
     assert (
         "Anthropic",
@@ -194,7 +251,7 @@ def test_legacy_model_run_map_is_generated_from_base_defaults_with_exact_provide
 def test_legacy_llm_identity_map_only_collapses_expected_model_aliases():
     from collections import defaultdict
 
-    from leaderboard import llm_identities
+    from adapters import _llm_identities as llm_identities
 
     legacy_identities_by_target = defaultdict(list)
     for legacy_identity, identity in llm_identities.LEGACY_LLM_IDENTITY_MAP.items():
@@ -219,7 +276,7 @@ def test_legacy_llm_identity_map_only_collapses_expected_model_aliases():
 
 
 def test_current_identity_lookup_is_not_built_for_keyless_current_rows():
-    from leaderboard import llm_identities
+    from adapters import _llm_identities as llm_identities
 
     assert not hasattr(llm_identities, "identity_for_forecastbench_llm")
     assert not hasattr(llm_identities, "_build_current_llm_identity_map")
@@ -237,14 +294,13 @@ def test_current_identity_lookup_is_not_built_for_keyless_current_rows():
 def test_forecastbench_llm_identity_stores_model_run_object():
     from utils.llm import model_runs
 
-    from leaderboard import llm_identities
-    from llm_forecaster.forecast_variants import ForecastVariant
+    from adapters import _llm_identities as llm_identities
+    from core.forecast_variants import ForecastVariant
 
     model_run = model_runs.get_model_run("claude-opus-4-7-run-variant-01")
     forecast_variant = ForecastVariant(
         key="zero-shot",
         market_prompt_uses_freeze_values=False,
-        active=False,
     )
 
     identity = llm_identities.ForecastBenchLLMIdentity(
@@ -264,8 +320,8 @@ def test_forecastbench_llm_identity_stores_model_run_object():
 def test_forecastbench_llm_identity_exports_variant_semantics():
     from utils.llm import model_runs
 
-    from leaderboard import llm_identities
-    from llm_forecaster.forecast_variants import ForecastVariant
+    from adapters import _llm_identities as llm_identities
+    from core.forecast_variants import ForecastVariant
 
     model_run = model_runs.get_model_run("claude-opus-4-7-run-variant-01")
     forecast_variant = ForecastVariant(
@@ -298,7 +354,7 @@ def test_forecastbench_llm_identity_exports_variant_semantics():
 
 
 def test_legacy_zero_shot_with_freeze_values_identity_normalizes_with_keys():
-    from leaderboard.llm_identities import normalize_llm_identity
+    from adapters._llm_identities import normalize_llm_identity
 
     original = {
         "organization": "ForecastBench",
@@ -333,7 +389,7 @@ def test_legacy_grok_4_3_identity_normalizes_with_keys(
     legacy_model,
     expected_forecast_variant_key,
 ):
-    from leaderboard.llm_identities import normalize_llm_identity
+    from adapters._llm_identities import normalize_llm_identity
 
     original = {
         "organization": "ForecastBench",
@@ -360,7 +416,7 @@ def test_legacy_grok_4_3_identity_normalizes_with_keys(
 
 
 def test_legacy_minimax_m2_7_identity_preserves_original_variant():
-    from leaderboard.llm_identities import normalize_llm_identity
+    from adapters._llm_identities import normalize_llm_identity
 
     normalized = normalize_llm_identity(
         {
@@ -384,7 +440,7 @@ def test_legacy_minimax_m2_7_identity_preserves_original_variant():
 
 
 def test_legacy_news_prompt_identity_exports_variant_key_without_extra_context_column():
-    from leaderboard.llm_identities import normalize_llm_identity
+    from adapters._llm_identities import normalize_llm_identity
 
     normalized = normalize_llm_identity(
         {
@@ -401,7 +457,7 @@ def test_legacy_news_prompt_identity_exports_variant_key_without_extra_context_c
 
 
 def test_new_file_identity_uses_explicit_keys_for_display_and_semantics():
-    from leaderboard.llm_identities import normalize_llm_identity
+    from adapters._llm_identities import normalize_llm_identity
 
     normalized = normalize_llm_identity(
         {
@@ -464,67 +520,59 @@ def test_tournament_filter_requires_selection_flag_column():
         main.filter_to_tournament_leaderboard_models(df)
 
 
-def test_preliminary_leaderboard_filters_to_tournament_models_before_scoring(monkeypatch):
+def test_the_preliminary_leaderboard_leaves_out_a_forecaster_not_selected_for_the_tournament(
+    monkeypatch,
+):
     main = _import_leaderboard_main()
-    df = pd.DataFrame(
-        [
-            {
-                "organization": "ForecastBench",
-                "model_organization": "Anthropic",
-                "model": "without-context-llm",
-                "model_pk": "without-context-llm",
-                "tournament_model": False,
-            },
-            {
-                "organization": "ForecastBench",
-                "model_organization": "Anthropic",
-                "model": "tournament-llm",
-                "model_pk": "tournament-llm",
-                "tournament_model": True,
-            },
-        ]
+    monkeypatch.setenv("RANDOM_SEED", "1")
+    monkeypatch.setenv("NUM_CPUS", "1")
+    # As `get_df_info` gives them; the step adds each model's age.
+    entries = make_leaderboard_entries(n_dataset=60, n_market=20).drop(
+        columns="model_age_at_due_date"
     )
-    captured_model_pks = []
-
-    monkeypatch.setattr(main, "combine_forecasting_rounds", lambda entries: df.copy())
-    monkeypatch.setattr(main, "get_model_release_date_info", lambda df, **kwargs: df)
-
-    def fake_score_models(df, **kwargs):
-        captured_model_pks.append(("score", df["model_pk"].tolist()))
-        return df.copy(), {}
-
-    def fake_generate_simulated_leaderboards(df, **kwargs):
-        captured_model_pks.append(("bootstrap", df["model_pk"].tolist()))
-        simulated = pd.DataFrame(index=df["model_pk"].drop_duplicates())
-        return simulated, simulated, simulated
-
-    monkeypatch.setattr(main, "score_models", fake_score_models)
-    monkeypatch.setattr(
-        main, "generate_simulated_leaderboards", fake_generate_simulated_leaderboards
+    entries["model"] = entries["model"].replace(
+        {"Good Model": "Superforecaster median forecast", "Bad Model": "Public median forecast"}
     )
-    monkeypatch.setattr(
-        main, "get_confidence_interval", lambda df_leaderboard, **kwargs: df_leaderboard
+    entries["model_pk"] = "ForecastBench_ForecastBench_" + entries["model"]
+    entries = entries.assign(
+        model_run_key=None,
+        forecastbench_llm=False,
+        forecastbench_comparison_model=True,
+        tournament_model=True,
     )
-    monkeypatch.setattr(
-        main, "get_comparison_p_val", lambda df_leaderboard, **kwargs: df_leaderboard
+    # Forecasts every question perfectly, so it would rank first in every replicate it were in.
+    left_out = entries[entries["model"] == "Always 0.5"].assign(
+        model="without-context-llm",
+        model_pk="without-context-llm",
+        forecast=lambda df: df["resolved_to"],
+        tournament_model=False,
     )
-    monkeypatch.setattr(
-        main,
-        "get_simulation_performance_metrics",
-        lambda df_leaderboard, **kwargs: df_leaderboard,
-    )
-    monkeypatch.setattr(main, "write_preliminary_leaderboard", lambda **kwargs: None)
 
-    main.make_preliminary_leaderboard(leaderboard_entries=[])
+    rows = main.make_preliminary_leaderboard(
+        leaderboard_entries=[pd.concat([entries, left_out], ignore_index=True)],
+        spec=PRELIMINARY,
+        run=main.LeaderboardRun(
+            benchmark="binary",
+            storage=FakeBenchmarkStorage(),
+            notifier=FakeNotifier(),
+            identities=FakeForecasterIdentities(),
+            night=date(2026, 6, 1),
+            n_replicates=5,
+            **leaderboard_run_values(),
+        ),
+    )
 
-    assert captured_model_pks == [
-        ("score", ["tournament-llm"]),
-        ("bootstrap", ["tournament-llm"]),
+    assert sorted(row["model"] for row in rows) == [
+        "Always 0.5",
+        "Imputed Forecaster",
+        "Public median forecast",
+        "Superforecaster median forecast",
     ]
+    best = {row["model"]: row["pct_times_best_performer"] for row in rows}
+    assert best["Superforecaster median forecast"] == 100.0
 
 
 def test_two_way_fixed_effects_excludes_external_submission_flag_from_fit(monkeypatch):
-    main = _import_leaderboard_main()
     fitted_model_pks = []
     df = pd.DataFrame(
         [
@@ -559,19 +607,15 @@ def test_two_way_fixed_effects_excludes_external_submission_flag_from_fit(monkey
         fitted_model_pks.extend(data["model_pk"].tolist())
         return FakeFixedEffectsModel()
 
-    monkeypatch.setattr(main.pf, "feols", fake_feols, raising=False)
+    monkeypatch.setattr(pyfixest, "feols", fake_feols)
 
-    result = main.two_way_fixed_effects(
-        df=df,
-        question_type="dataset",
-    )
+    result = binary.scoring.difficulty_adjustment(df, SourceType.DATASET)
 
     assert fitted_model_pks == ["included-llm"]
     assert result["model_pk"].tolist() == ["included-llm", "flagged-external"]
 
 
 def test_two_way_fixed_effects_excludes_llm_crowd_comparison_models_from_fit(monkeypatch):
-    main = _import_leaderboard_main()
     fitted_model_pks = []
     crowd_models = [
         "LLM Crowd (gpt-4o, claude-3.5-sonnet, gemini-1.5-pro) geometric mean log odds with news",
@@ -614,19 +658,16 @@ def test_two_way_fixed_effects_excludes_llm_crowd_comparison_models_from_fit(mon
         fitted_model_pks.extend(data["model_pk"].tolist())
         return FakeFixedEffectsModel()
 
-    monkeypatch.setattr(main.pf, "feols", fake_feols, raising=False)
+    monkeypatch.setattr(pyfixest, "feols", fake_feols)
 
-    result = main.two_way_fixed_effects(
-        df=df,
-        question_type="dataset",
-    )
+    result = binary.scoring.difficulty_adjustment(df, SourceType.DATASET)
 
     assert fitted_model_pks == ["included-llm"]
     assert result["model_pk"].tolist() == ["included-llm", *crowd_models]
 
 
 def test_unmapped_forecastbench_llm_legacy_variant_raises_key_error():
-    from leaderboard.llm_identities import normalize_llm_identity
+    from adapters._llm_identities import normalize_llm_identity
 
     with pytest.raises(
         KeyError,
@@ -642,7 +683,7 @@ def test_unmapped_forecastbench_llm_legacy_variant_raises_key_error():
 
 
 def test_non_exact_forecastbench_llm_parenthetical_variant_raises_key_error():
-    from leaderboard.llm_identities import normalize_llm_identity
+    from adapters._llm_identities import normalize_llm_identity
 
     with pytest.raises(KeyError, match="Unmapped ForecastBench LLM model"):
         normalize_llm_identity(
@@ -655,7 +696,7 @@ def test_non_exact_forecastbench_llm_parenthetical_variant_raises_key_error():
 
 
 def test_non_forecastbench_identity_passes_through_unchanged():
-    from leaderboard.llm_identities import normalize_llm_identity
+    from adapters._llm_identities import normalize_llm_identity
 
     original = {
         "organization": "External Team",
@@ -674,7 +715,7 @@ def test_non_forecastbench_identity_passes_through_unchanged():
     ],
 )
 def test_scratchpad_legacy_variants_normalize_with_keys(legacy_model):
-    from leaderboard.llm_identities import normalize_llm_identity
+    from adapters._llm_identities import normalize_llm_identity
 
     original = {
         "organization": "ForecastBench",
@@ -695,7 +736,7 @@ def test_scratchpad_legacy_variants_normalize_with_keys(legacy_model):
 
 
 def test_legacy_openai_web_search_identity_normalizes_to_web_search_model_run():
-    from leaderboard.llm_identities import normalize_llm_identity
+    from adapters._llm_identities import normalize_llm_identity
 
     original = {
         "organization": "ForecastBench",
@@ -717,7 +758,7 @@ def test_legacy_openai_web_search_identity_normalizes_to_web_search_model_run():
 
 
 def test_explicit_new_identity_sets_uses_tools_from_model_run_key():
-    from leaderboard.llm_identities import normalize_llm_identity
+    from adapters._llm_identities import normalize_llm_identity
 
     tool_run_normalized = normalize_llm_identity(
         {
@@ -760,7 +801,7 @@ def test_leaderboard_integration_uses_model_run_and_forecast_variant_for_model_p
         ]
     )
 
-    org_and_model = leaderboard_main.llm_identities.normalize_llm_identity(
+    org_and_model = llm_identities.normalize_llm_identity(
         {
             "organization": "ForecastBench",
             "model": "Claude-Opus-4-7 (zero shot with freeze values)",
@@ -772,6 +813,8 @@ def test_leaderboard_integration_uses_model_run_and_forecast_variant_for_model_p
         df=df,
         org_and_model=org_and_model,
         forecast_due_date="2026-05-07",
+        notifier=FakeNotifier(),
+        **leaderboard_names(),
     )
 
     assert processed is not None
@@ -845,6 +888,8 @@ def test_get_df_info_puts_external_submissions_on_the_tournament():
             "model_organization": "External Lab",
         },
         forecast_due_date="2026-05-07",
+        notifier=FakeNotifier(),
+        **leaderboard_names(),
     )
 
     assert processed is not None
@@ -875,6 +920,8 @@ def test_get_df_info_handles_forecastbench_comparison_model_without_llm_identity
             "model_organization": "ForecastBench",
         },
         forecast_due_date="2026-05-07",
+        notifier=FakeNotifier(),
+        **leaderboard_names(),
     )
 
     assert processed is not None
@@ -886,8 +933,8 @@ def test_get_df_info_handles_forecastbench_comparison_model_without_llm_identity
 
 def test_get_df_info_handles_llm_crowd_comparison_models_without_llm_identity(monkeypatch):
     leaderboard_main = _import_leaderboard_main()
-    messages = []
-    monkeypatch.setattr(leaderboard_main.slack, "send_message", messages.append, raising=False)
+    notifier = FakeNotifier()
+    messages = notifier.warnings
     comparison_models = [
         "LLM Crowd (gpt-4o, claude-3.5-sonnet, gemini-1.5-pro) geometric mean log odds with news",
         "LLM Crowd (gpt-4o, claude-3.5-sonnet, gemini-1.5-pro) geometric mean with news",
@@ -914,6 +961,8 @@ def test_get_df_info_handles_llm_crowd_comparison_models_without_llm_identity(mo
                 "model_organization": "ForecastBench",
             },
             forecast_due_date="2026-05-07",
+            notifier=notifier,
+            **leaderboard_names(),
         )
 
         assert processed is not None
@@ -927,8 +976,8 @@ def test_get_df_info_handles_llm_crowd_comparison_models_without_llm_identity(mo
 
 def test_get_df_info_raises_and_sends_slack_for_unclassified_forecastbench_model(monkeypatch):
     leaderboard_main = _import_leaderboard_main()
-    messages = []
-    monkeypatch.setattr(leaderboard_main.slack, "send_message", messages.append, raising=False)
+    notifier = FakeNotifier()
+    messages = notifier.warnings
     df = pd.DataFrame(
         [
             {
@@ -950,6 +999,8 @@ def test_get_df_info_raises_and_sends_slack_for_unclassified_forecastbench_model
                 "model_organization": "ForecastBench",
             },
             forecast_due_date="2026-05-07",
+            notifier=notifier,
+            **leaderboard_names(),
         )
 
     assert len(messages) == 1
@@ -970,9 +1021,9 @@ def test_get_df_info_raises_for_forecastbench_llm_without_prompt_context(
 ):
     """A without-context file that slips past resolve must fail loudly, tools or not."""
     leaderboard_main = _import_leaderboard_main()
-    messages = []
-    monkeypatch.setattr(leaderboard_main.slack, "send_message", messages.append, raising=False)
-    org_and_model = leaderboard_main.llm_identities.normalize_llm_identity(
+    notifier = FakeNotifier()
+    messages = notifier.warnings
+    org_and_model = llm_identities.normalize_llm_identity(
         {
             "organization": "ForecastBench",
             "model": "display-name-in-file",
@@ -998,6 +1049,8 @@ def test_get_df_info_raises_for_forecastbench_llm_without_prompt_context(
             df=df,
             org_and_model=org_and_model,
             forecast_due_date="2026-05-07",
+            notifier=notifier,
+            **leaderboard_names(),
         )
 
     assert len(messages) == 1
@@ -1006,7 +1059,7 @@ def test_get_df_info_raises_for_forecastbench_llm_without_prompt_context(
 
 def test_get_df_info_uses_pre_normalized_llm_identity(monkeypatch):
     leaderboard_main = _import_leaderboard_main()
-    org_and_model = leaderboard_main.llm_identities.normalize_llm_identity(
+    org_and_model = llm_identities.normalize_llm_identity(
         {
             "organization": "ForecastBench",
             "model": "Claude-Opus-4-7 (zero shot with freeze values)",
@@ -1029,7 +1082,7 @@ def test_get_df_info_uses_pre_normalized_llm_identity(monkeypatch):
         raise AssertionError("identity should already be normalized")
 
     monkeypatch.setattr(
-        leaderboard_main.llm_identities,
+        llm_identities,
         "normalize_llm_identity",
         fail_if_called,
     )
@@ -1038,6 +1091,8 @@ def test_get_df_info_uses_pre_normalized_llm_identity(monkeypatch):
         df=df,
         org_and_model=org_and_model,
         forecast_due_date="2026-05-07",
+        notifier=FakeNotifier(),
+        **leaderboard_names(),
     )
 
     assert processed is not None
@@ -1061,14 +1116,14 @@ def test_legacy_and_new_model_run_identity_share_model_pk():
         ]
     )
 
-    legacy_org_and_model = leaderboard_main.llm_identities.normalize_llm_identity(
+    legacy_org_and_model = llm_identities.normalize_llm_identity(
         {
             "organization": "ForecastBench",
             "model": "Claude-Opus-4-7 (zero shot with freeze values)",
             "model_organization": "Anthropic",
         }
     )
-    current_org_and_model = leaderboard_main.llm_identities.normalize_llm_identity(
+    current_org_and_model = llm_identities.normalize_llm_identity(
         {
             "organization": "ForecastBench",
             "model": "claude-opus-4-7-1024",
@@ -1082,11 +1137,15 @@ def test_legacy_and_new_model_run_identity_share_model_pk():
         df=df,
         org_and_model=legacy_org_and_model,
         forecast_due_date="2026-05-07",
+        notifier=FakeNotifier(),
+        **leaderboard_names(),
     )
     current = leaderboard_main.get_df_info(
         df=df,
         org_and_model=current_org_and_model,
         forecast_due_date="2026-05-21",
+        notifier=FakeNotifier(),
+        **leaderboard_names(),
     )
 
     assert legacy is not None
@@ -1184,13 +1243,13 @@ def test_grok_4_3_release_date_is_recorded_once_by_model_key():
     ],
 )
 def test_is_forecastbench_llm_without_prompt_context(data, expected):
-    from leaderboard.llm_identities import is_forecastbench_llm_without_prompt_context
+    from adapters._llm_identities import is_forecastbench_llm_without_prompt_context
 
     assert is_forecastbench_llm_without_prompt_context(data) is expected
 
 
 def test_is_forecastbench_llm_without_prompt_context_rejects_unknown_forecastbench_llm():
-    from leaderboard.llm_identities import is_forecastbench_llm_without_prompt_context
+    from adapters._llm_identities import is_forecastbench_llm_without_prompt_context
 
     with pytest.raises(KeyError, match="Unmapped ForecastBench LLM model"):
         is_forecastbench_llm_without_prompt_context(

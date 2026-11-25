@@ -6,8 +6,8 @@ import pandas as pd
 import pandera.pandas as pa
 import pytest
 
-from _schemas import MetadataFrame
-from helpers import constants
+from core import constants
+from core.types import MetadataFrame
 from orchestration import _io
 
 META_COLUMNS = list(MetadataFrame.to_schema().columns)

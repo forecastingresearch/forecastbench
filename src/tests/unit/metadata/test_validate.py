@@ -4,7 +4,7 @@ import pandas as pd
 import pandera.errors
 import pytest
 
-from _schemas import MetadataFrame
+from core.types import MetadataFrame
 from helpers import metadata_llm, metadata_prompts, question_curation
 from metadata import validate
 from tests.factories import make_question_df

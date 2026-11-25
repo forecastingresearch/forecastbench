@@ -6,8 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from _schemas import MetadataFrame
-from helpers import constants, metadata_llm, question_curation
+from core import constants
+from core.types import MetadataFrame
+from helpers import metadata_llm, question_curation
+from main.legacy_stages import LEGACY_ONCE_STAGES
 from metadata import _tag as metadata_tag
 from tests.factories import FakeJevClient, make_question_df
 
@@ -70,8 +72,7 @@ def test_driver_tags_every_sampled_source_and_uploads_the_metadata_after_each_on
     MetadataFrame.validate(final)
 
 
-def test_tag_job_deploys_the_metadata_package_under_the_name_the_nightly_worker_dispatches():
-    worker = (ROOT / "src/nightly_update_workflow/worker/main.py").read_text()
+def test_tag_job_deploys_the_metadata_package_under_the_name_the_orchestrator_launches():
     root_makefile = (ROOT / "Makefile").read_text()
     deploy_recipe = subprocess.check_output(
         ["make", "-n", "-C", str(DEPLOY_DIR), "deploy"],
@@ -81,7 +82,7 @@ def test_tag_job_deploys_the_metadata_package_under_the_name_the_nightly_worker_
         line.strip().rstrip("\\").strip() for line in deploy_recipe.splitlines()
     )
 
-    assert '"func-metadata-tag-questions"' in worker
+    assert LEGACY_ONCE_STAGES["tag_questions"].job(None).name == "func-metadata-tag-questions"
     assert "gcloud run jobs deploy func-metadata-tag-questions --project" in gcloud_command
     assert "$(MAKE) -C src/orchestration/func_metadata_tag" in root_makefile
     assert "src/metadata/tag_questions" not in root_makefile

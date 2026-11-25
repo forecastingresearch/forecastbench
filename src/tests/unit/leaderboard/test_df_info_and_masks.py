@@ -4,8 +4,9 @@ from datetime import date
 
 import pandas as pd
 
-from helpers import constants
-from leaderboard.main import combine_forecasting_rounds, get_df_info, get_masks
+from pipeline._leaderboard import combine_forecasting_rounds, get_df_info, get_masks
+from tests.factories import leaderboard_names, leaderboard_sources
+from tests.fakes import FakeNotifier
 
 
 def _forecast_rows():
@@ -48,13 +49,13 @@ class TestGetMasks:
 
     def test_separates_dataset_and_market(self):
         df = pd.DataFrame({"source": ["fred", "metaculus"], "resolved": [True, True]})
-        masks = get_masks(df)
+        masks = get_masks(df, **leaderboard_sources())
         assert masks["dataset"].tolist() == [True, False]
         assert masks["market"].tolist() == [False, True]
 
     def test_unresolved_market_flagged(self):
         df = pd.DataFrame({"source": ["metaculus", "metaculus"], "resolved": [True, False]})
-        masks = get_masks(df)
+        masks = get_masks(df, **leaderboard_sources())
         assert masks["market_resolved"].tolist() == [True, False]
         assert masks["market_unresolved"].tolist() == [False, True]
 
@@ -65,7 +66,13 @@ class TestGetDfInfo:
     _ORG = {"organization": "OrgA", "model": "ModelA", "model_organization": "OrgA"}
 
     def test_drops_unresolved_market_and_builds_question_pk(self):
-        out = get_df_info(_forecast_rows(), self._ORG, "2025-01-01")
+        out = get_df_info(
+            _forecast_rows(),
+            self._ORG,
+            "2025-01-01",
+            notifier=FakeNotifier(),
+            **leaderboard_names(),
+        )
 
         assert set(out["id"]) == {"d1", "m1"}
 
@@ -82,25 +89,12 @@ class TestGetDfInfo:
         extra = rows.iloc[[0]].assign(id="d0")  # a second fred row with a lower id
         shuffled = pd.concat([rows.iloc[::-1], extra], ignore_index=True)
 
-        out = get_df_info(shuffled, self._ORG, "2025-01-01")
+        out = get_df_info(
+            shuffled, self._ORG, "2025-01-01", notifier=FakeNotifier(), **leaderboard_names()
+        )
 
         assert out["source"].tolist() == ["fred", "fred", "metaculus"]
         assert out["id"].tolist() == ["d0", "d1", "m1"]
-
-    def test_returns_none_when_over_imputed_cutoff(self):
-        df = _forecast_rows()
-        df["imputed"] = True  # far over the 5% cutoff
-        assert get_df_info(df, self._ORG, "2025-01-01") is None
-
-    def test_benchmark_dummy_model_skips_imputed_cutoff(self):
-        df = _forecast_rows()
-        df["imputed"] = True
-        dummy = {
-            "organization": constants.BENCHMARK_NAME,
-            "model": "Imputed Forecaster",
-            "model_organization": constants.BENCHMARK_NAME,
-        }
-        assert get_df_info(df, dummy, "2025-01-01") is not None
 
 
 class TestCombineForecastingRounds:
@@ -108,8 +102,12 @@ class TestCombineForecastingRounds:
 
     def test_first_forecast_due_date_is_earliest(self):
         org = {"organization": "OrgA", "model": "ModelA", "model_organization": "OrgA"}
-        jan = get_df_info(_forecast_rows(), org, "2025-01-01")
-        feb = get_df_info(_forecast_rows(), org, "2025-02-01")
+        jan = get_df_info(
+            _forecast_rows(), org, "2025-01-01", notifier=FakeNotifier(), **leaderboard_names()
+        )
+        feb = get_df_info(
+            _forecast_rows(), org, "2025-02-01", notifier=FakeNotifier(), **leaderboard_names()
+        )
         combined = combine_forecasting_rounds([jan, feb])
         assert (combined["first_forecast_due_date"] == date(2025, 1, 1)).all()
 
@@ -121,7 +119,7 @@ class TestCombineForecastingRounds:
             {"organization": "OrgB", "model": "ModelB", "model_organization": "OrgB"},
         ]
         entries = [
-            get_df_info(_forecast_rows(), org, due)
+            get_df_info(_forecast_rows(), org, due, notifier=FakeNotifier(), **leaderboard_names())
             for org in orgs
             for due in ("2025-01-01", "2025-02-01")
         ]

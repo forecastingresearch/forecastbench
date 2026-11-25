@@ -13,13 +13,12 @@ import pytest
 import requests
 from google.api_core.exceptions import Forbidden, NotFound, ServiceUnavailable
 
-from _fb_types import SourceType
-from _schemas import QuestionFrame, ResolutionFrame, SerpapiFetchFrame
-from helpers import constants, question_curation
-from llm_forecaster import prompts
-from orchestration import _io
-from question_sampling._prepare import get_resolution_criteria
-from question_sampling.create_question_set import QuestionSetTarget, build_question_set
+from core import constants
+from core.types import QuestionFrame, ResolutionFrame, SerpapiFetchFrame, SourceType
+from helpers import question_curation
+from pipeline._candidates import get_resolution_criteria
+from pipeline._llm_forecasting import prompts
+from rules.samplers import build_question_set
 from sources import serpapi
 from sources.serpapi import SerpapiSource, question_id
 from sources.serpapi_helpers import WALMART_SELLER_ID, measurement_params
@@ -183,11 +182,10 @@ def test_each_api_fetches_updates_and_serializes(source, monkeypatch, tmp_path, 
     published["resolution_criteria"] = get_resolution_criteria(
         published, source.resolution_criteria
     )
-    question_set = build_question_set(
-        {"serpapi": {"dfq": published}}, QuestionSetTarget.LLM, datetime(2026, 9, 16)
-    )
+    questions = build_question_set({"serpapi": {"dfq": published}}, datetime(2026, 9, 16))
+    question_set = {"questions": questions.to_dict(orient="records")}
     output_path = tmp_path / "questions.json"
-    _io.write_question_set_file(output_path, question_set)
+    output_path.write_text(json.dumps(question_set, indent=4, ensure_ascii=False), encoding="utf-8")
     question = json.loads(output_path.read_text(encoding="utf-8"))["questions"][0]
     assert question["resolution_criteria"] == criteria
     prompt = prompts.render_template(
@@ -1495,153 +1493,10 @@ def test_history_missing_dates_and_failed_retries(source, monkeypatch, name):
     assert history.iloc[-1]["value"] == "N/A"
 
 
-@pytest.fixture()
-def baseline():
-    with imported_with_stubs(
-        "base_eval.naive_and_dummy_forecasters.main",
-        {
-            "helpers.question_sets": SimpleNamespace(),
-            "pandas_market_calendars": SimpleNamespace(),
-            "prophet": SimpleNamespace(Prophet=Mock()),
-        },
-    ) as module:
-        yield module
-
-
-def inputs(id, history):
-    df = pd.DataFrame(
-        [{"id": id, "source": "serpapi", "resolution_date": date(2026, 2, 1), "forecast": None}]
-    )
-    dfr = pd.DataFrame(
-        [{"id": id, "date": pd.Timestamp(day), "value": value} for day, value in history],
-        columns=["id", "date", "value"],
-    )
-    dfr["date"] = pd.to_datetime(dfr["date"])
-    return df, dfr
-
-
-@pytest.mark.parametrize(
-    "history",
-    [
-        [],
-        [("2026-01-01", 100)],
-        [("2026-01-01", "N/A"), ("2026-01-02", "N/A")],
-        [("2026-01-01", "N/A"), ("2026-01-02", 100)],
-    ],
-)
-def test_new_series_with_too_little_history_gets_neutral_forecast(baseline, history):
-    df, dfr = inputs("amazon_minimum_product_price__example", history)
-    result = baseline.get_dataset_forecasts("serpapi", df, dfr, pd.Timestamp("2026-01-03"))
-    assert result.iloc[0]["forecast"] == 0.5
-    baseline.Prophet.assert_not_called()
-
-
-def test_baseline_uses_only_past_observations(baseline):
-    id = "amazon_minimum_product_price__example"
-    df, dfr = inputs(id, [("2026-01-01", 99), ("2026-01-02", 100), ("2026-01-03", 999)])
-    model = baseline.Prophet.return_value
-    model.predict.return_value = pd.DataFrame(
-        {
-            "ds": [pd.Timestamp("2026-02-01")],
-            "yhat": [105],
-            "yhat_lower": [102.44],
-            "yhat_upper": [107.56],
-        }
-    )
-    result = baseline.get_dataset_forecasts("serpapi", df, dfr, pd.Timestamp("2026-01-03"))
-    fitted = model.fit.call_args.args[0]
-    assert fitted["y"].tolist() == [99, 100]
-    assert result.iloc[0]["forecast"] == pytest.approx(0.95)
-
-
-@pytest.mark.parametrize("value,prediction,expected", [(100, 100, 0.05), (100, 110, 0.95)])
-def test_constant_prediction_has_finite_probability(baseline, value, prediction, expected):
-    id = "amazon_minimum_product_price__example"
-    df, dfr = inputs(id, [("2026-01-01", value), ("2026-01-02", value)])
-    model = baseline.Prophet.return_value
-    model.predict.return_value = pd.DataFrame(
-        {
-            "ds": [pd.Timestamp("2026-02-01")],
-            "yhat": [prediction],
-            "yhat_lower": [prediction],
-            "yhat_upper": [prediction],
-        }
-    )
-    result = baseline.get_dataset_forecasts("serpapi", df, dfr, pd.Timestamp("2026-01-03"))
-    assert result.iloc[0]["forecast"] == expected
-
-
-def test_flight_baseline_uses_same_due_date_median_for_every_horizon(baseline):
-    """Later predictions must not change the comparison median across horizons."""
-    id = "flight_departure_delay__example"
-    history = [(day, 0) for day in pd.date_range("2026-01-18", "2026-01-23")]
-    history += [("2026-01-24", 100), ("2026-01-25", 999), ("2026-01-31", 999)]
-    df, dfr = inputs(id, history)
-    df = pd.concat([df, df.assign(resolution_date=date(2026, 2, 24))], ignore_index=True)
-    days = pd.date_range("2026-01-18", "2026-02-25")
-    values = [0 if day < pd.Timestamp("2026-02-01") else 40 for day in days]
-    predictions = pd.DataFrame({"ds": days, "yhat": values})
-    targets = pd.to_datetime(["2026-02-01", "2026-02-24"])
-    predictions.loc[predictions["ds"].isin(targets), "yhat"] = 20
-    predictions["yhat_lower"] = predictions["yhat"] - 2.56
-    predictions["yhat_upper"] = predictions["yhat"] + 2.56
-    baseline.Prophet.return_value.predict.return_value = predictions
-
-    result = baseline.get_dataset_forecasts("serpapi", df, dfr, pd.Timestamp("2026-01-25"))
-
-    assert result["forecast"].tolist() == pytest.approx([0.95, 0.95])
-    fitted = baseline.Prophet.return_value.fit.call_args.args[0]
-    assert fitted["ds"].max() == pd.Timestamp("2026-01-24")
-    assert 999 not in fitted["y"].values
-
-
-@pytest.mark.parametrize("target,expected", [(-2, 0.05), (0, 0.05), (3, 0.95)])
-def test_flight_baseline_floors_delays_and_omits_missing_past(baseline, target, expected):
-    """Use available observations, not fitted replacements for past missing delays."""
-    df, dfr = inputs(
-        "flight_departure_delay__example",
-        [("2026-01-11", 500), ("2026-01-18", -5), ("2026-01-24", "N/A")],
-    )
-    days = pd.date_range("2026-01-17", "2026-02-01")
-    # Fitted past values are deliberately wrong; they must not enter the median.
-    values = [100 if day < pd.Timestamp("2026-01-25") else -4 for day in days]
-    values[-1] = target
-    baseline.Prophet.return_value.predict.return_value = pd.DataFrame(
-        {"ds": days, "yhat": values, "yhat_lower": values, "yhat_upper": values}
-    )
-
-    result = baseline.get_dataset_forecasts("serpapi", df, dfr, pd.Timestamp("2026-01-25"))
-
-    assert result.iloc[0]["forecast"] == expected
-    assert baseline.Prophet.return_value.fit.call_args.args[0]["y"].tolist() == [500, 0]
-
-
-@pytest.mark.parametrize("due_delay,target,expected", [(0, 3, 0.95), (100, 7, 0.05), (6, 6, 0.05)])
-def test_flight_baseline_includes_both_due_date_window_endpoints(
-    baseline, due_delay, target, expected
-):
-    """Use days due-13 through due, predicting only the unobserved due-date delay."""
-    df, dfr = inputs(
-        "flight_departure_delay__example",
-        [("2026-01-11", 1000), ("2026-01-12", 2), ("2026-01-24", 10)],
-    )
-    days = pd.date_range("2026-01-11", "2026-02-01")
-    predictions = pd.DataFrame({"ds": days, "yhat": 1000})
-    predictions.loc[predictions["ds"] == pd.Timestamp("2026-01-25"), "yhat"] = due_delay
-    predictions.loc[predictions["ds"] == pd.Timestamp("2026-02-01"), "yhat"] = target
-    predictions["yhat_lower"] = predictions["yhat"]
-    predictions["yhat_upper"] = predictions["yhat"]
-    baseline.Prophet.return_value.predict.return_value = predictions
-
-    result = baseline.get_dataset_forecasts("serpapi", df, dfr, pd.Timestamp("2026-01-25"))
-
-    assert result.iloc[0]["forecast"] == expected
-
-
 def test_registered_for_curation_and_resolution():
-    from sources.registry import DATASET_SOURCES
+    from main.registries import SOURCES
 
-    assert DATASET_SOURCES["serpapi"].source_type == SourceType.DATASET
+    assert SOURCES["serpapi"].source_type == SourceType.DATASET
     assert "serpapi" in question_curation.FREEZE_QUESTION_DATA_SOURCES
 
 
@@ -2007,7 +1862,7 @@ def test_fetch_reads_named_secret_and_uploads_measurements(monkeypatch, tmp_path
     output = tmp_path / "serpapi_fetch.jsonl"
     uploaded = []
     with imported_with_stubs(
-        "orchestration.func_serpapi_fetch.main", {"helpers.keys": keys, "helpers.slack": slack}
+        "orchestration.func_serpapi_fetch.main", {"adapters.keys": keys, "adapters.slack": slack}
     ) as job:
         fetched = pd.DataFrame(rows, columns=["id", "value"])
         monkeypatch.setattr(
@@ -2095,8 +1950,8 @@ def test_fetch_warns_for_empty_categories_after_saving_data(
     with imported_with_stubs(
         "orchestration.func_serpapi_fetch.main",
         {
-            "helpers.keys": SimpleNamespace(API_KEY_SERPAPI=source.api_key),
-            "helpers.slack": SimpleNamespace(send_message=send_message),
+            "adapters.keys": SimpleNamespace(API_KEY_SERPAPI=source.api_key),
+            "adapters.slack": SimpleNamespace(send_message=send_message),
         },
     ) as job:
         monkeypatch.setattr(job, "SerpapiSource", lambda: source)
@@ -2139,7 +1994,7 @@ def test_fetch_monthly_usage_warning(monkeypatch, consumed, renewal):
     }
     with imported_with_stubs(
         "orchestration.func_serpapi_fetch.main",
-        {"helpers.keys": SimpleNamespace(API_KEY_SERPAPI="test-key"), "helpers.slack": slack},
+        {"adapters.keys": SimpleNamespace(API_KEY_SERPAPI="test-key"), "adapters.slack": slack},
     ) as job:
         source = Mock()
         source.fetch.return_value = pd.DataFrame([{"id": "example", "value": 9}])
@@ -2182,7 +2037,7 @@ def test_fetch_usage_notification_failures(monkeypatch, caplog, failure):
         slack.send_message.side_effect = RuntimeError(secret)
     with imported_with_stubs(
         "orchestration.func_serpapi_fetch.main",
-        {"helpers.keys": SimpleNamespace(API_KEY_SERPAPI=secret), "helpers.slack": slack},
+        {"adapters.keys": SimpleNamespace(API_KEY_SERPAPI=secret), "adapters.slack": slack},
     ) as job:
         source = Mock()
         source.fetch.return_value = pd.DataFrame([{"id": "example", "value": 9}])

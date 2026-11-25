@@ -1,5 +1,5 @@
-"""Offline-import contract: the job entry points and lazy helpers import with no GCP, network or
-secrets, so a module that regresses to doing work at import time fails here.
+"""Offline-import contract: the job entry points and the lazy modules import with no GCP, network
+or secrets, so a module that regresses to doing work at import time fails here.
 """
 
 import importlib
@@ -12,24 +12,36 @@ from unittest.mock import Mock, patch
 import pytest
 from google.api_core.exceptions import NotFound
 
+from sources import ALL_SOURCE_NAMES
+
 _SRC = Path(__file__).resolve().parents[2]
 _REPO_ROOT = _SRC.parent
 
 _MISSING = object()
 
 COLD_IMPORT_MODULES = [
-    "orchestration.func_resolve.main",  # the registry, so every source, slack and keys
     "orchestration.func_kalshi_fetch.main",  # a market source's fetch job
-    "leaderboard.main",
-    "orchestration.func_question_set_create.main",  # question_sampling and every source
     "helpers.metadata_llm",  # metadata LLM model run built lazily; importing reads no secret
     "orchestration.func_fred_fetch.main",  # a keyed dataset fetch job: no secret read at import
-    "orchestration.func_llm_forecaster_worker.main",  # runner + fb_model_runs + shared LLM registry
-    "orchestration.func_llm_forecaster_manager.main",  # cloud_run glue + fb_model_runs
     # The metadata jobs: their shared-registry key loading must stay call-time. The in-process
     # test cannot see it (the offline fixtures fake ``configure_api_keys``), the cold import can.
     "orchestration.func_metadata_tag.main",
     "orchestration.func_metadata_validate.main",
+    # The one image's entry points and the registries they look the units up in.
+    "main.worker",
+    "main.registries",
+    "main.deploy",
+    "main.orchestrator",
+    "main.launcher",
+    "main.legacy_stages",
+    # What a task of the image loads beyond them: every source, slack and keys (the resolve
+    # step's); the step, the sampler and the binary benchmark; the LLM forecasts' runner and the
+    # shared model run registry.
+    *(f"sources.{name}" for name in ALL_SOURCE_NAMES),
+    "pipeline.forecasting",
+    "benchmarks.binary",
+    "pipeline._llm_forecasting.runner",
+    "adapters.fri_utils_llm",
 ]
 
 JOB_MODULES = [
@@ -54,24 +66,16 @@ JOB_MODULES = [
     "orchestration.func_infer_update.main",
     "orchestration.func_yfinance_fetch.main",
     "orchestration.func_yfinance_update.main",
-    "orchestration.func_resolve.main",
-    "orchestration.func_push_datasets_to_git.main",
-    "orchestration.func_llm_forecaster_worker.main",
-    "orchestration.func_llm_forecaster_manager.main",
     "orchestration.func_metadata_tag.main",
     "orchestration.func_metadata_validate.main",
-    "orchestration.func_question_set_create.main",
-    "orchestration.func_question_set_publish.main",
-    "base_eval.naive_and_dummy_forecasters.main",
-    "nightly_update_workflow.manager.main",
-    "nightly_update_workflow.worker.main",
+    "nightly_update_workflow.compress_buckets.main",
 ]
 
 IMPORT_TIME_SIDE_EFFECT_MODULES = [
-    "helpers.keys",
-    "helpers.env",
+    "adapters.keys",
+    "adapters.env",
     "helpers.metadata_llm",
-    "leaderboard.main",
+    "pipeline._leaderboard",
 ]
 
 
@@ -81,15 +85,16 @@ def test_module_imports_offline(module_name):
 
     The module is evicted from ``sys.modules`` so its top-level body re-executes under the guards.
     Its ``sys.modules`` entry and parent-package attribute are restored afterwards; otherwise a
-    re-imported ``helpers.keys`` would desync from the copy ``_fake_secrets`` patches.
+    re-imported ``adapters.keys`` would desync from the copy ``_fake_secrets`` patches.
 
     ``_fake_secrets`` makes secret reads succeed, so they are checked separately: a spy on
     ``keys.get_secret`` must see no call, and building a Secret Manager client fails (the only
-    signal when ``helpers.keys`` itself is re-imported, with an unspied ``get_secret``).
+    signal when ``adapters.keys`` itself is re-imported, with an unspied ``get_secret``).
     """
     from google.cloud import secretmanager
 
-    from helpers import keys, metadata_llm
+    from adapters import keys
+    from helpers import metadata_llm
 
     saved = sys.modules.get(module_name)
     parent_name, _, leaf = module_name.rpartition(".")
@@ -171,7 +176,7 @@ def test_module_imports_cold_in_subprocess(module_name):
 
 def test_keys_are_lazy_and_memoized():
     """``keys.API_KEY_*`` resolves via get_secret on access, not at import, and is cached."""
-    from helpers import keys
+    from adapters import keys
 
     keys._cache.clear()
     calls = []
@@ -195,7 +200,7 @@ def test_keys_are_lazy_and_memoized():
 
 def test_unknown_key_raises_attribute_error():
     """An undefined key name raises AttributeError (not a silent None)."""
-    from helpers import keys
+    from adapters import keys
 
     with pytest.raises(AttributeError):
         _ = keys.API_KEY_DOES_NOT_EXIST
@@ -203,7 +208,7 @@ def test_unknown_key_raises_attribute_error():
 
 def test_env_is_read_at_call_time(monkeypatch):
     """``env.X`` reflects environment changes made after import."""
-    from helpers import env
+    from adapters import env
 
     monkeypatch.setenv("QUESTION_BANK_BUCKET", "set-after-import")
     assert env.QUESTION_BANK_BUCKET == "set-after-import"
@@ -266,7 +271,7 @@ class Blocker(importlib.abc.MetaPathFinder):
         return None
 
 sys.meta_path.insert(0, Blocker())
-import llm_forecaster.smoke_test
+import main.smoke_test
 print("ok")
 """
 

@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from question_sampling._prepare import drop_questions_not_in_english
+from pipeline._candidates import drop_questions_not_in_english
 
 
 def test_questions_not_in_english_or_not_yet_classified_are_dropped():

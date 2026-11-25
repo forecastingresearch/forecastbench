@@ -4,12 +4,13 @@ from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
-from question_sampling._prepare import (
-    MIN_DAYS_TO_MARKET_RESOLUTION,
-    drop_questions_that_resolve_too_soon,
-)
+from benchmarks.binary import binary
+from core.types import SourceType
+from pipeline._candidates import drop_questions_that_resolve_too_soon
 
 FORECAST_DATETIME = datetime(2026, 10, 13, tzinfo=timezone.utc)
+CFG = binary.question_sampling
+MIN_DAYS_TO_MARKET_RESOLUTION = CFG.market_resolution_window_days["min"]
 
 
 def _market_frame(rows: dict[str, tuple[timedelta | None, timedelta | None]]) -> pd.DataFrame:
@@ -49,7 +50,7 @@ def test_market_questions_resolving_within_the_minimum_are_dropped():
         }
     )
     result = drop_questions_that_resolve_too_soon(
-        source="polymarket", dfq=dfq, forecast_datetime=FORECAST_DATETIME
+        source_type=SourceType.MARKET, dfq=dfq, forecast_datetime=FORECAST_DATETIME, cfg=CFG
     )
     assert result["id"].tolist() == [
         "just_after_minimum",
@@ -61,7 +62,7 @@ def test_market_questions_resolving_within_the_minimum_are_dropped():
 def test_empty_market_frame_stays_empty():
     dfq = _market_frame({})
     result = drop_questions_that_resolve_too_soon(
-        source="polymarket", dfq=dfq, forecast_datetime=FORECAST_DATETIME
+        source_type=SourceType.MARKET, dfq=dfq, forecast_datetime=FORECAST_DATETIME, cfg=CFG
     )
     assert result.empty
 
@@ -69,6 +70,6 @@ def test_empty_market_frame_stays_empty():
 def test_data_questions_without_horizons_are_dropped():
     dfq = pd.DataFrame({"id": ["a", "b", "c"], "forecast_horizons": [[], "N/A", [7]]})
     result = drop_questions_that_resolve_too_soon(
-        source="acled", dfq=dfq, forecast_datetime=FORECAST_DATETIME
+        source_type=SourceType.DATASET, dfq=dfq, forecast_datetime=FORECAST_DATETIME, cfg=CFG
     )
     assert result["id"].tolist() == ["c"]

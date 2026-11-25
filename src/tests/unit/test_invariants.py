@@ -4,12 +4,13 @@ from datetime import date
 
 import pandas as pd
 
-from _fb_types import SourceQuestionBank
-from helpers import constants
-from resolve.explode_question_set import explode_question_set
-from resolve.resolve_all import resolve_all
+from core import constants
+from core.types import SourceQuestionBank
+from main.registries import SOURCES
+from pipeline._resolution.explode_question_set import explode_question_set
+from pipeline._resolution.resolve_all import resolve_all
+from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
 from sources.polymarket import PolymarketSource
-from sources.registry import SOURCES
 from tests.factories import make_polymarket_fetch_df, make_question_set_df
 
 _PRICE_HISTORY = [{"date": f"2025-01-{day:02d}", "value": 0.4 + day * 0.01} for day in range(1, 32)]
@@ -60,7 +61,9 @@ class TestNullificationOrderIndependence:
             {"id": qid, "source": "polymarket", "resolution_dates": "N/A"} for qid in ids_in_order
         ]
         rows.append(_DATE_DRIVER)
-        exploded = explode_question_set(make_question_set_df(rows), "2025-01-01")
+        exploded = explode_question_set(
+            make_question_set_df(rows), "2025-01-01", MARKET_SOURCE_NAMES, date(2025, 2, 1)
+        )
         exploded = exploded[exploded["source"] == "polymarket"].copy()
 
         resolved, _ = resolve_all(
@@ -68,6 +71,7 @@ class TestNullificationOrderIndependence:
             question_bank=bank,
             sources={"polymarket": SOURCES["polymarket"]},
             forecast_due_date=date(2025, 1, 1),
+            dataset_sources=DATASET_SOURCE_NAMES,
         )
         return resolved
 
