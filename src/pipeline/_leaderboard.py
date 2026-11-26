@@ -1729,7 +1729,7 @@ def download_and_compile_processed_forecast_files(
     resolved questions counted, about each file of a round kept once it is read, and again once
     its combination questions are dropped. Why a round is dropped once its questions are counted
     is logged, and why a file is dropped once its forecasts are read is warned of. A round whose
-    Always 0.5 file cannot be read is left out.
+    Always 0.5 file is missing or cannot be read is left out, and a person is told.
 
     Args:
         run (LeaderboardRun): The run, which reads the files and tells a person of a file skipped.
@@ -1738,9 +1738,6 @@ def download_and_compile_processed_forecast_files(
     Returns:
         Tuple[List[pd.DataFrame], List[str]]: The DataFrame of each processed forecast file, ready
             for leaderboard aggregation, and the forecast due dates included.
-
-    Raises:
-        FileNotFoundError: A round left after the first filters has no Always 0.5 file.
     """
 
     def forecast_set(round_name: str, **parts) -> ProcessedForecastSet:
@@ -1758,18 +1755,24 @@ def download_and_compile_processed_forecast_files(
     processed_files = run.storage.read_processed_forecast_files(run.benchmark)
     resolved: Dict[str, Dict[SourceType, int]] = {}
     for forecast_due_date in valid_dates:
-        data = read_forecast_file(
-            partial(
-                processed_files.read_processed_baseline_forecast_file,
-                forecast_due_date,
-                ALWAYS_05_MODEL["model"],
-            ),
-            run.notifier,
-        )
-        if data is None:
-            logger.warning(
-                f"Could not read Always 0.5 file for {forecast_due_date}. Excluding date."
+        try:
+            data = read_forecast_file(
+                partial(
+                    processed_files.read_processed_baseline_forecast_file,
+                    forecast_due_date,
+                    ALWAYS_05_MODEL["model"],
+                ),
+                run.notifier,
             )
+        except FileNotFoundError:
+            data = None
+        if data is None:
+            message = (
+                f"Leaderboard: could not read the {ALWAYS_05_MODEL['model']} file of the "
+                f"{forecast_due_date} round. Dropping the round from evaluation."
+            )
+            logger.warning(message)
+            run.notifier.warn(message)
             continue
         counts = resolved_in_round(make_columns_hashable(data["df"]), run.source_types)
         reason = dropped_by(spec, forecast_set(forecast_due_date, resolved_in_round=counts))

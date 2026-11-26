@@ -38,6 +38,7 @@ from tests.integration.test_leaderboard_files import (
     REPLICATES,
     SEED,
     TOURNAMENT_FILES,
+    left_out,
 )
 
 BENCHMARK = dataclasses.replace(
@@ -48,6 +49,7 @@ SKIPPED = (
     "*FORECAST FILE SKIPPED*\nProblem processing "
     "2026-02-01/2026-02-01.ForecastBench.always-0.5.json. Invalid JSON."
 )
+LEFT_OUT = left_out("2026-02-01")
 
 
 def task(key: str | None) -> Task:
@@ -124,7 +126,7 @@ def test_the_step_stages_the_files_the_job_writes_byte_for_byte_in_order(
 
     assert staged(deps) == list(files.items())
     assert isinstance(deps.notifier, FakeNotifier)
-    assert deps.notifier.warnings == [SKIPPED]
+    assert deps.notifier.warnings == [SKIPPED, LEFT_OUT]
 
 
 # The rounds of a night's resolve tasks; which rounds they are does not change what is scored.
@@ -225,16 +227,24 @@ def test_a_leaderboard_the_benchmark_does_not_compute_fails_and_stages_nothing(
     assert deps.benchmark_storage.release_writes == []
 
 
-def test_a_round_without_its_always_0_5_file_stops_the_step_before_it_writes() -> None:
+@pytest.mark.parametrize("key", ["tournament", "preliminary"])
+def test_a_round_without_its_always_0_5_file_is_left_out_and_a_person_told(key: str) -> None:
     deps = fake_deps()
     assert isinstance(deps.benchmark_storage, FakeBenchmarkStorage)
     always_05 = f"{PASSING[1]}/{PASSING[1]}.ForecastBench.always-0.5.json"
     del deps.benchmark_storage.processed_forecast_files[("binary", always_05)]
+    without_the_round = fake_deps()
+    assert isinstance(without_the_round.benchmark_storage, FakeBenchmarkStorage)
+    files = without_the_round.benchmark_storage.processed_forecast_files
+    for name in [name for name in files if name[1].startswith(f"{PASSING[1]}/")]:
+        del files[name]
 
-    with pytest.raises(FileNotFoundError):
-        BENCHMARK.compute_leaderboards(task("tournament"), deps)
+    BENCHMARK.compute_leaderboards(task(key), deps)
+    BENCHMARK.compute_leaderboards(task(key), without_the_round)
 
-    assert deps.benchmark_storage.release_writes == []
+    assert staged(deps) == staged(without_the_round) != []
+    assert isinstance(deps.notifier, FakeNotifier)
+    assert deps.notifier.warnings == [SKIPPED, LEFT_OUT, left_out(PASSING[1])]
 
 
 def test_the_rows_are_ranked_and_ordered_by_the_spec_s_ranking_column() -> None:

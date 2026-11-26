@@ -10,7 +10,8 @@ log records, by level and message, are pinned in order too. The bytes are the sa
 process or two, and the same without the retired Naive Forecaster's processed files, which the
 fixture keeps and the step reads and leaves out. An ordinary file that cannot be read is skipped
 and a question type without a parity date is told to Slack. A round whose Always 0.5 file is
-missing stops the step before it writes anything, as do an unclassified ForecastBench model, a
+missing or cannot be read is left out and told to Slack: the files are those of a run without the
+round. An unclassified ForecastBench model stops the step before it writes anything, as do a
 tournament with no round old enough, a run whose every round is filtered out, a tournament whose
 parity trend never rises and a forecaster that no bootstrap replicate holds; the task then posts
 its failure. A file over the imputed cutoff on all its forecasts is skipped before its rows are
@@ -18,7 +19,8 @@ read for whether their questions resolved. Each threshold the leaderboards apply
 sides of its boundary. The JSON document of each leaderboard holds the numbers of the CSV the same
 run wrote, and the website's stand-in documents are the ones the two runs write. The digests,
 messages and records are those the two leaderboard jobs wrote, sent and logged before the worker
-replaced them, but for their entry point's runtime record.
+replaced them, but for their entry point's runtime record and the message of each round left out
+for its Always 0.5 file, which the step words anew and also posts to Slack.
 
 What stands in for the outside world: the clock (`freeze_today` and `datetime.datetime.now`), the
 buckets (`local_bucket`), the Slack client, which records each message, and the number of bootstrap
@@ -35,6 +37,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -250,7 +253,17 @@ UNREADABLE_ALWAYS_05 = (
     "Problem processing <processed>/2026-02-01/2026-02-01.ForecastBench.always-0.5.json. "
     "Invalid JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
 )
-SLACK = [f"*FORECAST FILE SKIPPED*\n{UNREADABLE_ALWAYS_05}"]
+
+
+def left_out(due: str) -> str:
+    """The message of a round left out because its Always 0.5 file is missing or unreadable."""
+    return (
+        f"Leaderboard: could not read the Always 0.5 file of the {due} round. "
+        "Dropping the round from evaluation."
+    )
+
+
+SLACK = [f"*FORECAST FILE SKIPPED*\n{UNREADABLE_ALWAYS_05}", left_out(UNREADABLE)]
 
 # Each round's files, in the order the listing gives them.
 ROUND_FILES = {
@@ -350,7 +363,8 @@ def filtering(minimum: str) -> list[tuple[str, str]]:
         reading(UNREADABLE, always_05),
         ("ERROR", UNREADABLE_ALWAYS_05),
         ("INFO", "Slack message sent successfully!"),
-        ("WARNING", f"Could not read Always 0.5 file for {UNREADABLE}. Excluding date."),
+        ("WARNING", left_out(UNREADABLE)),
+        ("INFO", "Slack message sent successfully!"),
         reading(PASSING[1], always_05),
     ]
 
@@ -447,20 +461,20 @@ def test_the_preliminary_job_writes_its_files_byte_for_byte_in_order(run_job):
     assert job.records == preliminary_records(cpus=1)
 
 
-def test_a_round_without_its_always_0_5_file_stops_the_step_before_it_writes(run_job, local_bucket):
+@pytest.mark.parametrize("leaderboard_type", ["tournament", "preliminary"])
+def test_a_round_without_its_always_0_5_file_is_left_out_with_a_slack_message(
+    run_job, local_bucket, leaderboard_type
+):
     remove_forecaster_file(local_bucket, PASSING[1], "Always 0.5")
-    always_05 = f"<processed>/{PASSING[1]}/{PASSING[1]}.ForecastBench.always-0.5.json"
 
-    job = without_the_failure_post(run_job("tournament"), "tournament")
+    job = run_job(leaderboard_type)
+    shutil.rmtree(processed(local_bucket, PASSING[1]))
+    without_the_round = run_job(leaderboard_type)
 
-    assert job.error == (
-        "FileNotFoundError",
-        f"[Errno 2] No such file or directory: '{always_05}'",
-    )
-    assert job.files == {}
-    assert job.slack == SLACK
-    assert job.records == tournament_records(cpus=1)[:11]
-    assert job.records[-1] == reading(PASSING[1], "ForecastBench.always-0.5")
+    assert job.error is None
+    assert without_the_round.error is None
+    assert job.files == without_the_round.files != {}
+    assert job.slack == [*SLACK, left_out(PASSING[1])]
 
 
 # The stand-in documents a local build of the website draws its tables from. To refresh them, run
@@ -560,7 +574,7 @@ def test_an_unclassified_forecastbench_model_posts_to_slack_and_stops_the_job(
     assert job.slack == [*SLACK, unclassified]
     imputed = ROUND_FILES[due].index("ForecastBench.imputed-forecaster")
     assert job.records == [
-        *preliminary_records(cpus=1)[:13],
+        *preliminary_records(cpus=1)[:14],
         *compiling(due)[: imputed + 1],
         reading(due, "ForecastBench.mystery-forecaster"),
         ("INFO", "Slack message sent successfully!"),
@@ -702,7 +716,12 @@ def test_every_round_filtered_out_stops_the_job_before_it_writes(run_job, local_
     assert job.error == ("ValueError", "No objects to concatenate")
     assert job.files == {}
     assert job.slack == [
-        f"*FORECAST FILE SKIPPED*\n{not_json(f'{due}/{due}.{always_05}.json')}" for due in rounds
+        message
+        for due in rounds
+        for message in (
+            f"*FORECAST FILE SKIPPED*\n{not_json(f'{due}/{due}.{always_05}.json')}",
+            left_out(due),
+        )
     ]
     assert job.records == [
         ("INFO", "Making tournament leaderboard."),
@@ -715,7 +734,8 @@ def test_every_round_filtered_out_stops_the_job_before_it_writes(run_job, local_
                 reading(due, always_05),
                 ("ERROR", not_json(f"{due}/{due}.{always_05}.json")),
                 ("INFO", "Slack message sent successfully!"),
-                ("WARNING", f"Could not read Always 0.5 file for {due}. Excluding date."),
+                ("WARNING", left_out(due)),
+                ("INFO", "Slack message sent successfully!"),
             )
         ],
         ("INFO", "Processing forecast due dates: []."),
@@ -847,7 +867,7 @@ BOUNDARY_CASES = {
             ignoring("Hunchfox hunch-2"),
             ignoring("Hunchfox hunch-2"),
         ],
-        "records": "8c8bf1df04907ab45c1b49885fbc8d2007c77eedbadc29607be8ce008815dadc",
+        "records": "8e783be7a1a6cf95073c8346e8be524577d3975520119b19436c6fbf70c6ab6c",
     },
     ("round age", "preliminary"): {
         "files": {
@@ -875,7 +895,7 @@ BOUNDARY_CASES = {
             ignoring("Hunchfox hunch-2"),
             ignoring("Hunchfox hunch-2"),
         ],
-        "records": "2a3e6e4f8d6c489c7b6ebbb617ca8e77c0d62da808560d1be148cc6ad3807b5b",
+        "records": "09c5ab5de9ea680783355985034bfd9038f3910c4cdf5ccfd172f04c6bf2ba75",
     },
     ("resolved dataset questions", "tournament"): {
         "files": {
@@ -907,7 +927,7 @@ BOUNDARY_CASES = {
             ignoring("Hunchfox hunch-2"),
             ignoring("Hunchfox hunch-2"),
         ],
-        "records": "f7733546d9ce08c4bf9118513f7f750aca839d6180cc350384fccd06cabf13b6",
+        "records": "f8d744b202678fcc7caafe06788a15220012c375ea3ac2f641b915e56897f803",
     },
     ("resolved dataset questions", "preliminary"): {
         "files": {
@@ -935,7 +955,7 @@ BOUNDARY_CASES = {
             ignoring("Hunchfox hunch-2"),
             ignoring("Hunchfox hunch-2"),
         ],
-        "records": "3f7ef7efe1a8561b636ec9eb5034813e4ff2952374fec25dbb12e1c30b9de629",
+        "records": "83e73545369db4a6478f8cb971c05cabfc67b0aeb400bc647f2b0e5aa5ade8d9",
     },
     ("resolved market questions", "tournament"): {
         "files": {
@@ -967,7 +987,7 @@ BOUNDARY_CASES = {
             ignoring("Hunchfox hunch-2"),
             ignoring("Hunchfox hunch-2"),
         ],
-        "records": "4970224cdf55677e8502ff19ee112f74efa9c0cdcae2678518cbdaa7c75ce328",
+        "records": "33e6bb43aaff2e846d9e7d5cfdfb0e1bd384c314fca0dee888c268805ee2235a",
     },
     ("resolved market questions", "preliminary"): {
         "files": {
@@ -995,7 +1015,7 @@ BOUNDARY_CASES = {
             ignoring("Hunchfox hunch-2"),
             ignoring("Hunchfox hunch-2"),
         ],
-        "records": "1cfbd0ad2f2a113622e2e8ec8af1f67096e7beede5836ebdf1b8bce842118d98",
+        "records": "c5afbe59e6c9a0f514b940d95f375a2209c65a48ba9d7b4f9e5b0fdc1331ba79",
     },
     ("imputed forecasts", "tournament"): {
         "files": {
@@ -1020,7 +1040,7 @@ BOUNDARY_CASES = {
             ignoring("Hunchfox hunch-2"),
             ignoring("Over Labs over-1"),
         ],
-        "records": "082eb1e6ed31a00415626ab50f407aae79eff1fb1b3645b5d6a28ca9ba4313bf",
+        "records": "c856e6101a2b0e24b7073274f504da364854c1a2b9fd2fa1526089b198e7c1ff",
     },
     ("imputed forecasts", "preliminary"): {
         "files": {
@@ -1047,7 +1067,7 @@ BOUNDARY_CASES = {
             ignoring("Over Labs over-1"),
             ignoring("Hunchfox hunch-2"),
         ],
-        "records": "c6a8d5c7eb0d3dcc37f72d3caa7f705f6b5d50bf4731ec82e167e4fceea5f1a2",
+        "records": "7efabeaabf2942840eff0704de3d02c182c06dba331327f58b53de91c5d9cc94",
     },
     ("model age", "tournament"): {
         "files": {
@@ -1077,7 +1097,7 @@ BOUNDARY_CASES = {
             excluding("2026-01-18", 40, "market_resolved", 50),
             ignoring("Hunchfox hunch-2"),
         ],
-        "records": "1de61d5da549c0efb6764c3edfb69aa347fb1820738c86bb62aeefce7e1156e5",
+        "records": "b43487ba5d7d476ed4e885870ace42c9aedc9635dada78d9aaa67f7f99e69bc3",
     },
     ("model age", "preliminary"): {
         "files": {
@@ -1103,7 +1123,7 @@ BOUNDARY_CASES = {
             ignoring("Hunchfox hunch-2"),
             ignoring("Hunchfox hunch-2"),
         ],
-        "records": "46d88f850956e181a6396b74a4e871d40792b5484233f2a936267187ecca865c",
+        "records": "a34fd08dbd344d3a8e348fa168e2414f35d261ac10af8dd339405c70cb8845e6",
     },
 }
 
@@ -1152,7 +1172,7 @@ def test_a_parity_trend_that_never_rises_stops_the_tournament_before_it_writes(
     assert job.slack == [*SLACK, "*PROBLEM CALCULATING LLM PARITY DATES*"]
     assert job.records[-1] == ("INFO", "Summarizing parity date dataset tournament 5")
     assert records_digest(job.records) == (
-        "fb001c5d6f21796890c92a7eaf5001818771258725f8ee8d6f5235df94cd291b"
+        "7fef80dfae531ecc2143f02e776fc96891434c3c866a675c60a6d11c824e2c6d"
     )
 
 
@@ -1272,8 +1292,8 @@ def test_a_file_over_the_imputed_cutoff_overall_is_skipped_before_its_resolution
 # The leaderboards before the thresholds moved into `binary`'s config stopped with this error
 # after these records; the tournament had written its question fixed effects and parity dates.
 UNSAMPLED_CASES = {
-    "tournament": "5b0eca53ceaf55a695c0452b8f70adc3f62ee49046c082f76ed9d08561c4f603",
-    "preliminary": "3a89c32d5971f3f567929831958435cf6f05d472db896547dec2dd653203fac7",
+    "tournament": "4fe19619a1024037cfac135a6af8d46000d999f2c9a30d354e6fb6a3ce07b94c",
+    "preliminary": "7e0a3d44fb6acfbcb9ebf83b51d4304e96982a37ce3c8ccb242c943f0a645ce3",
 }
 
 

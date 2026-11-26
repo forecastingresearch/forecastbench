@@ -157,6 +157,22 @@ def test_dataset_threshold_is_enforced_independently_of_the_market_threshold(
     assert entries == []
 
 
+def test_round_without_always_05_file_is_dropped_and_reported_to_slack(local_bucket, tmp_path):
+    # A round missing its Always 0.5 file can't be scored, but must not stop the leaderboard.
+    _seed_always_05(local_bucket, _KEEP, _resolved_mix())
+    _seed_model(local_bucket, _KEEP, "OrgA", "ModelA", _resolved_mix())
+    _seed_model(local_bucket, _SPARSE, "OrgA", "ModelA", _resolved_mix())
+    run = _run(tmp_path)
+
+    entries, valid_dates = lb.download_and_compile_processed_forecast_files(run, _SPEC)
+
+    assert valid_dates == [_KEEP]
+    assert {str(d) for e in entries for d in e["forecast_due_date"]} == {_KEEP}
+    assert len(run.notifier.warnings) == 1
+    assert _SPARSE in run.notifier.warnings[0]
+    assert _ALWAYS_05["model"] in run.notifier.warnings[0]
+
+
 def test_forecastbench_llm_files_without_prompt_context_are_skipped(local_bucket, tmp_path):
     # Processed files from the retired baseline leaderboard stay in the bucket; compiling one would
     # make `get_df_info` reject it as an unclassified ForecastBench model and stop the leaderboard.

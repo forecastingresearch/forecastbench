@@ -510,9 +510,10 @@ class ForecastingBenchmark(Benchmark):
         superforecasters. `write_leaderboards` stages those and the leaderboard's document, which
         names the rounds whose resolve task failed on the night, as the step outcome of the night's
         `<benchmark>.resolve_forecasts` records them, when any did; the leaderboard's CSV follows.
-        A person is told of each file that cannot be read, which is skipped, and of each question
-        type without a parity date. A retired forecaster's
-        processed files (`RETIRED_FORECASTERS`) are read and left out of every leaderboard.
+        A person is told of each file that cannot be read, which is skipped, of each round left
+        out because its Always 0.5 file is missing or cannot be read, and of each question type
+        without a parity date. A retired forecaster's processed files (`RETIRED_FORECASTERS`) are
+        read and left out of every leaderboard.
 
         Args:
           task (Task): Its key names the leaderboard; its night dates the files and is the day the
@@ -524,7 +525,6 @@ class ForecastingBenchmark(Benchmark):
           ValueError: `task.key` names no leaderboard of the benchmark, or a ForecastBench model
             is neither an external submission, a comparison model nor an LLM run with prompt
             context, which the notifier is told first.
-          FileNotFoundError: A round the filters keep before its Always 0.5 file is read has none.
           TypeError: A forecaster has no score of the ranking column, or no interval of a subset
             because no bootstrap replicate holds it; nothing is staged.
         """
