@@ -50,7 +50,8 @@ def two_way_fixed_effects(
         orig_cols = df.columns.tolist()
 
         if source_type is SourceType.DATASET:
-            # Only the leaderboard jobs install pyfixest.
+            # Imported here, not at the top: the metadata jobs, deployed from their own Makefiles,
+            # import this module through `benchmarks.binary` and do not install pyfixest.
             import pyfixest as pf
 
             # Drop the benchmark's own models named, the Imputed Forecaster among them so as not
@@ -59,7 +60,8 @@ def two_way_fixed_effects(
             df_fe = df_fe[forecastbench_model_mask]
             df_fe = df_fe[~df_fe["external_submission"]]
 
-            # Remove models with old release dates
+            # Keep the benchmark's own models, and the others younger than `max_model_age_days`
+            # at the forecast due date
             org_mask = df_fe["model_organization"] == BENCHMARK_NAME
             date_mask = df_fe["model_age_at_due_date"] < max_model_age_days
             df_fe = df_fe[org_mask | date_mask].reset_index(drop=True)

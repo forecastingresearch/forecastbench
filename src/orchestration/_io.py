@@ -1,6 +1,7 @@
-"""IO layer for the resolve orchestration.
+"""Question bank and question set IO that some of today's jobs and the smoke test call.
 
-All GCS, filesystem, git, and Slack interactions live here.
+The hash mappings of the ACLED and Wikipedia update jobs, the question metadata of the metadata
+jobs, and the published LLM question sets the smoke test reads.
 """
 
 from __future__ import annotations

@@ -1,16 +1,16 @@
 """The nightly orchestrator: one graph of every step, each started the moment its needs have ended.
 
-The graph holds the global stages of phase 1, each one of today's jobs (`main.legacy_stages`),
-every registered benchmark's pipeline under `<benchmark>.<step>`, and the closing stages. A step
-of a benchmark or a closing stage runs from the one image, as one execution of its job
-definition, one task per unit and key. A step whose needs have ended starts at once, whatever
-else is still running. A benchmark step that fails, every one of its tasks, with `BLOCK` skips
-the steps of its benchmark that need it; nothing else blocks. A `CONTINUE` step that nothing of
-its pipeline needs is detached: it is started and not awaited. When a step ends, its
-`StepOutcome` is stored.
+The graph holds the global stages that launch today's jobs (`main.legacy_stages`), every
+registered benchmark's pipeline under `<benchmark>.<step>`, and the closing stages. A step of a
+benchmark or a closing stage runs from the one image, as one execution of its job definition, one
+task per unit and key. A step whose needs have ended starts at once, whatever else is still
+running. A benchmark step that fails, every one of its tasks, with `BLOCK` skips the steps of its
+benchmark that need it; nothing else blocks. A `CONTINUE` step that nothing of its pipeline needs
+is detached: it is started and not awaited. When an awaited step ends, or a step's tasks cannot be
+listed, its `StepOutcome` is stored; a skipped step and a started detached step store none.
 
 `python -m main.orchestrator` runs the night `NIGHT` names, or the clock's UTC date, and fails when
-a task it awaited failed or a step was skipped.
+a task it awaited failed, a step was skipped, or a detached step could not be started.
 """
 
 import logging
@@ -42,7 +42,7 @@ POLL_SECONDS = 60
 # at `POLL_SECONDS`, over an hour of waiting, with a look or two before the first wait.
 MAX_FAILED_READS = 62
 
-# What a step of this name posts when every one of its tasks succeeded, as today's manager does.
+# What a step of this name posts when it ran at least one task and every one succeeded.
 POSTED_ON_SUCCESS = {"create_question_set": "Question set successfully created 😊"}
 NIGHT_SUCCEEDED = "Nightly update succeeded 😊"
 
@@ -286,9 +286,10 @@ def run_night(
 
     A step ends when every task of every execution it started has ended; a step with no task
     tonight ends at once. Its outcome is stored, and a person is told when a task failed, when a
-    step is skipped, what a step reports, and when the whole night succeeded. A launch that cannot
-    start, or a step whose tasks cannot be listed, counts as one failed task. The detached steps
-    are started and left to run; their tasks report their own failures.
+    step is skipped, what a step reports, and when the whole night succeeded. A step whose tasks
+    cannot be listed counts as one failed task, and an execution that cannot start as the failure
+    of each of its tasks. The detached steps are started and left to run; their tasks report their
+    own failures, and one that cannot start fails the night.
 
     Args:
       night (date): The night
@@ -299,7 +300,8 @@ def run_night(
       poll_seconds (float): How long to wait between two looks
 
     Returns:
-      bool: Whether every task the orchestrator awaited succeeded and no step was skipped
+      bool: Whether every task the orchestrator awaited succeeded, no step was skipped and every
+        detached step started
     """
     pending = dict(graph)
     running: dict[str, _Running] = {}
@@ -445,7 +447,8 @@ def main() -> None:
     """Run the night `NIGHT` names, or the clock's UTC date, on Cloud Run.
 
     Raises:
-      SystemExit: A task the orchestrator awaited failed, or a step was skipped.
+      SystemExit: A task the orchestrator awaited failed, a step was skipped, or a detached step
+        could not be started.
       Exception: The orchestrator itself failed; a person is told first.
     """
     logging.basicConfig(level=logging.INFO)

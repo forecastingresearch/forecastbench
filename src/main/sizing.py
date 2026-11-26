@@ -1,9 +1,7 @@
-"""The size of every job: what each step runs on, outside the policy boundary.
+"""The size of every job the one image runs: what each step runs on, outside the policy boundary.
 
-The stages say what runs and when; this table says on what. Every size is the one the step's job
-runs with on `main`: the memory, the CPUs, the mounts and the service account of its Makefile, and
-the timeout the nightly worker, or for the LLM forecasts the LLM manager, launches it with. The
-orchestrator runs at the nightly manager's size.
+The stages say what runs and when; this table says on what. The global stages that launch today's
+jobs are sized by `main.legacy_stages` and those jobs' Makefiles, not here.
 """
 
 from dataclasses import dataclass, field
@@ -30,8 +28,8 @@ class Access(Enum):
 class ServiceAccount(Enum):
     """The service account a job runs as."""
 
-    QUESTION_BANK = auto()  # the question bank's, which every job but the leaderboards runs as
-    WORKFLOW = auto()  # the nightly workflow's
+    QUESTION_BANK = auto()
+    WORKFLOW = auto()
 
 
 @dataclass(frozen=True)
@@ -48,7 +46,7 @@ class Resources:
     service_account: ServiceAccount = ServiceAccount.QUESTION_BANK
 
 
-# By step name, for every benchmark that runs the step.
+# By step name: a benchmark step's size for every benchmark that runs it, and a closing stage's.
 BY_STEP: dict[str, Resources] = {
     "create_question_set": Resources("2Gi", "1h"),
     "publish_question_set": Resources("4Gi", "1h"),
@@ -58,7 +56,6 @@ BY_STEP: dict[str, Resources] = {
     "run_baseline_forecasts": Resources(
         "8Gi", "2h", cpus=2, mounts={Store.QUESTION_BANK: Access.READ}
     ),
-    # Fifty rounds resolve at once.
     "resolve_forecasts": Resources(
         "8Gi",
         "3h",
@@ -81,7 +78,8 @@ BY_STEP: dict[str, Resources] = {
 }
 
 
-# The nightly orchestrator's own job: the nightly manager's, whose launches and waits it takes over.
+# The nightly orchestrator's own job. It awaits every step but the detached ones, so its timeout
+# need not cover a forecast task's.
 ORCHESTRATOR = Resources("2Gi", "12h", parallelism=1, service_account=ServiceAccount.WORKFLOW)
 
 

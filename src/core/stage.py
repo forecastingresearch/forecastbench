@@ -11,7 +11,7 @@ from .types import OnFailure
 # What a stage runs for. None: a global step that runs once.
 type Unit = Benchmark | Source | None
 
-# The need of a closing stage on every step of every benchmark. No step can take its name.
+# In a global stage's needs: every benchmark step that is not detached. No step can take its name.
 EVERY_BENCHMARK = "<every benchmark>"
 
 
