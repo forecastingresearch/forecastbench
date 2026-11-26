@@ -7,7 +7,6 @@ import numpy as np
 import pandas as pd
 
 from benchmarks.binary import binary
-from core import constants
 from rules._sampling import sample_market_questions, thin_pool_by_category
 
 FORECAST_DATETIME = datetime(2026, 10, 13, tzinfo=timezone.utc)
@@ -79,9 +78,3 @@ def test_bin_holding_only_a_downweighted_category_no_longer_forces_it_into_the_s
     )
     assert len(sampled) == 40
     assert (sampled["category"] == "Sports").sum() == 0
-
-
-def test_category_weights_cover_every_category_once_and_are_keep_probabilities():
-    # A missing category would thin to NaN; a weight outside (0, 1] is not a probability.
-    assert set(CATEGORY_SAMPLING_WEIGHTS) == set(constants.QUESTION_CATEGORIES)
-    assert all(0 < w <= 1 for w in CATEGORY_SAMPLING_WEIGHTS.values())

@@ -5,12 +5,15 @@ import math
 import subprocess
 import sys
 from collections import defaultdict
+from collections.abc import Callable
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
 
 import benchmarks.binary
 from core.benchmark import QuestionSamplingConfig
+from core.constants import QUESTION_CATEGORIES
 from core.types import Audience, QuestionType, SourceType
 from main.registries import BENCHMARKS, SOURCES, LazyRegistry
 from pipeline.forecasting import ForecastingBenchmark
@@ -54,8 +57,30 @@ def assert_the_human_set_fits_in_the_llm_set(sampling: QuestionSamplingConfig) -
         )
 
 
-def test_every_benchmark_s_sampling_fits_the_sources_and_its_human_set_the_llm_set() -> None:
-    """Shares fit the sources and the sizes; the human set, drawn from the LLM set, is smaller."""
+def assert_the_bin_weights_sum_to_one(sampling: QuestionSamplingConfig) -> None:
+    """Assert that the market value and the time horizon bin weights each sum to exactly 1."""
+    for name, bins in [
+        ("market value", sampling.market_value_bins),
+        ("time horizon", sampling.time_horizon_bins),
+    ]:
+        # Summed as decimal fractions, so weights such as 0.1 and 0.2 add up exactly.
+        total = sum(Fraction(str(b["weight"])) for b in bins)
+        assert total == 1, f"the {name} bin weights sum to {float(total)}"
+
+
+def assert_the_category_weights_keep_every_category(sampling: QuestionSamplingConfig) -> None:
+    """Assert that every category has one keep probability in (0, 1], and nothing else has one."""
+    weights = sampling.category_weights
+    assert set(weights) == set(QUESTION_CATEGORIES), (
+        f"the category weights do not name every category once: {sorted(weights)}"
+    )
+    for category, weight in weights.items():
+        assert 0 < weight <= 1, f"the {category} weight {weight} is not in (0, 1]"
+
+
+def test_every_benchmark_s_sampling_config_validates() -> None:
+    """Shares fit the sources and the sizes; the human set, drawn from the LLM set, is smaller; the
+    bin weights sum to 1; every category has a keep probability."""
     sampled = [
         benchmark.question_sampling
         for benchmark in BENCHMARKS.values()
@@ -66,6 +91,8 @@ def test_every_benchmark_s_sampling_fits_the_sources_and_its_human_set_the_llm_s
     for sampling in sampled:
         assert_sampling_fits_the_sources(sampling)
         assert_the_human_set_fits_in_the_llm_set(sampling)
+        assert_the_bin_weights_sum_to_one(sampling)
+        assert_the_category_weights_keep_every_category(sampling)
 
 
 def test_the_sampling_check_rejects_shares_that_do_not_sum_to_one() -> None:
@@ -88,6 +115,58 @@ def test_the_sampling_check_rejects_a_human_size_that_is_not_smaller_than_the_ll
 
     with pytest.raises(AssertionError, match="not smaller than the LLM size"):
         assert_the_human_set_fits_in_the_llm_set(planted)
+
+
+# One more bin with a sliver of weight: the sum is off by less than `math.isclose` tolerates.
+EXTRA_BIN = {"min": 0.0, "max": 0.0, "weight": 1e-12}
+
+
+def test_the_bin_check_rejects_market_value_bin_weights_that_do_not_sum_to_one() -> None:
+    sampling = benchmarks.binary.binary.question_sampling
+    planted = dataclasses.replace(
+        sampling, market_value_bins=[*sampling.market_value_bins, EXTRA_BIN]
+    )
+
+    with pytest.raises(AssertionError, match="the market value bin weights sum to"):
+        assert_the_bin_weights_sum_to_one(planted)
+
+
+def test_the_bin_check_rejects_time_horizon_bin_weights_that_do_not_sum_to_one() -> None:
+    sampling = benchmarks.binary.binary.question_sampling
+    planted = dataclasses.replace(
+        sampling, time_horizon_bins=[*sampling.time_horizon_bins, EXTRA_BIN]
+    )
+
+    with pytest.raises(AssertionError, match="the time horizon bin weights sum to"):
+        assert_the_bin_weights_sum_to_one(planted)
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        pytest.param(lambda w: {c: v for c, v in w.items() if c != "Sports"}, id="one left out"),
+        pytest.param(lambda w: w | {"Weather": 1.0}, id="one not a category"),
+    ],
+)
+def test_the_category_check_rejects_weights_that_do_not_name_every_category_once(
+    weights: Callable[[dict[str, float]], dict[str, float]],
+) -> None:
+    sampling = benchmarks.binary.binary.question_sampling
+    planted = dataclasses.replace(sampling, category_weights=weights(sampling.category_weights))
+
+    with pytest.raises(AssertionError, match="do not name every category once"):
+        assert_the_category_weights_keep_every_category(planted)
+
+
+@pytest.mark.parametrize("weight", [0, 1.5])
+def test_the_category_check_rejects_a_weight_that_is_not_a_keep_probability(weight: float) -> None:
+    sampling = benchmarks.binary.binary.question_sampling
+    planted = dataclasses.replace(
+        sampling, category_weights=sampling.category_weights | {"Sports": weight}
+    )
+
+    with pytest.raises(AssertionError, match=r"the Sports weight .* is not in \(0, 1\]"):
+        assert_the_category_weights_keep_every_category(planted)
 
 
 def test_a_unit_is_imported_once_and_every_lookup_returns_it() -> None:

@@ -18,7 +18,6 @@ from ._sampling import (
     human_sample_questions,
     llm_sample_questions,
     process_questions,
-    validate_bin_weights,
 )
 
 logger = logging.getLogger(__name__)
@@ -108,7 +107,6 @@ def stratified(
     Returns
         question_sets (dict[Audience, DataFrame[QuestionSetFrame]]): The rows of each set
     """
-    validate_bin_weights(cfg)
     random_state = _as_random_state(random_state)
 
     shares = {source: share for (source, _question_type), share in cfg.shares.items()}

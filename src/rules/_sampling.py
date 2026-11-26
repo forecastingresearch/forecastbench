@@ -3,13 +3,11 @@
 from collections.abc import Callable, Collection
 from copy import deepcopy
 from datetime import datetime
-from fractions import Fraction
 
 import numpy as np
 import pandas as pd
 
 from core.benchmark import QuestionSamplingConfig
-from core.constants import QUESTION_CATEGORIES
 from core.types import Audience
 
 from ._allocation import allocate_across_categories
@@ -20,27 +18,6 @@ from ._sampling_report import (
     log_source_sampling,
     plot_sampling_distribution,
 )
-
-
-def validate_bin_weights(cfg: QuestionSamplingConfig) -> None:
-    """Verify that the market value and the time horizon bin weights each sum to 1.
-
-    Uses Fraction to avoid floating-point rounding errors in the summation.
-
-    Args:
-        cfg (QuestionSamplingConfig): The benchmark's sampling config
-    """
-    for name, config in [
-        ("MARKET_VALUE_CONFIG", cfg.market_value_bins),
-        ("TIME_HORIZON_CONFIG", cfg.time_horizon_bins),
-    ]:
-        total = sum(Fraction(str(c["weight"])) for c in config)
-        if total != 1:
-            raise ValueError(f"{name} weights sum to {float(total)}, expected 1")
-    if set(cfg.category_weights) != set(QUESTION_CATEGORIES):
-        raise ValueError("CATEGORY_SAMPLING_WEIGHTS must list every category exactly once")
-    if any(not 0 < weight <= 1 for weight in cfg.category_weights.values()):
-        raise ValueError("CATEGORY_SAMPLING_WEIGHTS must all be probabilities in (0, 1]")
 
 
 def process_questions(
