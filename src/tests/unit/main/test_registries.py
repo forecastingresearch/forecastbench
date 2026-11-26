@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import benchmarks.binary
-from core.benchmark import QuestionSamplingConfig
+from core.benchmark import ForecasterConfig, QuestionSamplingConfig
 from core.constants import QUESTION_CATEGORIES
 from core.types import Audience, QuestionType, SourceType
 from main.registries import BENCHMARKS, SOURCES, LazyRegistry
@@ -95,6 +95,25 @@ def test_every_benchmark_s_sampling_config_validates() -> None:
         assert_the_category_weights_keep_every_category(sampling)
 
 
+def assert_no_forecast_variant_is_listed_twice(forecasters: ForecasterConfig) -> None:
+    """Assert that each variant is listed once: a variant listed twice is run and paid for twice."""
+    keys = forecasters.forecast_variants
+    assert len(set(keys)) == len(keys), f"`forecast_variants` lists a variant twice: {keys}"
+
+
+def test_every_benchmark_s_forecaster_config_validates() -> None:
+    """No forecast variant is listed twice."""
+    forecasters = [
+        benchmark.forecasters
+        for benchmark in BENCHMARKS.values()
+        if isinstance(benchmark, ForecastingBenchmark)
+    ]
+
+    assert forecasters
+    for config in forecasters:
+        assert_no_forecast_variant_is_listed_twice(config)
+
+
 def test_the_sampling_check_rejects_shares_that_do_not_sum_to_one() -> None:
     sampling = benchmarks.binary.binary.question_sampling
     planted = dataclasses.replace(
@@ -167,6 +186,15 @@ def test_the_category_check_rejects_a_weight_that_is_not_a_keep_probability(weig
 
     with pytest.raises(AssertionError, match=r"the Sports weight .* is not in \(0, 1\]"):
         assert_the_category_weights_keep_every_category(planted)
+
+
+def test_the_forecaster_check_rejects_a_variant_listed_twice() -> None:
+    forecasters = benchmarks.binary.binary.forecasters
+    keys = forecasters.forecast_variants
+    planted = dataclasses.replace(forecasters, forecast_variants=[*keys, keys[0]])
+
+    with pytest.raises(AssertionError, match="lists a variant twice"):
+        assert_no_forecast_variant_is_listed_twice(planted)
 
 
 def test_a_unit_is_imported_once_and_every_lookup_returns_it() -> None:

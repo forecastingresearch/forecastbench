@@ -108,6 +108,6 @@ def test_get_known_variant_returns_inactive_legacy_variant():
 
 
 def test_the_active_variants_are_the_ones_a_benchmark_lists_in_its_order():
-    variants = forecast_variants.active_forecast_variants("binary", ["scratchpad", "zero-shot"])
+    variants = forecast_variants.active_forecast_variants(["scratchpad", "zero-shot"])
 
     assert variants == (forecast_variants.SCRATCHPAD, forecast_variants.ZERO_SHOT)

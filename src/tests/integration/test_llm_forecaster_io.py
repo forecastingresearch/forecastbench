@@ -99,7 +99,7 @@ def test_write_final_forecast_file_rejects_raw_forecast_records():
 
 
 def test_final_forecast_set_destination_blob_names_match_output_variants():
-    variants = active_forecast_variants(binary.name, binary.forecasters.forecast_variants)
+    variants = active_forecast_variants(binary.forecasters.forecast_variants)
     destination_blob_names = [
         output.destination_blob_name("2026-05-10", FakeRun(), variant, is_test=True)
         for variant in variants

@@ -352,14 +352,13 @@ class ForecastingBenchmark(Benchmark):
             type
 
         Raises:
-          ValueError: `forecasters.forecast_variants` lists a variant twice, or a question's
-            source is neither a dataset nor a market source.
+          ValueError: A question's source is neither a dataset nor a market source.
           RuntimeError: A variant has no dataset forecast or no market forecast.
         """
         # Only the worker's task of this step builds these.
         assert deps.llm is not None and deps.extraction_llm is not None
         assert deps.source_types is not None
-        variants = active_forecast_variants(self.name, self.forecasters.forecast_variants)
+        variants = active_forecast_variants(self.forecasters.forecast_variants)
         forecast_due_date = task.night.isoformat()
         is_test = RunMode.from_string(os.environ.get("TEST_OR_PROD")).is_test
         dataset_sources = [

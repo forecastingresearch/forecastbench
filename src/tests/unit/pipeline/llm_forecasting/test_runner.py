@@ -17,7 +17,7 @@ from pipeline._llm_forecasting.question_set import PublishedQuestionSet as Quest
 from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
 
 # The variants `binary` forecasts with.
-FORECAST_VARIANTS = active_forecast_variants(binary.name, binary.forecasters.forecast_variants)
+FORECAST_VARIANTS = active_forecast_variants(binary.forecasters.forecast_variants)
 
 
 class FakeRun:

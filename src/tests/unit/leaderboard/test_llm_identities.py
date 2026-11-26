@@ -161,7 +161,7 @@ def test_legacy_variant_metadata_tracks_freeze_values_not_tools():
 
     options = llm_identities.LEGACY_FORECAST_VARIANTS_BY_LABEL
     active_variants = forecast_variants.active_forecast_variants(
-        binary.name, binary.forecasters.forecast_variants
+        binary.forecasters.forecast_variants
     )
     assert not hasattr(forecast_variants, "LEGACY_FORECAST_VARIANTS_BY_LABEL")
     assert not hasattr(llm_identities, "_LEGACY_LLM_VARIANT_OPTIONS")

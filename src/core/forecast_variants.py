@@ -93,24 +93,15 @@ ALL_FORECAST_VARIANT_KEYS_WITHOUT_CONTEXT = frozenset(
 )
 
 
-def active_forecast_variants(benchmark: str, keys: Sequence[str]) -> tuple[ForecastVariant, ...]:
+def active_forecast_variants(keys: Sequence[str]) -> tuple[ForecastVariant, ...]:
     """Return the variants a benchmark forecasts with, in the order it lists their keys.
 
-    Each variant is forecast once per model run and written to one file, so a variant listed twice
-    would be run and paid for twice.
-
     Args:
-      benchmark (str): The benchmark's name, for the error
       keys (Sequence[str]): The keys of its `forecasters.forecast_variants`
 
     Raises:
-      ValueError: A key is listed twice.
       KeyError: A key names no variant.
     """
-    if len(set(keys)) != len(keys):
-        raise ValueError(
-            f"`{benchmark}.forecasters.forecast_variants` lists a variant twice: {keys}"
-        )
     return tuple(KNOWN_FORECAST_VARIANTS_BY_KEY[key] for key in keys)
 
 

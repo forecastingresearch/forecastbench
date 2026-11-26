@@ -42,7 +42,7 @@ def test_the_display_names_of_binary_s_model_runs_and_active_variants_are_unique
     display_names = [
         display_model_name(model_run, variant)
         for model_run in model_runs.select_model_runs(binary.models)
-        for variant in active_forecast_variants(binary.name, binary.forecasters.forecast_variants)
+        for variant in active_forecast_variants(binary.forecasters.forecast_variants)
     ]
 
     assert display_names

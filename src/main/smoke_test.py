@@ -230,7 +230,7 @@ def _forecast_model_run(
         runner.iter_model_forecasts(
             calls,
             question_set,
-            active_forecast_variants(binary.name, binary.forecasters.forecast_variants),
+            active_forecast_variants(binary.forecasters.forecast_variants),
             dates.get_date_today_as_iso(),
             DATASET_SOURCE_NAMES,
             MARKET_SOURCE_NAMES,

@@ -4,7 +4,6 @@ The question set due 2026-05-10 holds two fred series and three metaculus market
 forecast on that night. The model answers from a script by question; the extraction model too.
 """
 
-import dataclasses
 import json
 import logging
 import re
@@ -19,7 +18,6 @@ from core.protocols import Deps
 from core.run_mode import RunMode
 from core.stage import Task
 from core.types import SourceType
-from pipeline.forecasting import ForecastingBenchmark
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -98,7 +96,6 @@ def run(monkeypatch):
 
     def _run(
         questions: list[dict] = QUESTIONS,
-        benchmark: ForecastingBenchmark = binary,
         night: date = NIGHT,
         **llm_options: Any,
     ) -> tuple[Deps, Callable[[], None]]:
@@ -120,8 +117,8 @@ def run(monkeypatch):
             ),
             source_types=SOURCE_TYPES,
         )
-        task = Task(night=night, stage="binary.run_llm_forecasts", unit=benchmark, key="fake")
-        return deps, lambda: benchmark.run_llm_forecasts(task, deps)
+        task = Task(night=night, stage="binary.run_llm_forecasts", unit=binary, key="fake")
+        return deps, lambda: binary.run_llm_forecasts(task, deps)
 
     return _run
 
@@ -307,22 +304,6 @@ def test_a_question_set_not_published_on_the_night_fails_the_run(run):
     deps, step = run(night=date(2026, 5, 12))
 
     with pytest.raises(FileNotFoundError, match="2026-05-12-llm.json"):
-        step()
-
-    assert deps.llm.prepared == 0
-
-
-def test_a_variant_listed_twice_fails_before_the_set_is_read(run):
-    forecasters = dataclasses.replace(
-        binary.forecasters,
-        forecast_variants=["zero-shot-with-freeze-values", "zero-shot-with-freeze-values"],
-    )
-    benchmark = dataclasses.replace(binary, forecasters=forecasters)
-    deps, step = run(benchmark=benchmark)
-    # With no set to read, a step that read it first would fail with `FileNotFoundError`.
-    deps.datasets_repository.question_set_files.clear()
-
-    with pytest.raises(ValueError, match="lists a variant twice"):
         step()
 
     assert deps.llm.prepared == 0
