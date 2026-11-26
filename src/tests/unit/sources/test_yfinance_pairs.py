@@ -392,7 +392,9 @@ class TestResolvePairs:
             ]
         )
         dfq = make_question_df([{"id": i} for i in dfr["id"].unique()])
-        result, _ = yfinance_source.resolve(df, dfq, dfr, forecast_due_date=date(2026, 1, 1))
+        result, _ = yfinance_source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2026, 1, 1), night=date(2026, 2, 1)
+        )
         return result
 
     def test_x_outperforms_y_resolves_yes(self, yfinance_source):

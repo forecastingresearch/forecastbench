@@ -72,6 +72,7 @@ class TestNullificationOrderIndependence:
             sources={"polymarket": SOURCES["polymarket"]},
             forecast_due_date=date(2025, 1, 1),
             dataset_sources=DATASET_SOURCE_NAMES,
+            night=date(2025, 2, 1),
         )
         return resolved
 

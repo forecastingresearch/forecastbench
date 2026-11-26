@@ -324,10 +324,8 @@ class TestGetMarketResolutionDate:
 class TestMarketResolve:
     """Integration-style tests for market resolution. Tests input→output only."""
 
-    def test_single_unresolved_question(self, market_source, freeze_today):
-        """Unresolved question resolves to yesterday's market value."""
-        freeze_today(date(2025, 1, 15))
-
+    def test_single_unresolved_question(self, market_source):
+        """Unresolved question resolves to its value on the day before the night."""
         df = make_forecast_df(
             [
                 {
@@ -346,15 +344,13 @@ class TestMarketResolve:
             ]
         )
 
-        result, warnings = market_source._resolve(df, dfq, dfr)
+        result, warnings = market_source._resolve(df, dfq, dfr, night=date(2025, 1, 15))
         result_source = result[result["source"] == "metaculus"]
         assert len(result_source) == 1
         assert result_source.iloc[0]["resolved_to"] == 0.7
 
-    def test_resolved_question_binary_value(self, market_source, freeze_today):
+    def test_resolved_question_binary_value(self, market_source):
         """Resolved question with binary value uses that value."""
-        freeze_today(date(2025, 1, 15))
-
         df = make_forecast_df(
             [
                 {
@@ -383,14 +379,12 @@ class TestMarketResolve:
             ]
         )
 
-        result, warnings = market_source._resolve(df, dfq, dfr)
+        result, warnings = market_source._resolve(df, dfq, dfr, night=date(2025, 1, 15))
         result_source = result[result["source"] == "metaculus"]
         assert result_source.iloc[0]["resolved_to"] == 1
 
-    def test_resolved_non_binary_value_generates_warning(self, market_source, freeze_today):
+    def test_resolved_non_binary_value_generates_warning(self, market_source):
         """Resolved question with non-binary value → NaN + warning."""
-        freeze_today(date(2025, 1, 15))
-
         df = make_forecast_df(
             [
                 {
@@ -419,15 +413,13 @@ class TestMarketResolve:
             ]
         )
 
-        result, warnings = market_source._resolve(df, dfq, dfr)
+        result, warnings = market_source._resolve(df, dfq, dfr, night=date(2025, 1, 15))
         result_source = result[result["source"] == "metaculus"]
         assert pd.isna(result_source.iloc[0]["resolved_to"])
         assert len(warnings) > 0
 
-    def test_resolved_before_forecast_due_date_nullifies(self, market_source, freeze_today):
+    def test_resolved_before_forecast_due_date_nullifies(self, market_source):
         """Market resolved before forecast_due_date → resolved_to = NaN."""
-        freeze_today(date(2025, 1, 15))
-
         df = make_forecast_df(
             [
                 {
@@ -456,14 +448,12 @@ class TestMarketResolve:
             ]
         )
 
-        result, warnings = market_source._resolve(df, dfq, dfr)
+        result, warnings = market_source._resolve(df, dfq, dfr, night=date(2025, 1, 15))
         result_source = result[result["source"] == "metaculus"]
         assert pd.isna(result_source.iloc[0]["resolved_to"])
 
-    def test_combo_question_resolves(self, market_source, freeze_today):
+    def test_combo_question_resolves(self, market_source):
         """Combo question product of direction-adjusted sub-question values."""
-        freeze_today(date(2025, 1, 15))
-
         df = make_forecast_df(
             [
                 {
@@ -497,16 +487,14 @@ class TestMarketResolve:
             ]
         )
 
-        result, warnings = market_source._resolve(df, dfq, dfr)
+        result, warnings = market_source._resolve(df, dfq, dfr, night=date(2025, 1, 15))
         combo_row = result[result["id"].apply(lambda x: isinstance(x, tuple))]
         assert len(combo_row) == 1
         # Both dir=1, so resolved_to = 0.8 * 0.6 = 0.48
         assert abs(combo_row.iloc[0]["resolved_to"] - 0.48) < 1e-9
 
-    def test_missing_id_in_dfr_raises(self, market_source, freeze_today):
+    def test_missing_id_in_dfr_raises(self, market_source):
         """Missing resolution data for a question raises ValueError."""
-        freeze_today(date(2025, 1, 15))
-
         df = make_forecast_df(
             [
                 {
@@ -521,4 +509,4 @@ class TestMarketResolve:
         dfr = make_resolution_df([{"id": "q_other", "date": "2025-01-14", "value": 0.5}])
 
         with pytest.raises(ValueError, match="Missing resolution values"):
-            market_source._resolve(df, dfq, dfr)
+            market_source._resolve(df, dfq, dfr, night=date(2025, 1, 15))

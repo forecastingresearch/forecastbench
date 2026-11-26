@@ -32,6 +32,8 @@ class MarketSource(BaseSource):
         df: DataFrame[ResolveReadyFrame],
         dfq: DataFrame[QuestionFrame],
         dfr: DataFrame[ResolutionFrame],
+        *,
+        night: date,
     ) -> tuple[DataFrame[ResolveReadyFrame], list[str]]:
         """Resolve market-based questions using market prices and resolution status."""
         logger.info(f"Resolving Market `{self.name}`.")
@@ -47,8 +49,8 @@ class MarketSource(BaseSource):
         df_standard = df[~combo_mask].copy()
         df_combo = df[combo_mask].copy()
 
-        # Resolve to yesterday's market value
-        yesterday = dates.get_date_today() - timedelta(days=1)
+        # An open market resolves to its value on the day before the night
+        yesterday = night - timedelta(days=1)
         df_standard["yesterday"] = pd.to_datetime(yesterday)
         df_standard = pd.merge(
             df_standard,

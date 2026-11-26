@@ -582,6 +582,8 @@ class YfinanceSource(DatasetSource):
         df: DataFrame[ResolveReadyFrame],
         dfq: DataFrame[QuestionFrame],
         dfr: DataFrame[ResolutionFrame],
+        *,
+        night: date,
     ) -> tuple[DataFrame[ResolveReadyFrame], list[str]]:
         """Resolve pair questions as dataset questions on a synthesized price-ratio series.
 
@@ -595,7 +597,7 @@ class YfinanceSource(DatasetSource):
         if pair_ids:
             ratio_frames = [self._pair_ratio_series(dfr, pair_id) for pair_id in sorted(pair_ids)]
             dfr = pd.concat([dfr, *ratio_frames], ignore_index=True)
-        return super()._resolve(df, dfq, dfr)
+        return super()._resolve(df, dfq, dfr, night=night)
 
     @staticmethod
     def _get_sp500_tickers() -> list[str]:

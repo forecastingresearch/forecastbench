@@ -2,18 +2,19 @@
 
 The round is due 2025-01-01. Its LLM question set has two metaculus markets, one resolved, a third
 that resolved to 0.5, a combination of the first two, and two fred series; its human set one of
-each. The market sources read the clock, which is frozen on the night.
+each.
 """
 
 import dataclasses
 import json
 import logging
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 import pytest
 
 from benchmarks.binary import binary
+from core import dates
 from core.protocols import Deps
 from core.stage import Task
 from core.types import Output, SourceQuestionBank, SourceType
@@ -145,9 +146,8 @@ HUMAN = forecast_file(
 
 
 @pytest.fixture()
-def round_deps(freeze_today):
+def round_deps():
     """Return the `Deps` of the round: its files, a file that cannot be read and another round."""
-    freeze_today(NIGHT)
     storage = FakeBenchmarkStorage()
     storage.question_bank = question_bank()
     storage.forecast_files = {
@@ -411,6 +411,32 @@ def test_resolve_forecasts_resolves_only_the_dates_before_the_night(round_deps):
     assert set(fred["resolution_date"]) == {pd.Timestamp("2025-01-08")}
 
 
+def test_resolve_forecasts_on_a_past_night_resolves_open_markets_as_of_that_night(
+    round_deps, freeze_today
+):
+    """A rerun resolves an open market to its value on the day before the night, not the clock's."""
+    freeze_today(NIGHT + timedelta(days=30))
+
+    resolve(round_deps)
+
+    rows = processed_rows(round_deps, "B.external.json")
+    assert rows[("m1", (), "2025-01-31")]["resolved_to"] == 0.7
+    assert rows[("m1", (), "2025-01-31")]["resolved"] is False
+    assert not [key for key in rows if key[2] >= NIGHT.isoformat()]
+
+
+def test_resolve_forecasts_on_the_clock_s_night_resolves_open_markets_to_the_clock_s_yesterday(
+    round_deps, freeze_today
+):
+    """The orchestrator names the night from the clock's UTC date when `NIGHT` is unset."""
+    freeze_today(NIGHT)
+
+    resolve(round_deps, night=dates.get_date_today())
+
+    rows = processed_rows(round_deps, "B.external.json")
+    assert rows[("m1", (), dates.get_date_yesterday().isoformat())]["resolved_to"] == 0.7
+
+
 def test_resolve_forecasts_fails_when_a_question_set_cannot_be_resolved(round_deps):
     del round_deps.benchmark_storage.question_bank["fred"]
 
@@ -447,9 +473,8 @@ def test_resolve_forecasts_fails_on_a_forecastbench_llm_run_it_does_not_know(rou
     ]
 
 
-def test_resolve_forecasts_logs_the_sources_of_each_type_in_name_order(freeze_today, caplog):
+def test_resolve_forecasts_logs_the_sources_of_each_type_in_name_order(caplog):
     """The breakdown lists the sources as the job always did, whatever the catalog's order."""
-    freeze_today(NIGHT)
     questions = [
         {"id": "k1", "source": "kalshi", "resolution_dates": "N/A"},
         {"id": "m1", "source": "metaculus", "resolution_dates": "N/A"},

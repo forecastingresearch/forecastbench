@@ -21,8 +21,8 @@ MARKET_SOURCES = {name: SOURCES[name] for name in MARKET_SOURCE_NAMES}
 # explode (a market-only set would have none); it is filtered out before resolving.
 _DATE_DRIVER = {"id": "dd", "source": "fred", "resolution_dates": ["2025-01-31"]}
 _FORECAST_DUE = date(2025, 1, 1)
-# The tests freeze the clock on this day; the market sources resolve to the day before.
-_TODAY = date(2025, 2, 1)
+# The night resolved for; the market sources resolve open markets to the day before.
+_NIGHT = date(2025, 2, 1)
 
 
 def _exploded(name, ids):
@@ -30,7 +30,7 @@ def _exploded(name, ids):
     rows = [{"id": qid, "source": name, "resolution_dates": "N/A"} for qid in ids]
     rows.append(_DATE_DRIVER)
     exploded = explode_question_set(
-        make_question_set_df(rows), "2025-01-01", MARKET_SOURCE_NAMES, _TODAY
+        make_question_set_df(rows), "2025-01-01", MARKET_SOURCE_NAMES, _NIGHT
     )
     return exploded[exploded["source"] == name].copy()
 
@@ -39,8 +39,7 @@ def _exploded(name, ids):
 class TestResolveFailFast:
     """The resolve path fails loudly on missing data instead of fabricating resolutions."""
 
-    def test_missing_resolution_for_id_raises(self, name, freeze_today):
-        freeze_today(date(2025, 2, 1))
+    def test_missing_resolution_for_id_raises(self, name):
         dfq = make_question_df([{"id": "q1", "source": name}])
         # Non-empty, so the empty-bank guard passes, but without q1.
         dfr = make_resolution_df([{"id": "other", "date": "2025-01-31", "value": 0.5}])
@@ -52,10 +51,10 @@ class TestResolveFailFast:
                 sources={name: MARKET_SOURCES[name]},
                 forecast_due_date=_FORECAST_DUE,
                 dataset_sources=DATASET_SOURCE_NAMES,
+                night=_NIGHT,
             )
 
-    def test_unknown_source_raises(self, name, freeze_today):
-        freeze_today(date(2025, 2, 1))
+    def test_unknown_source_raises(self, name):
         with pytest.raises(ValueError, match="not able to resolve"):
             resolve_all(
                 _exploded(name, ["q1"]),
@@ -63,13 +62,13 @@ class TestResolveFailFast:
                 sources={},
                 forecast_due_date=_FORECAST_DUE,
                 dataset_sources=DATASET_SOURCE_NAMES,
+                night=_NIGHT,
             )
 
 
 @pytest.mark.parametrize("name", sorted(MARKET_SOURCES))
-def test_nullified_id_is_dropped(name, freeze_today):
+def test_nullified_id_is_dropped(name):
     """A nullified question resolves to NaN and is dropped; a normal sibling still resolves."""
-    freeze_today(date(2025, 2, 1))  # yesterday == 2025-01-31, matching the resolution date
     nullified = sorted(MARKET_SOURCES[name].get_nullified_ids(as_of=_FORECAST_DUE))
     if not nullified:
         pytest.skip(f"{name} has no nullified ids as of {_FORECAST_DUE}")
@@ -86,6 +85,7 @@ def test_nullified_id_is_dropped(name, freeze_today):
         sources={name: MARKET_SOURCES[name]},
         forecast_due_date=_FORECAST_DUE,
         dataset_sources=DATASET_SOURCE_NAMES,
+        night=_NIGHT,
     )
 
     # Exactly the sibling survives: an empty frame would pass the two membership checks alone.
@@ -94,9 +94,8 @@ def test_nullified_id_is_dropped(name, freeze_today):
 
 
 @pytest.mark.parametrize("name", sorted(MARKET_SOURCES))
-def test_resolved_output_value_and_date_invariants(name, freeze_today):
+def test_resolved_output_value_and_date_invariants(name):
     """Resolved values are probabilities in [0, 1] and never dated before the forecast due date."""
-    freeze_today(date(2025, 2, 1))
     dfq = make_question_df([{"id": "q1", "source": name}])
     dfr = make_resolution_df([{"id": "q1", "date": "2025-01-31", "value": 0.6}])
     bank = {name: SourceQuestionBank(dfq=dfq, dfr=dfr)}
@@ -107,6 +106,7 @@ def test_resolved_output_value_and_date_invariants(name, freeze_today):
         sources={name: MARKET_SOURCES[name]},
         forecast_due_date=_FORECAST_DUE,
         dataset_sources=DATASET_SOURCE_NAMES,
+        night=_NIGHT,
     )
 
     assert resolved["id"].tolist() == ["q1"]  # never vacuous over an empty frame

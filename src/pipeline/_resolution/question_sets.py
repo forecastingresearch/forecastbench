@@ -42,7 +42,8 @@ def resolve_llm_question_set(
       name (str): The benchmark's name
       forecast_due_date (str): The round's forecast due date, `YYYY-MM-DD`
       question_bank (QuestionBank): Every source's questions and resolution values
-      today (date): Only the resolution dates before it are resolved
+      today (date): The night: only the resolution dates before it are resolved, and an open
+        market resolves to its value on the day before it
       deps (Deps): The datasets repository the set is read from, the sources and the notifier
       market_sources (list[str]): The names of the market sources
       dataset_sources (list[str]): The names of the dataset sources
@@ -68,6 +69,7 @@ def resolve_llm_question_set(
         sources=deps.sources,
         forecast_due_date=forecast_due_date_date,
         dataset_sources=dataset_sources,
+        night=today,
     )
 
     for message in warnings_for_slack:

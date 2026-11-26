@@ -20,6 +20,8 @@ def resolve_all(
     sources: Mapping[str, Source],
     forecast_due_date: date,
     dataset_sources: list[str],
+    *,
+    night: date,
 ) -> tuple[DataFrame[ResolveReadyFrame], list[str]]:
     """Resolve all questions in the exploded question set.
 
@@ -29,6 +31,8 @@ def resolve_all(
         sources: {source_name: Source}.
         forecast_due_date: Forecast due date used for nullification gating.
         dataset_sources: The names of the dataset sources, whose unresolved rows are dropped.
+        night: The night the resolution runs for; an open market resolves to its value on the day
+            before it.
 
     Returns:
         (resolved_df, warnings_for_slack)
@@ -72,6 +76,7 @@ def resolve_all(
             dfq,
             dfr,
             forecast_due_date=forecast_due_date,
+            night=night,
         )
         parts.append(df_source)
         warnings_for_slack.extend(source_warnings)

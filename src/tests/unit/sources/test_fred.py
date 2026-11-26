@@ -80,7 +80,9 @@ class TestFredSourceNullification:
             ]
         )
 
-        result, _ = source.resolve(df, dfq, dfr, forecast_due_date=date(2025, 10, 31))
+        result, _ = source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2025, 10, 31), night=date(2026, 2, 1)
+        )
 
         row = result[result["id"] == "CURRCIR"].iloc[0]
         assert row["resolved_to"] == 1.0
@@ -101,7 +103,9 @@ class TestFredSourceNullification:
         dfq = make_question_df([{"id": "CURRCIR"}])
         dfr = make_resolution_df([{"id": "CURRCIR", "date": "2025-10-31", "value": 100.0}])
 
-        result, _ = source.resolve(df, dfq, dfr, forecast_due_date=date(2025, 11, 1))
+        result, _ = source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2025, 11, 1), night=date(2026, 2, 1)
+        )
 
         row = result[result["id"] == "CURRCIR"].iloc[0]
         assert pd.isna(row["resolved_to"])
@@ -131,7 +135,9 @@ class TestFredSourceNullification:
             ]
         )
 
-        result, _ = source.resolve(df, dfq, dfr, forecast_due_date=date(2025, 10, 15))
+        result, _ = source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2025, 10, 15), night=date(2026, 2, 1)
+        )
 
         row = result[result["id"] == "CURRCIR"].iloc[0]
         assert pd.isna(row["resolved_to"])

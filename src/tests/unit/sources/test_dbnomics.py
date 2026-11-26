@@ -313,7 +313,7 @@ class TestUpdate:
             history = history.copy()
             history["date"] = pd.to_datetime(history["date"])
             resolved, _ = dbnomics_source.resolve(
-                forecast.copy(), dfq, history, forecast_due_date=date(2026, 1, 2)
+                forecast.copy(), dfq, history, forecast_due_date=date(2026, 1, 2), night=today
             )
             if stale:
                 assert pd.isna(resolved.iloc[0]["resolved_to"])

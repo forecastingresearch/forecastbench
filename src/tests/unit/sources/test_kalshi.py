@@ -1934,10 +1934,8 @@ def test_invalid_resolution_window_alert_failure_does_not_abort():
 class TestKalshiEndToEnd:
     """Question set -> explode -> resolve_all -> dummy forecasts -> impute."""
 
-    def test_resolution_passes(self, freeze_today):
+    def test_resolution_passes(self):
         """A Kalshi question set resolves and dummy forecasts flow through imputation."""
-        freeze_today(date(2025, 2, 1))
-
         # Build a question set: 2 standard + 1 combo Kalshi question, plus a data
         # question to seed the shared resolution date.
         question_set_df = make_question_set_df(
@@ -1955,7 +1953,7 @@ class TestKalshiEndToEnd:
         exploded = exploded[exploded["source"] == "kalshi"].copy()
         assert len(exploded) > 0
 
-        # Question bank: market resolves to yesterday's (Jan 31) value.
+        # Question bank: market resolves to its value on the day before the night (Jan 31).
         dfq = make_question_df([{"id": "m1", "resolved": False}, {"id": "m2", "resolved": False}])
         dfr = make_resolution_df(
             [
@@ -1975,6 +1973,7 @@ class TestKalshiEndToEnd:
             sources={"kalshi": SOURCES["kalshi"]},
             forecast_due_date=date(2025, 1, 1),
             dataset_sources=DATASET_SOURCE_NAMES,
+            night=date(2025, 2, 1),
         )
         assert len(resolved) > 0
         assert resolved["resolved_to"].notna().all()

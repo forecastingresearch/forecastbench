@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 from calendar import WEDNESDAY
+from datetime import date
 from enum import Enum
 from typing import Any, ClassVar
 
@@ -548,7 +549,9 @@ class AcledSource(DatasetSource):
     # Private: resolution
     # ------------------------------------------------------------------
 
-    def _resolve(self, df: pd.DataFrame, dfq: pd.DataFrame, dfr: pd.DataFrame) -> pd.DataFrame:
+    def _resolve(
+        self, df: pd.DataFrame, dfq: pd.DataFrame, dfr: pd.DataFrame, *, night: date
+    ) -> pd.DataFrame:
         """Resolve ACLED questions row by row."""
         logger.info("Resolving ACLED questions.")
         max_date = dfr["event_date"].max()

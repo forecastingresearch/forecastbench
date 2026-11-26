@@ -40,8 +40,12 @@ class Source(Protocol):
         dfr: pd.DataFrame,
         *,
         forecast_due_date: date,
+        night: date,
     ) -> tuple[DataFrame[ResolveReadyFrame], list[str]]:
-        """Resolve this source's rows of df. Returns the resolved rows and warnings for a person."""
+        """Resolve this source's rows of df. Returns the resolved rows and warnings for a person.
+
+        An open market resolves to its value on the day before the night.
+        """
 
     def get_nullified_ids(self) -> set[str]:
         """Return the ids of the source's nullified questions, which are never sampled."""

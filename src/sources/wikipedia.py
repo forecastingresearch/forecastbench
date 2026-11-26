@@ -7,7 +7,7 @@ import json
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from enum import Enum
 from io import BytesIO
@@ -19,7 +19,7 @@ import pandas as pd
 import pandera.pandas as pa
 from pandera.typing import DataFrame
 
-from core import constants, dates
+from core import constants
 from core.types import QuestionFrame, UpdateResult, WikipediaFetchResult
 
 from ._dataset import DatasetSource
@@ -582,7 +582,7 @@ class WikipediaSource(DatasetSource):
             )
             all_dates = all_dates[(all_dates <= max_cutoff) & (all_dates >= df["date"].min())]
             drop_out_dates = []
-            for drop_out_date in [date for date in all_dates if date not in df["date"].unique()]:
+            for drop_out_date in [d for d in all_dates if d not in df["date"].unique()]:
                 drop_out_dates.append(
                     {
                         "id": wid,
@@ -791,13 +791,15 @@ class WikipediaSource(DatasetSource):
     # Resolve
     # ------------------------------------------------------------------
 
-    def _resolve(self, df: pd.DataFrame, dfq: pd.DataFrame, dfr: pd.DataFrame) -> pd.DataFrame:
+    def _resolve(
+        self, df: pd.DataFrame, dfq: pd.DataFrame, dfr: pd.DataFrame, *, night: date
+    ) -> pd.DataFrame:
         """Resolve Wikipedia questions row by row."""
         logger.info("Resolving Wikipedia questions.")
 
-        dfr = self._ffill_dfr(dfr)
+        dfr = self._ffill_dfr(dfr, night)
 
-        yesterday = pd.Timestamp(dates.get_date_yesterday())
+        yesterday = pd.Timestamp(night - timedelta(days=1))
         mask = df["resolution_date"] <= yesterday
         for index, row in df[mask].iterrows():
             forecast_due_date = row["forecast_due_date"].date()
@@ -886,12 +888,11 @@ class WikipediaSource(DatasetSource):
             raise ValueError("Invalid QuestionType")
 
     @staticmethod
-    def _ffill_dfr(dfr):
-        """Forward-fill resolution values to yesterday for all IDs."""
+    def _ffill_dfr(dfr, night):
+        """Forward-fill resolution values to the day before the night for all IDs."""
         dfr = dfr.sort_values(by=["id", "date"])
         dfr = dfr.drop_duplicates(subset=["id", "date"])
-        yesterday = dates.get_date_yesterday()
-        yesterday = pd.Timestamp(yesterday)
+        yesterday = pd.Timestamp(night - timedelta(days=1))
         chunks = []
         for unique_id in dfr["id"].unique():
             temp_df = (

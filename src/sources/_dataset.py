@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
 from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
@@ -30,6 +31,8 @@ class DatasetSource(BaseSource):
         df: DataFrame[ResolveReadyFrame],
         dfq: DataFrame[QuestionFrame],
         dfr: DataFrame[ResolutionFrame],
+        *,
+        night: date,
     ) -> tuple[DataFrame[ResolveReadyFrame], list[str]]:
         """Resolve data-based questions via binary comparison of resolution vs due-date values."""
         logger.info(f"Resolving {self.name}.")

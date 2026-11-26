@@ -443,6 +443,7 @@ def test_flight_requests_resolve_on_departure_dates(
         bank,
         make_resolution_df(history.to_dict("records")),
         forecast_due_date=date(2026, 12, 31),
+        night=date.fromisoformat(collected),
     )
     if expected_values[0] == "N/A":
         assert pd.isna(result.iloc[0]["market_value_on_due_date"])
@@ -564,6 +565,7 @@ def test_later_fetch_recovers_departed_flights_on_original_dates(
         second.dfq,
         make_resolution_df(history.to_dict("records")),
         forecast_due_date=date(2026, 9, 15),
+        night=date(2026, 9, 17),
     )
     assert bool(result.iloc[0]["resolved"]) == departed
     if not departed:
@@ -679,7 +681,7 @@ def test_nonfinite_history_cannot_resolve_a_flight(source, invalid):
         ]
     )
     resolved, _ = source.resolve(
-        forecast, empty_bank(), history, forecast_due_date=date(2026, 9, 1)
+        forecast, empty_bank(), history, forecast_due_date=date(2026, 9, 1), night=date(2026, 10, 1)
     )
     assert not resolved.iloc[0]["resolved"]
 
@@ -714,7 +716,13 @@ def test_saved_signed_flight_delays_resolve_as_lateness(source, baseline, target
         ]
     )
     original = history.copy(deep=True)
-    result, _ = source.resolve(forecast, empty_bank(), history, forecast_due_date=date(2026, 9, 14))
+    result, _ = source.resolve(
+        forecast,
+        empty_bank(),
+        history,
+        forecast_due_date=date(2026, 9, 14),
+        night=date(2026, 10, 1),
+    )
     result = result.set_index("id")
     flight = result.loc[flight_id]
     assert bool(flight["resolved"]) == (expected is not None)
@@ -774,7 +782,9 @@ def test_flight_resolution_uses_the_14_day_median_ending_on_the_due_date(
         ]
     )
     original = history.copy(deep=True)
-    result, _ = source.resolve(forecast, empty_bank(), history, forecast_due_date=date(2026, 9, 1))
+    result, _ = source.resolve(
+        forecast, empty_bank(), history, forecast_due_date=date(2026, 9, 1), night=date(2026, 10, 1)
+    )
     row = result.iloc[0]
     assert bool(row["resolved"]) == (expected is not None)
     if expected is None:
@@ -813,7 +823,9 @@ def test_flight_baseline_is_shared_across_horizons_and_used_in_negated_conjuncti
             {"id": other, "date": "2026-09-15", "value": 1},
         ]
     )
-    result, _ = source.resolve(forecast, empty_bank(), history, forecast_due_date=date(2026, 8, 1))
+    result, _ = source.resolve(
+        forecast, empty_bank(), history, forecast_due_date=date(2026, 8, 1), night=date(2026, 10, 1)
+    )
     # Baseline is the median of 2 and 4, so 3 resolves No and 4 resolves Yes at both horizons.
     for day, expected in (("2026-09-01", 0), ("2026-09-15", 1)):
         rows = result[result["resolution_date"] == pd.Timestamp(day)]
@@ -1298,7 +1310,9 @@ def test_amazon_seller_lifecycle_keeps_legacy_prices_separate(
     history = make_resolution_df(
         pd.concat(histories.values(), ignore_index=True).to_dict("records")
     )
-    resolved, _ = source.resolve(forecast, bank, history, forecast_due_date=date(2026, 9, 1))
+    resolved, _ = source.resolve(
+        forecast, bank, history, forecast_due_date=date(2026, 9, 1), night=day
+    )
     row = resolved.iloc[0]
     assert row["market_value_on_due_date"] == 12
     if expected is None:
@@ -1415,6 +1429,7 @@ def test_walmart_seller_verified_history_excludes_legacy_prices(source, monkeypa
         updated.dfq,
         make_resolution_df(pd.concat([legacy, history]).to_dict("records")),
         forecast_due_date=date(2026, 9, 9),
+        night=date(2026, 10, 1),
     )
     assert not resolved.iloc[0]["resolved"]
     assert pd.isna(resolved.iloc[0]["market_value_on_due_date"])
@@ -1536,7 +1551,9 @@ def test_resolution_uses_next_snapshot_but_never_another_flight(source, name, ex
         ]
     )
     original = history.copy(deep=True)
-    result, _ = source.resolve(forecast, empty_bank(), history, forecast_due_date=date(2026, 1, 1))
+    result, _ = source.resolve(
+        forecast, empty_bank(), history, forecast_due_date=date(2026, 1, 1), night=date(2026, 10, 1)
+    )
     pd.testing.assert_frame_equal(history, original)
     row = result.iloc[0]
     if expected is None:
@@ -1681,6 +1698,7 @@ def test_stale_fetch_cannot_undo_saved_corrections(source, monkeypatch, tmp_path
         second.dfq,
         make_resolution_df(second.resolution_files[id].to_dict("records")),
         forecast_due_date=date(2026, 9, 13),
+        night=date(2026, 10, 1),
     )
     assert result.iloc[0]["resolved_to"] == 0
     # A failed newer request cannot hide a successful intervening correction.
@@ -1731,6 +1749,7 @@ def test_sampling_expires_without_losing_resolution_history(
         updated.dfq,
         make_resolution_df(updated.resolution_files[id].to_dict("records")),
         forecast_due_date=pd.Timestamp(previous).date(),
+        night=date(2026, 10, 1),
     )
     assert result.iloc[0]["resolved_to"] == 1
 
@@ -1781,7 +1800,9 @@ def test_snapshot_gaps_resolve_only_from_nearby_distinct_snapshots(
     history = make_resolution_df(
         [{"id": id, "date": day, "value": value} for day, value in snapshots]
     )
-    result, _ = source.resolve(forecast, empty_bank(), history, forecast_due_date=date(2026, 1, 1))
+    result, _ = source.resolve(
+        forecast, empty_bank(), history, forecast_due_date=date(2026, 1, 1), night=date(2026, 10, 1)
+    )
     row = result.iloc[0]
     if expected is None:
         assert not row["resolved"]
@@ -1815,7 +1836,9 @@ def test_snapshot_baselines_are_valid_for_each_horizon(
             {"id": id, "date": "2026-01-31", "value": 150},
         ]
     )
-    result, _ = source.resolve(forecast, empty_bank(), history, forecast_due_date=date(2026, 1, 1))
+    result, _ = source.resolve(
+        forecast, empty_bank(), history, forecast_due_date=date(2026, 1, 1), night=date(2026, 10, 1)
+    )
     result = result.set_index("resolution_date")
     short = result.loc[pd.Timestamp("2026-01-08")]
     if baseline_date == "2026-01-08":

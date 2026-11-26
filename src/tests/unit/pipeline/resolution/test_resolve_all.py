@@ -20,7 +20,7 @@ class _MockSource:
         self._resolved_value = resolved_value
         self._warnings = warnings or []
 
-    def resolve(self, df, dfq, dfr, *, forecast_due_date):
+    def resolve(self, df, dfq, dfr, *, forecast_due_date, night):
         df["resolved_to"] = self._resolved_value
         df["resolved"] = True
         return df, self._warnings
@@ -40,6 +40,7 @@ class TestResolveAll:
                 sources={},
                 forecast_due_date=date(2025, 1, 1),
                 dataset_sources=DATASET_SOURCE_NAMES,
+                night=date(2025, 2, 1),
             )
 
     def test_missing_question_bank_raises(self):
@@ -52,6 +53,7 @@ class TestResolveAll:
                 sources=sources,
                 forecast_due_date=date(2025, 1, 1),
                 dataset_sources=DATASET_SOURCE_NAMES,
+                night=date(2025, 2, 1),
             )
 
     def test_empty_dfq_raises(self):
@@ -70,6 +72,7 @@ class TestResolveAll:
                 sources=sources,
                 forecast_due_date=date(2025, 1, 1),
                 dataset_sources=DATASET_SOURCE_NAMES,
+                night=date(2025, 2, 1),
             )
 
     def test_empty_dfr_raises(self):
@@ -83,6 +86,7 @@ class TestResolveAll:
                 sources=sources,
                 forecast_due_date=date(2025, 1, 1),
                 dataset_sources=DATASET_SOURCE_NAMES,
+                night=date(2025, 2, 1),
             )
 
     def test_successful_resolution(self):
@@ -110,6 +114,7 @@ class TestResolveAll:
             sources=sources,
             forecast_due_date=date(2025, 1, 1),
             dataset_sources=DATASET_SOURCE_NAMES,
+            night=date(2025, 2, 1),
         )
         assert len(result) == 1
         assert result.iloc[0]["resolved_to"] == 0.8
@@ -139,6 +144,7 @@ class TestResolveAll:
             sources=sources,
             forecast_due_date=date(2025, 1, 1),
             dataset_sources=DATASET_SOURCE_NAMES,
+            night=date(2025, 2, 1),
         )
         assert len(result) == 0  # NaN resolved_to rows are dropped
 
@@ -148,7 +154,7 @@ class TestResolveAll:
         class _DatasetMockSource:
             name = "fred"
 
-            def resolve(self, df, dfq, dfr, *, forecast_due_date):
+            def resolve(self, df, dfq, dfr, *, forecast_due_date, night):
                 # Leave rows unresolved (resolved=False)
                 return df, []
 
@@ -176,6 +182,7 @@ class TestResolveAll:
             sources=sources,
             forecast_due_date=date(2025, 1, 1),
             dataset_sources=DATASET_SOURCE_NAMES,
+            night=date(2025, 2, 1),
         )
         assert len(result) == 0
 
@@ -195,6 +202,7 @@ class TestResolveAll:
             sources=sources,
             forecast_due_date=date(2025, 1, 1),
             dataset_sources=DATASET_SOURCE_NAMES,
+            night=date(2025, 2, 1),
         )
         assert warnings == []
 
@@ -214,6 +222,7 @@ class TestResolveAll:
             sources=sources,
             forecast_due_date=date(2025, 1, 1),
             dataset_sources=DATASET_SOURCE_NAMES,
+            night=date(2025, 2, 1),
         )
         assert warnings == ["something went wrong"]
 
@@ -245,6 +254,7 @@ class TestResolveAll:
             sources=sources,
             forecast_due_date=date(2025, 1, 1),
             dataset_sources=DATASET_SOURCE_NAMES,
+            night=date(2025, 2, 1),
         )
         assert len(warnings) == 3
         assert "warn A" in warnings

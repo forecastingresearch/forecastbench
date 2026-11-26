@@ -136,11 +136,14 @@ class BaseSource(ABC):
         dfr: pd.DataFrame,
         *,
         forecast_due_date: date,
+        night: date,
     ) -> tuple[DataFrame[ResolveReadyFrame], list[str]]:
         """Resolve questions for this source.
 
         df must contain only rows for this source.
         forecast_due_date is used to determine which questions are nullified.
+        night is the night the resolution runs for: an open market resolves to its value on the
+        day before it.
         Nullified rows are removed before _resolve() so source-specific logic never sees them,
         then added back with resolved_to=NaN afterward.
 
@@ -170,7 +173,7 @@ class BaseSource(ABC):
                 return df_nullified, []
             return df, []
 
-        df, warnings_for_slack = self._resolve(df, dfq, dfr)
+        df, warnings_for_slack = self._resolve(df, dfq, dfr, night=night)
 
         if df_nullified is not None and not df_nullified.empty:
             df_nullified["resolved_to"] = np.nan
@@ -252,8 +255,12 @@ class BaseSource(ABC):
         df: DataFrame[ResolveReadyFrame],
         dfq: DataFrame[QuestionFrame],
         dfr: pd.DataFrame,
+        *,
+        night: date,
     ) -> tuple[DataFrame[ResolveReadyFrame], list[str]]:
         """Source-specific resolution logic. df contains only this source's non-nullified rows.
+
+        night is the night the resolution runs for, as `resolve` takes it.
 
         Returns:
             (resolved_df, warnings_for_slack)

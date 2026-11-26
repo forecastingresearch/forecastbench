@@ -2,7 +2,7 @@
 
 import logging
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import ClassVar
 from urllib.parse import quote, urlsplit
 
@@ -332,6 +332,8 @@ class SerpapiSource(DatasetSource):
         df: DataFrame[ResolveReadyFrame],
         dfq: DataFrame[QuestionFrame],
         dfr: DataFrame[ResolutionFrame],
+        *,
+        night: date,
     ) -> tuple[DataFrame[ResolveReadyFrame], list[str]]:
         """Apply snapshot fallback and compare flight delays with their due-date 14-day median."""
         # Select fallback values only for resolution; keep their actual dates in history.
@@ -355,7 +357,7 @@ class SerpapiSource(DatasetSource):
         dfr.loc[flights, "value"] = dfr.loc[flights, "value"].clip(lower=0)
         valid = dfr[dfr["value"].notna()].sort_values("date")
         valid_by_id = {id: history for id, history in valid.groupby("id")}
-        result, warnings = super()._resolve(df, dfq, dfr)
+        result, warnings = super()._resolve(df, dfq, dfr, night=night)
         combo = result["id"].apply(self._is_combo)
         for index, row in result[~combo].iterrows():
             name = row["id"].split("__", 1)[0]

@@ -1031,7 +1031,9 @@ class TestAcledResolveOrchestration:
             ]
         )
 
-        out, warnings = acled_source.resolve(df, dfq, dfr, forecast_due_date=date(2024, 11, 5))
+        out, warnings = acled_source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2024, 11, 5), night=date(2025, 6, 2)
+        )
 
         assert warnings == []
         assert len(out) == 1
@@ -1060,7 +1062,9 @@ class TestAcledResolveOrchestration:
             ]
         )
 
-        out, _ = acled_source.resolve(df, dfq, dfr, forecast_due_date=date(2024, 11, 5))
+        out, _ = acled_source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2024, 11, 5), night=date(2025, 6, 2)
+        )
 
         assert bool(out.iloc[0]["resolved"]) is True
         assert out.iloc[0]["resolved_to"] == 1.0
@@ -1086,7 +1090,9 @@ class TestAcledResolveOrchestration:
             ]
         )
 
-        out, _ = acled_source.resolve(df, dfq, dfr, forecast_due_date=date(2024, 12, 30))
+        out, _ = acled_source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2024, 12, 30), night=date(2025, 6, 2)
+        )
 
         assert bool(out.iloc[0]["resolved"]) is True
         assert out.iloc[0]["resolved_to"] == 0.0
@@ -1113,7 +1119,9 @@ class TestAcledResolveOrchestration:
                 }
             ]
         )
-        out_flip, _ = acled_source.resolve(df_flip, dfq, dfr, forecast_due_date=date(2024, 11, 5))
+        out_flip, _ = acled_source.resolve(
+            df_flip, dfq, dfr, forecast_due_date=date(2024, 11, 5), night=date(2025, 6, 2)
+        )
         assert bool(out_flip.iloc[0]["resolved"]) is True
         assert out_flip.iloc[0]["resolved_to"] == 0.0
 
@@ -1128,7 +1136,9 @@ class TestAcledResolveOrchestration:
                 }
             ]
         )
-        out_same, _ = acled_source.resolve(df_same, dfq, dfr, forecast_due_date=date(2024, 11, 5))
+        out_same, _ = acled_source.resolve(
+            df_same, dfq, dfr, forecast_due_date=date(2024, 11, 5), night=date(2025, 6, 2)
+        )
         assert out_same.iloc[0]["resolved_to"] == 1.0
 
     def test_resolution_date_beyond_data_stays_unresolved(self, acled_source):
@@ -1151,7 +1161,9 @@ class TestAcledResolveOrchestration:
             ]
         )
 
-        out, _ = acled_source.resolve(df, dfq, dfr, forecast_due_date=date(2024, 11, 5))
+        out, _ = acled_source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2024, 11, 5), night=date(2025, 6, 2)
+        )
 
         assert bool(out.iloc[0]["resolved"]) is False
         assert pd.isna(out.iloc[0]["resolved_to"])
@@ -1177,7 +1189,9 @@ class TestAcledResolveOrchestration:
             ]
         )
 
-        out, _ = acled_source.resolve(df, dfq, dfr, forecast_due_date=date(2024, 11, 5))
+        out, _ = acled_source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2024, 11, 5), night=date(2025, 6, 2)
+        )
 
         assert pd.isna(out.iloc[0]["resolved_to"])
         assert bool(out.iloc[0]["resolved"]) is True
@@ -1198,7 +1212,9 @@ class TestAcledResolveOrchestration:
             ]
         )
 
-        out, _ = acled_source.resolve(df, dfq, dfr, forecast_due_date=date(2024, 11, 5))
+        out, _ = acled_source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2024, 11, 5), night=date(2025, 6, 2)
+        )
 
         assert pd.isna(out.iloc[0]["resolved_to"])
         assert bool(out.iloc[0]["resolved"]) is True

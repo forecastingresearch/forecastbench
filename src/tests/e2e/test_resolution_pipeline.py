@@ -174,6 +174,7 @@ def test_full_pipeline(nullified, local_bucket, freeze_today):
         sources={name: SOURCES[name] for name in bank},
         forecast_due_date=_DUE,
         dataset_sources=DATASET_SOURCE_NAMES,
+        night=_TODAY,
     )
     # The nullified question is dropped; the real questions are present in every scenario.
     assert set(resolved["id"]) == {"polymarket1", "metaculus1", "fred1"}
@@ -267,6 +268,7 @@ def test_full_pipeline_is_deterministic(local_bucket, freeze_today):
         sources={name: SOURCES[name] for name in bank},
         forecast_due_date=_DUE,
         dataset_sources=DATASET_SOURCE_NAMES,
+        night=_TODAY,
     )
 
     def _leaderboard() -> pd.DataFrame:

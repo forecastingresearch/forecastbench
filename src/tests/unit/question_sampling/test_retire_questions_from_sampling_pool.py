@@ -140,7 +140,7 @@ class _Stub(BaseSource):
     nullified_questions = []
     _allow_missing_metadata = True
 
-    def _resolve(self, df, dfq, dfr):
+    def _resolve(self, df, dfq, dfr, *, night):
         raise NotImplementedError
 
     def fetch(self, **kwargs):
