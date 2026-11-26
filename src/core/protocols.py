@@ -122,17 +122,19 @@ class BenchmarkStorage(Protocol):
           question_set (QuestionSet): The question set
         """
 
-    def read_llm_question_set_file(self, name: str, due_date: date) -> bytes:
-        """Return the benchmark's LLM question set for a forecast due date, as stored.
-
-        The bytes are the file participants download, so publishing them changes nothing.
+    def read_question_set(self, name: str, due_date: date) -> QuestionSet:
+        """Return the benchmark's question set for one forecast due date, both audiences.
 
         Args:
           name (str): The benchmark's name
           due_date (date): The forecast due date of the question set
 
         Raises:
-          FileNotFoundError: The benchmark has no LLM question set for the due date.
+          FileNotFoundError: The benchmark has no LLM or no human set for the due date.
+          ValueError: A set's file is not UTF-8 JSON, holds no list of questions, or names another
+            due date or file.
+          pandera.errors.SchemaError: A set's questions do not fit `QuestionSetFrame`, an empty
+            list of questions among them.
         """
 
     def read_question_bank(self, night: date) -> QuestionBank:
@@ -364,15 +366,14 @@ class BenchmarkStorage(Protocol):
 class DatasetsRepository(Protocol):
     """The `forecastbench-datasets` repository, where a benchmark's releases are published."""
 
-    def write_question_set(self, name: str, due_date: date, content: bytes) -> None:
-        """Publish the benchmark's LLM question set for a due date, also as its latest set.
+    def write_question_set(self, question_set: QuestionSet) -> None:
+        """Publish a benchmark's LLM question set, also as its latest set.
 
-        One commit, pushed to the repository and to its mirrors.
+        The file is the one `QuestionSet.serialize` writes. One commit, pushed to the repository
+        and to its mirrors.
 
         Args:
-          name (str): The benchmark's name
-          due_date (date): The forecast due date of the question set
-          content (bytes): The question set file, published as given
+          question_set (QuestionSet): The question set
         """
 
     def write_release(self, files: Mapping[Output, Mapping[str, bytes]]) -> None:
@@ -384,27 +385,6 @@ class DatasetsRepository(Protocol):
         Args:
           files (Mapping[Output, Mapping[str, bytes]]): Each kind's files by name, published as
             given, in the order given
-        """
-
-    def read_question_set_json(self, name: str, question_set: str) -> dict:
-        """Return a published question set as its file holds it, the questions as published.
-
-        Args:
-          name (str): The benchmark's name
-          question_set (str): The question set file's name, such as `2026-10-25-llm.json`
-
-        Raises:
-          ValueError: The file holds no questions.
-        """
-
-    def read_question_set(self, name: str, question_set: str) -> pd.DataFrame:
-        """Return the questions of a published question set, one row per question.
-
-        A combination question's `id` is a tuple of its two ids.
-
-        Args:
-          name (str): The benchmark's name
-          question_set (str): The question set file's name, such as `2026-10-25-llm.json`
         """
 
 

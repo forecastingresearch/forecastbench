@@ -33,7 +33,7 @@ from core.types import (
     TaskStatus,
     UnreadableForecastFileError,
     is_retired_forecaster,
-    make_columns_hashable,
+    question_set_filename,
 )
 
 from ._baseline_forecasting import forecast_rows
@@ -165,7 +165,7 @@ class ForecastingBenchmark(Benchmark):
         )
 
     def publish_question_set(self, task: Task, deps: Deps) -> None:
-        """Publish the LLM question set due `task.night` to the datasets repository, as stored.
+        """Publish the LLM question set due `task.night` to the datasets repository.
 
         A no-op when `publication.published_outputs` leaves out question sets.
 
@@ -174,18 +174,24 @@ class ForecastingBenchmark(Benchmark):
           deps (Deps): The storage the set is read from and the repository it is published to
 
         Raises:
-          FileNotFoundError: No question set of the benchmark is due `task.night`.
+          FileNotFoundError: The benchmark has no LLM or no human set due `task.night`.
+          ValueError: A file of the set is not UTF-8 JSON, holds no list of questions, or names
+            another set.
+          pandera.errors.SchemaError: The set's questions do not fit `QuestionSetFrame`, an empty
+            list of questions among them.
         """
         if Output.QUESTION_SETS not in self.publication.published_outputs:
             return
-        content = deps.benchmark_storage.read_llm_question_set_file(self.name, task.night)
-        deps.datasets_repository.write_question_set(self.name, task.night, content)
+        deps.datasets_repository.write_question_set(
+            deps.benchmark_storage.read_question_set(self.name, task.night)
+        )
 
     def resolve_forecasts(self, task: Task, deps: Deps) -> None:
         """Resolve every forecast file of one round, and release the round's resolutions.
 
-        The round's LLM question set is resolved through each source's `resolve` when the first
-        file to resolve is reached, and its resolutions are released as the resolution set when
+        The question set a file forecasts is read from the benchmark's storage, both audiences at
+        once, when the first file on it is reached. Its LLM set is then resolved through each
+        source's `resolve`, and its resolutions are released as the resolution set when
         `publication.published_outputs` holds resolution sets. The human set takes its
         resolutions from the LLM set's when a file forecasts it. Each file is joined to the
         resolutions of the set it forecasts, its missing forecasts are imputed, and it is stored
@@ -202,12 +208,15 @@ class ForecastingBenchmark(Benchmark):
           task (Task): Its key is the round as its folder of forecast files is named, such as
             `2025-03-02`; the resolution dates before its night are resolved, and the bank must
             be current for it
-          deps (Deps): The storage, the datasets repository, the notifier, the forecaster
-            identities and the sources
+          deps (Deps): The storage, the notifier, the forecaster identities and the sources
 
         Raises:
-          QuestionSetNotResolvedError: A question set could not be resolved or released. The files
+          FileNotFoundError: A question set a file forecasts is missing from the storage. The files
             processed before it stay stored.
+          QuestionSetNotResolvedError: A question set could not be read, resolved or released. The
+            files processed before it stay stored.
+          pandera.errors.SchemaError: A question set's questions do not fit `QuestionSetFrame`, an
+            empty list of questions among them. The files processed before it stay stored.
           ValueError: A forecast file forecasts a dataset question twice on one date.
         """
         assert task.key is not None  # a round's task always carries its due date
@@ -228,6 +237,7 @@ class ForecastingBenchmark(Benchmark):
         question_bank = deps.benchmark_storage.read_question_bank(task.night)
         # The round as its folder is named, which need not be zero-padded.
         forecast_files = deps.benchmark_storage.read_forecast_file_names(self.name, task.key)
+        question_sets: dict[str, QuestionSet] = {}
         resolved_cache: dict[str, dict[str, pd.DataFrame]] = {}
         question_set_resolution_dates: dict[str, list[str]] = {}
 
@@ -265,9 +275,11 @@ class ForecastingBenchmark(Benchmark):
                     "Downloading LLM .json and resolving..."
                 )
                 try:
+                    question_sets[forecast_due_date] = deps.benchmark_storage.read_question_set(
+                        self.name, date.fromisoformat(forecast_due_date)
+                    )
                     llm_resolutions = resolve_llm_question_set(
-                        self.name,
-                        forecast_due_date,
+                        question_sets[forecast_due_date],
                         question_bank,
                         task.night,
                         deps,
@@ -292,10 +304,8 @@ class ForecastingBenchmark(Benchmark):
                 )
                 try:
                     resolved_cache[forecast_due_date]["human"] = resolve_human_question_set(
-                        self.name,
-                        forecast_due_date,
+                        question_sets[forecast_due_date],
                         resolved_cache[forecast_due_date]["llm"],
-                        deps,
                         market_sources,
                         dataset_sources,
                     )
@@ -305,8 +315,9 @@ class ForecastingBenchmark(Benchmark):
             question_resolutions = resolved_cache[forecast_due_date][human_llm_key].copy()
 
             if question_set_filename not in question_set_resolution_dates:
+                question_set = question_sets[forecast_due_date]
                 question_set_resolution_dates[question_set_filename] = get_resolution_dates(
-                    deps.datasets_repository.read_question_set(self.name, question_set_filename)
+                    question_set.human if human_llm_key == "human" else question_set.llm
                 )
 
             # A retired forecaster's file still resolves the round's sets, as any file does, so the
@@ -334,7 +345,7 @@ class ForecastingBenchmark(Benchmark):
     def run_llm_forecasts(self, task: Task, deps: Deps) -> None:
         """Forecast the LLM question set due the night with one model run.
 
-        The set is read from the datasets repository as published. A test run, any run whose
+        The set is read from the benchmark's storage. A test run, any run whose
         `TEST_OR_PROD` is not `PROD`, forecasts the set's first dataset and market questions only
         and names its files for the test mode. When every final forecast file of the run is
         stored already, nothing more is done. Otherwise the provider keys are set up, and for each
@@ -347,12 +358,15 @@ class ForecastingBenchmark(Benchmark):
         Args:
           task (Task): Its night is the due date of the set and the date the prompts give as
             today; its key is the model run `deps.llm` is bound to
-          deps (Deps): The storage the files go to, the repository the set is read from, the
-            clients bound to the task's model run and to the extraction model, and each source's
-            type
+          deps (Deps): The storage the set is read from and the files go to, the clients bound to
+            the task's model run and to the extraction model, and each source's type
 
         Raises:
-          ValueError: A question's source is neither a dataset nor a market source.
+          FileNotFoundError: The benchmark has no LLM or no human set due the night.
+          ValueError: A file of the set is not UTF-8 JSON, holds no list of questions or names
+            another set, or a question's source is neither a dataset nor a market source.
+          pandera.errors.SchemaError: The set's questions do not fit `QuestionSetFrame`, an empty
+            list of questions among them.
           RuntimeError: A variant has no dataset forecast or no market forecast.
         """
         # Only the worker's task of this step builds these.
@@ -369,10 +383,8 @@ class ForecastingBenchmark(Benchmark):
         ]
 
         logger.info(f"Loading LLM question set for forecast due date {forecast_due_date}.")
-        question_set = PublishedQuestionSet.from_question_set_json(
-            deps.datasets_repository.read_question_set_json(
-                self.name, f"{forecast_due_date}-llm.json"
-            )
+        question_set = PublishedQuestionSet.from_question_set(
+            deps.benchmark_storage.read_question_set(self.name, task.night)
         )
         logger.info(
             f"Loaded {len(question_set.questions)} questions from "
@@ -438,7 +450,7 @@ class ForecastingBenchmark(Benchmark):
     def run_baseline_forecasts(self, task: Task, deps: Deps) -> None:
         """Store one forecast file per dummy forecaster on the LLM question set due `task.night`.
 
-        The set is read from the datasets repository as published. Each of
+        The set is read from the benchmark's storage. Each of
         `forecasters.dummy_forecasters`, in order, forecasts every row of the set at once: one row
         per market question and one per resolution date of any other question, ordered by source
         and resolution date with the rows of the dataset sources last, in the order
@@ -447,12 +459,15 @@ class ForecastingBenchmark(Benchmark):
 
         Args:
           task (Task): Its night is the forecast due date of the set
-          deps (Deps): The repository the set is read from, the storage the files go to, and each
-            source's type
+          deps (Deps): The storage the set is read from and the files go to, and each source's
+            type
 
         Raises:
-          ValueError: The set read does not name itself `<night>-llm.json`, due the night; no file
-            is written.
+          FileNotFoundError: The benchmark has no LLM or no human set due the night.
+          ValueError: A file of the set is not UTF-8 JSON, holds no list of questions, or names
+            another set; no file is written.
+          pandera.errors.SchemaError: The set's questions do not fit `QuestionSetFrame`, an empty
+            list of questions among them; no file is written.
         """
         if not self.forecasters.dummy_forecasters:
             return
@@ -465,18 +480,11 @@ class ForecastingBenchmark(Benchmark):
             name for name, kind in deps.source_types.items() if kind is SourceType.MARKET
         ]
         forecast_due_date = task.night.isoformat()
-        question_set = f"{forecast_due_date}-llm.json"
+        question_set = question_set_filename(task.night, Audience.LLM)
 
         logger.info("Creating dummy forecasts.")
-        published = deps.datasets_repository.read_question_set_json(self.name, question_set)
-        declared = (published.get("question_set"), published.get("forecast_due_date"))
-        if declared != (question_set, forecast_due_date):
-            raise ValueError(
-                f"The step read {question_set}, which names itself {declared[0]}, due "
-                f"{declared[1]}; it forecasts {question_set}, due {forecast_due_date}."
-            )
         rows = forecast_rows(
-            make_columns_hashable(pd.DataFrame(published["questions"])),
+            deps.benchmark_storage.read_question_set(self.name, task.night).llm,
             market_sources,
             dataset_sources,
         )

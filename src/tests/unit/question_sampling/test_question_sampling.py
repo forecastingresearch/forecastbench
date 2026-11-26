@@ -167,7 +167,7 @@ def create(monkeypatch):
                 SOURCES,
             ),
         )
-        return storage.question_sets[("binary", FORECAST_DATETIME.date())]
+        return storage.read_question_set("binary", FORECAST_DATETIME.date())
 
     return _create
 

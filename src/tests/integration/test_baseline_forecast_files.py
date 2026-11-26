@@ -10,10 +10,10 @@ reads no question bank: the fixture seeds none. A Naive Forecaster file an earli
 stays in the bucket as it was. The digests are those the job's own driver wrote before the worker
 replaced it.
 
-What stands in for the outside world: the clock (`freeze_today`), the question set the step reads
-from the datasets repository on GitHub, served at its raw URL by an opener installed for
-`urllib.request.urlopen`, which records each file read, the buckets (`local_bucket`) and Slack,
-which records what the worker posts. `utils.gcp.storage.upload` is wrapped to record the order of
+What stands in for the outside world: the clock (`freeze_today`), the buckets (`local_bucket`),
+where the question set is seeded, an opener installed for `urllib.request.urlopen` that serves no
+file of the datasets repository on GitHub and records each read, and Slack, which records what the
+worker posts. `utils.gcp.storage.upload` is wrapped to record the order of
 the uploads, and still uploads, or raises for the one a case names.
 """
 
@@ -60,8 +60,8 @@ FILES = {
     ),
 }
 
-# What a run reads: the set due its night; and the step's record.
-DOWNLOADS = [f"{DUE}-llm.json"]
+# What a run reads from GitHub: nothing, the set is read from the bucket; and the step's record.
+DOWNLOADS: list[str] = []
 LOG_RECORDS = [("INFO", "Creating dummy forecasts.")]
 
 
@@ -83,7 +83,7 @@ class JobRun(NamedTuple):
     records: list[tuple[str, str]]  # the log records by level and message
     next_draw: float  # numpy's global generator's next draw after the run
     error: tuple[str, str] | None  # the type and message of the error the run raised, if any
-    downloads: list[str]  # the question set files read from the datasets repository, in order
+    downloads: list[str]  # the files read from the datasets repository on GitHub, in order
 
 
 def _remove_local_files() -> None:
@@ -112,16 +112,20 @@ def run_job(local_bucket, monkeypatch, freeze_today, caplog):
     """
     downloads = []
 
+    opener = serve_question_sets({})
+    real_open = opener.open
+
+    def recording_open(url, *args, **kwargs):
+        downloads.append(url.rsplit("/", 1)[-1] if isinstance(url, str) else url.full_url)
+        return real_open(url, *args, **kwargs)
+
+    monkeypatch.setattr(opener, "open", recording_open)
+    monkeypatch.setattr(urllib.request, "_opener", opener)
+    question_sets = local_bucket.root / local_bucket.bucket_names["QUESTION_SETS_BUCKET"]
+
     def serve(questions: list | None = None, files: dict | None = None) -> None:
-        opener = serve_question_sets(question_set_files(questions) if files is None else files)
-        real_open = opener.open
-
-        def recording_open(url, *args, **kwargs):
-            downloads.append(url.rsplit("/", 1)[-1] if isinstance(url, str) else url.full_url)
-            return real_open(url, *args, **kwargs)
-
-        monkeypatch.setattr(opener, "open", recording_open)
-        monkeypatch.setattr(urllib.request, "_opener", opener)
+        for name, content in (question_set_files(questions) if files is None else files).items():
+            (question_sets / name).write_bytes(content)
 
     serve()
     freeze_today(TODAY)
@@ -267,7 +271,7 @@ def test_an_upload_that_fails_stops_the_job_with_the_files_before_it_stored(run_
 def test_the_worker_stops_a_set_named_for_another_file_than_its_due_date_s_before_any_file(
     run_job, monkeypatch
 ):
-    """The worker reads the set due its night; the step stops it when it names itself otherwise."""
+    """The worker reads the set due its night; the read stops it when it names itself otherwise."""
     monkeypatch.delenv("RUNNING_LOCALLY", raising=False)
     files = question_set_files()
     content = json.loads(files[f"{DUE}-llm.json"])
@@ -280,8 +284,7 @@ def test_the_worker_stops_a_set_named_for_another_file_than_its_due_date_s_befor
 
     assert job.error == (
         "ValueError",
-        f"The step read {DUE}-llm.json, which names itself 2026-05-03-llm.json, due {DUE}; it "
-        f"forecasts {DUE}-llm.json, due {DUE}.",
+        f"Question set {DUE}-llm.json names itself 2026-05-03-llm.json, due {DUE}.",
     )
     assert job.downloads == DOWNLOADS
     assert job.uploads == []

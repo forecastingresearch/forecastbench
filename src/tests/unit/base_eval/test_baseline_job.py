@@ -1,7 +1,6 @@
 """The baseline forecasts step on the worker's adapters: the source types of its dummy files."""
 
 import dataclasses
-import json
 from datetime import date
 
 from benchmarks.binary import binary
@@ -9,6 +8,7 @@ from core.stage import Task
 from core.types import SourceType
 from main import worker
 from sources import DATASET_SOURCE_NAMES, SOURCE_METADATA
+from tests.factories import make_question_set_file, make_question_set_row
 from tests.fakes import FakeBenchmarkStorage, FakeDatasetsRepository
 
 
@@ -20,30 +20,26 @@ def test_the_dummy_files_type_and_order_every_source_as_the_sources_do():
     """
     names = sorted(SOURCE_METADATA, reverse=True)
     questions = [
-        {
-            "id": f"q-{name}",
-            "source": name,
-            "resolution_dates": (
+        make_question_set_row(
+            f"q-{name}",
+            name,
+            (
                 ["2026-05-17"]
                 if SOURCE_METADATA[name]["source_type"] is SourceType.DATASET
                 else "N/A"
             ),
-        }
+        )
         for name in names
     ]
-    repository = FakeDatasetsRepository()
-    repository.question_set_files[("binary", "2026-05-10-llm.json")] = json.dumps(
-        {
-            "forecast_due_date": "2026-05-10",
-            "question_set": "2026-05-10-llm.json",
-            "questions": questions,
-        }
-    ).encode()
     storage = FakeBenchmarkStorage()
+    for audience in ("llm", "human"):
+        storage.question_set_files[("binary", f"2026-05-10-{audience}.json")] = (
+            make_question_set_file("2026-05-10", audience, questions)
+        )
     deps = dataclasses.replace(
         worker.deps_without_model_runs(),
         benchmark_storage=storage,
-        datasets_repository=repository,
+        datasets_repository=FakeDatasetsRepository(),
     )
     task = Task(
         night=date(2026, 5, 10), stage="binary.run_baseline_forecasts", unit=binary, key=None

@@ -1,7 +1,6 @@
 """The LLM forecasts step, run by the worker on the adapters it builds, here fakes."""
 
 import dataclasses
-import json
 import logging
 
 import pytest
@@ -13,6 +12,7 @@ from core.types import SourceType
 from main import worker
 from pipeline.forecasting import TEST_QUESTIONS_PER_TYPE
 from sources import SOURCE_METADATA
+from tests.factories import make_question_set_file
 from tests.fakes import FakeBenchmarkStorage, FakeDatasetsRepository, FakeLLMClient
 
 DUE = "2026-05-10"
@@ -26,12 +26,14 @@ def _question(qid: str, source: str) -> dict:
         "question": f"Will {qid} rise?",
         "resolution_criteria": "Criteria.",
         "background": "Background.",
+        "market_info_open_datetime": "2026-01-01",
         "market_info_close_datetime": "2026-07-01",
         "market_info_resolution_criteria": "N/A",
         "url": f"https://example.com/{qid}",
         "freeze_datetime": "2026-04-30",
         "freeze_datetime_value": "1.5",
         "freeze_datetime_value_explanation": "The value.",
+        "source_intro": "Intro.",
         "resolution_dates": ["2026-05-17"] if source == "fred" else "N/A",
     }
 
@@ -60,9 +62,11 @@ def run_worker(monkeypatch):
         storage = FakeBenchmarkStorage()
         storage.forecast_files.update({name: {} for name in stored})
         repository = FakeDatasetsRepository()
-        repository.question_set_files[("binary", f"{DUE}-llm.json")] = json.dumps(
-            question_set or _question_set()
-        ).encode()
+        questions = (question_set or _question_set())["questions"]
+        for audience in ("llm", "human"):
+            storage.question_set_files[("binary", f"{DUE}-{audience}.json")] = (
+                make_question_set_file(DUE, audience, questions)
+            )
         clients = []
 
         def client(model_run):

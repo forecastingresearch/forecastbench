@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum, auto
-from typing import Any
+from typing import Any, Self
 
 import pandas as pd
 import pandera.pandas as pa
@@ -425,7 +425,8 @@ class AcledResolutionFrame(pa.DataFrameModel):
 class QuestionSetFrame(pa.DataFrameModel):
     """The questions of a question set, one row per question, as the published file holds them.
 
-    `id` is a string, or the list of its two ids for a combination question of an older set.
+    `id` is a string, or for a combination question of an older set the tuple of its two ids,
+    a list in the file.
     `resolution_dates` is a list of ISO dates for a dataset question and "N/A" for a market one.
     """
 
@@ -464,11 +465,22 @@ type Candidates = dict[SourceType, dict[str, pd.DataFrame]]
 type Forecast = float
 
 
+def question_set_filename(forecast_due_date: date, audience: Audience) -> str:
+    """Return the name of the file that holds one audience's set, `<due date>-<audience>.json`.
+
+    Args:
+      forecast_due_date (date): The forecast due date of the question set
+      audience (Audience): The audience the set is for
+    """
+    return f"{forecast_due_date.isoformat()}-{audience.value}.json"
+
+
 @dataclass(frozen=True)
 class QuestionSet:
     """The questions one benchmark publishes for one forecast due date.
 
-    Validates both frames on construction.
+    Validates both frames on construction. `serialize` writes the file the question sets bucket
+    stores and the datasets repository publishes, and `parse` reads a stored set back.
     """
 
     benchmark: str
@@ -480,6 +492,76 @@ class QuestionSet:
         """Validate schema constraints."""
         object.__setattr__(self, "llm", QuestionSetFrame.validate(self.llm))
         object.__setattr__(self, "human", QuestionSetFrame.validate(self.human))
+
+    def serialize(self, audience: Audience) -> bytes:
+        """Return one audience's set as the file that is stored and published.
+
+        A header naming the due date and the file, then the questions as their frame holds them,
+        in UTF-8 with a four-space indent and no final newline. A combination's tuple `id` is
+        written as a list.
+
+        Args:
+          audience (Audience): The audience whose set to write
+
+        Raises:
+          ValueError: A value is NaN or infinite, which JSON cannot hold.
+        """
+        questions = self.llm if audience is Audience.LLM else self.human
+        return json.dumps(
+            {
+                "forecast_due_date": self.forecast_due_date.isoformat(),
+                "question_set": question_set_filename(self.forecast_due_date, audience),
+                "questions": questions.to_dict(orient="records"),
+            },
+            indent=4,
+            ensure_ascii=False,
+            allow_nan=False,
+        ).encode("utf-8")
+
+    @classmethod
+    def parse(cls, benchmark: str, forecast_due_date: date, llm: bytes, human: bytes) -> Self:
+        """Return the question set its two files hold.
+
+        Every value is kept as the file gives it, with no type inferred, except a combination's
+        list `id`, which becomes a tuple. Every key of the questions is kept.
+
+        Args:
+          benchmark (str): The benchmark's name
+          forecast_due_date (date): The forecast due date the files are named for
+          llm (bytes): The LLM set's file
+          human (bytes): The human set's file
+
+        Raises:
+          ValueError: A file is not UTF-8 JSON, holds no list of question objects, or names
+            another due date or file than its own.
+          pandera.errors.SchemaError: A file's questions do not fit `QuestionSetFrame`: there are
+            none, or a question lacks a key or a value the schema requires, or has a value of
+            another type.
+        """
+        frames = {}
+        for audience, content in ((Audience.LLM, llm), (Audience.HUMAN, human)):
+            filename = question_set_filename(forecast_due_date, audience)
+            try:
+                data = json.loads(content)
+            except (json.JSONDecodeError, UnicodeDecodeError) as error:
+                raise ValueError(f"Question set {filename} is not UTF-8 JSON: {error}") from error
+            if not isinstance(data, dict) or data.get("questions") is None:
+                raise ValueError(f"Question set {filename} holds no questions.")
+            questions = data["questions"]
+            if not isinstance(questions, list) or not all(isinstance(q, dict) for q in questions):
+                raise ValueError(f"Question set {filename} holds no list of question objects.")
+            declared = (data.get("question_set"), data.get("forecast_due_date"))
+            if declared != (filename, forecast_due_date.isoformat()):
+                raise ValueError(
+                    f"Question set {filename} names itself {declared[0]}, due {declared[1]}."
+                )
+            # Not `pd.read_json`, which turns date-like strings into timestamps, and no inferred
+            # dtype, which would turn an integer column with a null into floats.
+            frame = pd.DataFrame(questions, dtype=object)
+            # Before `make_columns_hashable`, which turns a missing `id` into a combination's ().
+            QuestionSetFrame.validate(frame)
+            frames[audience] = make_columns_hashable(frame)
+        return cls(benchmark, forecast_due_date, frames[Audience.LLM], frames[Audience.HUMAN])
 
 
 @dataclass(frozen=True)

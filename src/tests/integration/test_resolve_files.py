@@ -7,10 +7,10 @@ resolution set. Each file is pinned by its SHA-256, so a change to a resolved va
 forecast, a key, its order, a date's format or the layout fails here. The retired Naive
 Forecaster's file is not resolved, and a processed file already stored for it stays as it was.
 
-What stands in for the outside world: the clock (`freeze_today`), the question sets the job reads
-from the datasets repository on GitHub, served at their raw URLs by an opener installed for
-`urllib.request.urlopen`, and the Slack client, which records the messages. Nothing the job calls
-is patched.
+What stands in for the outside world: the clock (`freeze_today`), the buckets (`local_bucket`),
+where the round's question sets are seeded, an opener installed for `urllib.request.urlopen` that
+serves no file of the datasets repository on GitHub, and the Slack client, which records the
+messages. Nothing the job calls is patched.
 
 Each case runs through the worker on the task the orchestrator sets for the round. The digests
 and the messages are those the job's own driver wrote and sent before the worker replaced it.
@@ -68,8 +68,8 @@ def run_round(local_bucket, monkeypatch, freeze_today):
 
     It returns the files in the two buckets the job writes to and the job's Slack messages.
     """
-    question_sets = seed_round(local_bucket)
-    monkeypatch.setattr(urllib.request, "_opener", serve_question_sets(question_sets))
+    seed_round(local_bucket)
+    monkeypatch.setattr(urllib.request, "_opener", serve_question_sets({}))
     freeze_today(TODAY)
     sent = []
 

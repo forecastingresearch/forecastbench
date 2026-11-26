@@ -2,8 +2,8 @@
 
 The worker runs the task the orchestrator sets for one round against a ``local_bucket``. Patched:
 the storage adapter's ``load_question_bank`` (a GCS freshness check in production), the worker's
-``load_hash_mapping`` (leaves a stale ``/tmp`` copy on a miss), the datasets repository adapter's
-``read_question_set_json`` (a GitHub fetch) and ``slack.send_message``.
+``load_hash_mapping`` (leaves a stale ``/tmp`` copy on a miss) and ``slack.send_message``. The
+round's question set is seeded in the bucket.
 """
 
 import contextlib
@@ -12,11 +12,17 @@ from unittest.mock import patch
 
 import pytest
 
-from adapters import gcs_storage, git_datasets_repository, slack
+from adapters import gcs_storage, slack
 from core.types import SourceQuestionBank
 from main import worker
 from pipeline.forecasting import QuestionSetNotResolvedError
-from tests.factories import make_question_df, make_raw_forecast_set, make_resolution_df
+from tests.factories import (
+    make_question_df,
+    make_question_set_file,
+    make_question_set_row,
+    make_raw_forecast_set,
+    make_resolution_df,
+)
 
 _DUE = "2025-01-01"
 _FILENAME = f"{_DUE}.OrgA.modela.json"
@@ -59,19 +65,26 @@ def _question_bank() -> dict:
     return {"metaculus": metaculus, "fred": fred}
 
 
-_LLM_QSET = {
-    "questions": [
-        {"id": "metaculus1", "source": "metaculus", "resolution_dates": "N/A"},
-        {"id": "fred1", "source": "fred", "resolution_dates": ["2025-01-08", "2025-01-31"]},
-    ]
-}
-_HUMAN_QSET = {
-    "questions": [{"id": "metaculus1", "source": "metaculus", "resolution_dates": "N/A"}]
-}
+_LLM_QUESTIONS = [
+    make_question_set_row("metaculus1", "metaculus", "N/A"),
+    make_question_set_row("fred1", "fred", ["2025-01-08", "2025-01-31"]),
+]
+_HUMAN_QUESTIONS = _LLM_QUESTIONS[:1]
 
 
-def _drive(monkeypatch, freeze_today, question_bank: dict, posts: list[str] | None = None) -> None:
-    """Run the worker on the round with the GCP and git seams patched; keep what it posts."""
+def _drive(
+    local_bucket,
+    monkeypatch,
+    freeze_today,
+    question_bank: dict,
+    posts: list[str] | None = None,
+) -> None:
+    """Run the worker on the round with the GCP seams patched; keep what it posts."""
+    folder = local_bucket.root / local_bucket.bucket_names["QUESTION_SETS_BUCKET"]
+    for audience, questions in (("llm", _LLM_QUESTIONS), ("human", _HUMAN_QUESTIONS)):
+        (folder / f"{_DUE}-{audience}.json").write_bytes(
+            make_question_set_file(_DUE, audience, questions)
+        )
     for name, value in {
         "NIGHT": "2025-02-01",  # ten days or more after the round, so its dates are resolved
         "STAGE": "binary.resolve_forecasts",
@@ -91,15 +104,6 @@ def _drive(monkeypatch, freeze_today, question_bank: dict, posts: list[str] | No
         stack.enter_context(
             patch.object(
                 slack, "send_message", side_effect=lambda message="": posts.append(message)
-            )
-        )
-        stack.enter_context(
-            patch.object(
-                git_datasets_repository,
-                "read_question_set_json",
-                side_effect=lambda filename, run_locally=False: (
-                    _LLM_QSET if "llm" in filename else _HUMAN_QSET
-                ),
             )
         )
         worker.main()
@@ -127,7 +131,7 @@ def _run_driver(
     )
     local_bucket.seed_forecast_set(_DUE, _FILENAME, raw)
 
-    _drive(monkeypatch, freeze_today, _question_bank())
+    _drive(local_bucket, monkeypatch, freeze_today, _question_bank())
 
     return local_bucket.read_processed_forecast_set(_DUE, _FILENAME)
 
@@ -235,7 +239,7 @@ def test_a_question_set_that_cannot_be_resolved_fails_the_task_before_it_writes(
     posts: list[str] = []
 
     with pytest.raises(QuestionSetNotResolvedError) as stopped:
-        _drive(monkeypatch, freeze_today, bank, posts)
+        _drive(local_bucket, monkeypatch, freeze_today, bank, posts)
 
     message = "Error in `resolve_all()`: fred: question bank not found."
     assert str(stopped.value) == message

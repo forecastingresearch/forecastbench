@@ -1,8 +1,9 @@
 """The files the LLM forecast step writes for one model run, pinned byte for byte.
 
 The worker runs the step as one Cloud Run task, on the task the orchestrator sets for the model run
-on the due date, on the question set of `tests._llm_forecast_run`, served at its raw GitHub URL by
-an opener installed for `urllib.request.urlopen`, with the buckets on the local bucket fixture.
+on the due date, on the question set of `tests._llm_forecast_run`, seeded in the question sets
+bucket, with the buckets on the local bucket fixture. An opener installed for
+`urllib.request.urlopen` serves no file of the datasets repository on GitHub.
 Each final forecast file and both transcripts, in the buckets and in the task's local folder, are
 pinned by their SHA-256, and so is every request that reaches the provider: its model, its prompt
 and its options. The log records of the step and the adapters are pinned by level, message and
@@ -129,7 +130,9 @@ class _Records(logging.Handler):
 @pytest.fixture()
 def run_task(local_bucket, monkeypatch, freeze_today, tmp_path, caplog):
     """Return a function that runs one task and returns what it wrote, sent and logged."""
+    # The set is read from the question sets bucket; GitHub serves nothing.
     monkeypatch.setattr(urllib.request, "_opener", serve_question_sets({}))
+    question_sets = local_bucket.root / local_bucket.bucket_names["QUESTION_SETS_BUCKET"]
     monkeypatch.setenv("FORECAST_SETS_TRANSCRIPTS_BUCKET", TRANSCRIPTS_BUCKET)
     (local_bucket.root / TRANSCRIPTS_BUCKET).mkdir()
     local_dir = tmp_path / "local"
@@ -160,8 +163,10 @@ def run_task(local_bucket, monkeypatch, freeze_today, tmp_path, caplog):
     caplog.set_level(logging.INFO)
 
     def run(run_index: int, test_or_prod: str, question_set: dict) -> dict:
-        files = {f"{DUE}-llm.json": question_set_bytes(question_set)}
-        monkeypatch.setattr(urllib.request, "_opener", serve_question_sets(files))
+        human = {**question_set, "question_set": f"{DUE}-human.json"}
+        files = {f"{DUE}-llm.json": question_set, f"{DUE}-human.json": human}
+        for name, content in files.items():
+            (question_sets / name).write_bytes(question_set_bytes(content))
         monkeypatch.setenv("TEST_OR_PROD", test_or_prod)
         # The orchestrator sets the night and the task's model run.
         for name, value in {

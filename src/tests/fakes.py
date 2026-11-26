@@ -27,7 +27,7 @@ from core.types import (
     StepOutcome,
     TaskStatus,
     UnreadableForecastFileError,
-    make_columns_hashable,
+    question_set_filename,
 )
 from main.launcher import Launch, TaskResult
 
@@ -40,13 +40,11 @@ class FakeBenchmarkStorage:
         self.shared_metadata: pd.DataFrame | None = None
         # Each source's question bank, by source name. A source missing here has no question file.
         self.questions: dict[str, pd.DataFrame] = {}
-        # The question sets written, by benchmark name and forecast due date.
-        self.question_sets: dict[tuple[str, date], QuestionSet] = {}
+        # The question set files, by benchmark name and file name, `<due date>-<audience>.json`:
+        # both files of each set written, or a file a test stores.
+        self.question_set_files: dict[tuple[str, str], bytes] = {}
         # The due date of each benchmark's latest set of each audience.
         self.latest_question_sets: dict[tuple[str, Audience], date] = {}
-        # The LLM question set files, by benchmark name and forecast due date: each set written,
-        # or a file a test stores.
-        self.llm_question_set_files: dict[tuple[str, date], bytes] = {}
         # Every source's questions and resolution values; None, as a bank that cannot be read.
         self.question_bank: QuestionBank | None = None
         # The forecast files by name, `<due date>/<file>`; None for a file that cannot be read.
@@ -92,26 +90,26 @@ class FakeBenchmarkStorage:
         }
 
     def write_question_set(self, question_set: QuestionSet) -> None:
-        key = (question_set.benchmark, question_set.forecast_due_date)
-        self.question_sets[key] = question_set
-        due_date = question_set.forecast_due_date.isoformat()
-        llm_file = {
-            "forecast_due_date": due_date,
-            "question_set": f"{due_date}-{Audience.LLM.value}.json",
-            "questions": question_set.llm.to_dict(orient="records"),
-        }
-        self.llm_question_set_files[key] = json.dumps(
-            llm_file, indent=4, ensure_ascii=False
-        ).encode()
         for audience in Audience:
+            filename = question_set_filename(question_set.forecast_due_date, audience)
+            self.question_set_files[(question_set.benchmark, filename)] = question_set.serialize(
+                audience
+            )
             self.latest_question_sets[(question_set.benchmark, audience)] = (
                 question_set.forecast_due_date
             )
 
-    def read_llm_question_set_file(self, name: str, due_date: date) -> bytes:
-        if (name, due_date) not in self.llm_question_set_files:
-            raise FileNotFoundError(f"No LLM question set of {name} due {due_date}.")
-        return self.llm_question_set_files[(name, due_date)]
+    # A missing file fails with the adapter's `FileNotFoundError`, the LLM file's first.
+    def read_question_set(self, name: str, due_date: date) -> QuestionSet:
+        files = {}
+        for audience in Audience:
+            filename = question_set_filename(due_date, audience)
+            if (name, filename) not in self.question_set_files:
+                raise FileNotFoundError(f"Question set {filename} not found.")
+            files[audience] = self.question_set_files[(name, filename)]
+        return QuestionSet.parse(
+            name, due_date, llm=files[Audience.LLM], human=files[Audience.HUMAN]
+        )
 
     # A bank that cannot be read fails with the `ValueError` the adapter raises.
     def read_question_bank(self, night: date) -> QuestionBank:
@@ -319,9 +317,6 @@ class FakeDatasetsRepository:
         self.question_sets: dict[tuple[str, date], bytes] = {}
         # The due date of each benchmark's latest published question set.
         self.latest_question_sets: dict[str, date] = {}
-        # Every published question set file, by benchmark name and file name: each LLM set
-        # published, or a file a test stores.
-        self.question_set_files: dict[tuple[str, str], bytes] = {}
         # Each release pushed, one commit each: its files by kind and name.
         self.releases: list[dict[Output, dict[str, bytes]]] = []
 
@@ -330,24 +325,10 @@ class FakeDatasetsRepository:
         if any(files.values()):
             self.releases.append({kind: dict(named) for kind, named in files.items() if named})
 
-    def write_question_set(self, name: str, due_date: date, content: bytes) -> None:
-        self.question_sets[(name, due_date)] = content
+    def write_question_set(self, question_set: QuestionSet) -> None:
+        name, due_date = question_set.benchmark, question_set.forecast_due_date
+        self.question_sets[(name, due_date)] = question_set.serialize(Audience.LLM)
         self.latest_question_sets[name] = due_date
-        self.question_set_files[(name, f"{due_date.isoformat()}-llm.json")] = content
-
-    # A set that was never published fails with an `OSError`, as the adapter's download does.
-    # A published file that holds no questions fails with the adapter's `ValueError`.
-    def read_question_set_json(self, name: str, question_set: str) -> dict:
-        if (name, question_set) not in self.question_set_files:
-            raise FileNotFoundError(f"No question set {question_set} of {name}.")
-        data = json.loads(self.question_set_files[(name, question_set)])
-        if not isinstance(data, dict) or data.get("questions") is None:
-            raise ValueError(f"Could not download/load question set {question_set}")
-        return data
-
-    def read_question_set(self, name: str, question_set: str) -> pd.DataFrame:
-        data = self.read_question_set_json(name, question_set)
-        return make_columns_hashable(pd.DataFrame(data["questions"]))
 
 
 class FakeNotifier:

@@ -3,6 +3,7 @@
 Plain functions, not fixtures: they fill defaults so a test sets only the fields it cares about.
 """
 
+import json
 from types import SimpleNamespace
 
 import numpy as np
@@ -81,6 +82,46 @@ def make_acled_resolution_df(rows: list[dict]) -> pd.DataFrame:
 def make_question_set_df(rows: list[dict]) -> pd.DataFrame:
     """Build a DataFrame with [id, source, resolution_dates] for explode_question_set."""
     return pd.DataFrame(rows)
+
+
+def make_question_set_row(
+    question_id: object, source: str, resolution_dates: object, **overrides: object
+) -> dict:
+    """Build one question of a question set file, with every key `QuestionSetFrame` requires."""
+    row = {
+        "id": question_id,
+        "source": source,
+        "question": f"Will {source} question {question_id} resolve Yes?",
+        "resolution_criteria": "Resolves as the source says.",
+        "background": "N/A",
+        "market_info_open_datetime": "N/A",
+        "market_info_close_datetime": "N/A",
+        "market_info_resolution_criteria": "N/A",
+        "url": "https://example.org/question",
+        "freeze_datetime": "2026-01-01T00:00:00+00:00",
+        "freeze_datetime_value": "0.5",
+        "freeze_datetime_value_explanation": "The value at the freeze.",
+        "source_intro": "The question comes from a source.",
+        "resolution_dates": resolution_dates,
+    }
+    row.update(overrides)
+    return row
+
+
+def make_question_set_file(
+    forecast_due_date: str, audience: str, questions: list[dict], /, **header: object
+) -> bytes:
+    """Build a question set file as the question sets bucket stores it.
+
+    `header` overrides the due date or the file name the file declares.
+    """
+    content = {
+        "forecast_due_date": forecast_due_date,
+        "question_set": f"{forecast_due_date}-{audience}.json",
+        **header,
+        "questions": questions,
+    }
+    return json.dumps(content, indent=4, ensure_ascii=False).encode("utf-8")
 
 
 # ---------------------------------------------------------------------------

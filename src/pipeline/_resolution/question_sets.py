@@ -1,12 +1,12 @@
 """Resolve a round's question sets: the LLM set through the sources, the human set from it."""
 
 import logging
-from datetime import date, datetime
+from datetime import date
 
 import pandas as pd
 
 from core.protocols import Deps
-from core.types import QuestionBank
+from core.types import Audience, QuestionBank, QuestionSet, question_set_filename
 
 from .explode_question_set import explode_question_set
 from .resolve_all import resolve_all
@@ -28,8 +28,7 @@ QUESTION_SET_FIELDS = [
 
 
 def resolve_llm_question_set(
-    name: str,
-    forecast_due_date: str,
+    question_set: QuestionSet,
     question_bank: QuestionBank,
     today: date,
     deps: Deps,
@@ -39,22 +38,22 @@ def resolve_llm_question_set(
     """Resolve the round's LLM question set, and tell a person what the sources warn of.
 
     Args:
-      name (str): The benchmark's name
-      forecast_due_date (str): The round's forecast due date, `YYYY-MM-DD`
+      question_set (QuestionSet): The round's question set
       question_bank (QuestionBank): Every source's questions and resolution values
       today (date): The night: only the resolution dates before it are resolved, and an open
         market resolves to its value on the day before it
-      deps (Deps): The datasets repository the set is read from, the sources and the notifier
+      deps (Deps): The sources and the notifier
       market_sources (list[str]): The names of the market sources
       dataset_sources (list[str]): The names of the dataset sources
 
     Returns:
       resolutions (pd.DataFrame): One row per question, direction and resolution date
     """
-    filename = f"{forecast_due_date}-llm.json"
+    forecast_due_date = question_set.forecast_due_date.isoformat()
+    filename = question_set_filename(question_set.forecast_due_date, Audience.LLM)
     logger.info(f"Getting resolutions for {filename}.")
 
-    df_orig_question_set = deps.datasets_repository.read_question_set(name, filename)
+    df_orig_question_set = question_set.llm
     df = explode_question_set(
         question_set_df=df_orig_question_set,
         forecast_due_date=forecast_due_date,
@@ -62,12 +61,11 @@ def resolve_llm_question_set(
         today=today,
     )
 
-    forecast_due_date_date = datetime.strptime(forecast_due_date, "%Y-%m-%d").date()
     df, warnings_for_slack = resolve_all(
         df=df,
         question_bank=question_bank,
         sources=deps.sources,
-        forecast_due_date=forecast_due_date_date,
+        forecast_due_date=question_set.forecast_due_date,
         dataset_sources=dataset_sources,
         night=today,
     )
@@ -87,28 +85,24 @@ def resolve_llm_question_set(
 
 
 def resolve_human_question_set(
-    name: str,
-    forecast_due_date: str,
+    question_set: QuestionSet,
     df_llm_resolutions: pd.DataFrame,
-    deps: Deps,
     market_sources: list[str],
     dataset_sources: list[str],
 ) -> pd.DataFrame:
     """Take the resolutions of the round's human question set from those of its LLM set.
 
     Args:
-      name (str): The benchmark's name
-      forecast_due_date (str): The round's forecast due date, `YYYY-MM-DD`
+      question_set (QuestionSet): The round's question set
       df_llm_resolutions (pd.DataFrame): The resolutions of the LLM set
-      deps (Deps): The datasets repository the set is read from
       market_sources (list[str]): The names of the market sources
       dataset_sources (list[str]): The names of the dataset sources
 
     Returns:
       resolutions (pd.DataFrame): One row per question, direction and resolution date
     """
-    filename = f"{forecast_due_date}-human.json"
-    df_orig_question_set = deps.datasets_repository.read_question_set(name, filename)
+    forecast_due_date = question_set.forecast_due_date.isoformat()
+    df_orig_question_set = question_set.human
     df = pd.merge(df_llm_resolutions, df_orig_question_set, on=["id", "source"]).reset_index(
         drop=True
     )

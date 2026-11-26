@@ -35,6 +35,7 @@ from core.types import (
     TaskOutcome,
     TaskStatus,
     UnreadableForecastFileError,
+    question_set_filename,
 )
 from sources import ALL_SOURCE_NAMES, MARKET_SOURCE_NAMES, SOURCE_METADATA
 
@@ -528,26 +529,11 @@ class GcsStorage:
         Args:
           question_set (QuestionSet): The question set
         """
-        forecast_due_date = question_set.forecast_due_date.isoformat()
-        for audience, questions in (
-            (Audience.LLM, question_set.llm),
-            (Audience.HUMAN, question_set.human),
-        ):
-            filename = f"{forecast_due_date}-{audience.value}.json"
+        for audience in (Audience.LLM, Audience.HUMAN):
+            filename = question_set_filename(question_set.forecast_due_date, audience)
             local_filename = Path(self.local_dir) / filename
             local_filename.parent.mkdir(parents=True, exist_ok=True)
-            with local_filename.open("w", encoding="utf-8") as f:
-                # Raw UTF-8, not ASCII escapes.
-                json.dump(
-                    {
-                        "forecast_due_date": forecast_due_date,
-                        "question_set": filename,
-                        "questions": questions.to_dict(orient="records"),
-                    },
-                    f,
-                    indent=4,
-                    ensure_ascii=False,
-                )
+            local_filename.write_bytes(question_set.serialize(audience))
             if env.RUNNING_LOCALLY:
                 continue
             for destination in (filename, latest_question_set_filename(audience.value)):
@@ -557,33 +543,44 @@ class GcsStorage:
                     filename=destination,
                 )
 
-    def read_llm_question_set_file(self, name: str, due_date: date) -> bytes:
-        """Return the benchmark's LLM question set for a forecast due date, as stored.
+    def read_question_set(self, name: str, due_date: date) -> QuestionSet:
+        """Return the benchmark's question set for one forecast due date, both audiences.
 
-        The set is at the root of the question sets bucket, where `write_question_set` put it.
+        The two files are at the root of the question sets bucket, where `write_question_set`
+        put them.
 
         Args:
           name (str): The benchmark's name
           due_date (date): The forecast due date of the question set
 
         Raises:
-          FileNotFoundError: The bucket holds no `<due_date>-llm.json`.
+          FileNotFoundError: The bucket holds no `<due_date>-llm.json`, or no
+            `<due_date>-human.json`; the LLM file is named first.
+          ValueError: A file is not UTF-8 JSON, holds no list of questions, or names another due
+            date or file.
+          pandera.errors.SchemaError: A set's questions do not fit `QuestionSetFrame`, an empty
+            list of questions among them.
         """
-        question_set = f"{due_date.isoformat()}-llm.json"
+        filenames = {audience: question_set_filename(due_date, audience) for audience in Audience}
         question_sets = gcp.storage.list(bucket_name=env.QUESTION_SETS_BUCKET)
-        if question_set not in question_sets:
-            raise FileNotFoundError(
-                f"Question set {question_set} not found in bucket {env.QUESTION_SETS_BUCKET}."
-            )
+        for filename in filenames.values():
+            if filename not in question_sets:
+                raise FileNotFoundError(
+                    f"Question set {filename} not found in bucket {env.QUESTION_SETS_BUCKET}."
+                )
 
-        logger.info(f"Found {question_set}. Downloading.")
+        files = {}
         with tempfile.TemporaryDirectory() as local_dir:
-            local_filename = gcp.storage.download(
-                bucket_name=env.QUESTION_SETS_BUCKET,
-                filename=question_set,
-                local_filename=f"{local_dir}/{question_set}",
-            )
-            return Path(local_filename).read_bytes()
+            for audience, filename in filenames.items():
+                local_filename = gcp.storage.download(
+                    bucket_name=env.QUESTION_SETS_BUCKET,
+                    filename=filename,
+                    local_filename=f"{local_dir}/{filename}",
+                )
+                files[audience] = Path(local_filename).read_bytes()
+        return QuestionSet.parse(
+            name, due_date, llm=files[Audience.LLM], human=files[Audience.HUMAN]
+        )
 
     def read_question_bank(self, night: date) -> QuestionBank:
         """Return every source's questions and resolution values, from the question bank's mount.

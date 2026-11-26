@@ -1,8 +1,7 @@
 """One forecast due date of the baseline forecasters job.
 
-`question_set_files` returns the LLM question set due `DUE` and the `latest-llm.json` pointer to
-it, as the datasets repository serves them; `tests._resolve_round.serve_question_sets` serves them
-over the raw GitHub URLs the job reads.
+`question_set_files` returns the LLM and the human question set due `DUE`, as the question sets
+bucket stores them.
 
 The set holds market questions of four market sources, one a combination question in the old
 format (`id` a list of two ids), and dataset questions of every dataset source, with one and with
@@ -25,7 +24,7 @@ def _after_due(days: int) -> str:
     return (TODAY + timedelta(days=days)).isoformat()
 
 
-# (id, source, resolution dates or "N/A"), in the order of the published set.
+# (id, source, resolution dates or "N/A"), in the order of the set.
 QUESTIONS: list[tuple[object, str, object]] = [
     ("p1", "polymarket", "N/A"),
     ("GDPC1", "fred", [_after_due(7), _after_due(30)]),
@@ -63,19 +62,22 @@ def _question_set_row(qid: object, source: str, resolution_dates: object) -> dic
 
 
 def question_set_files(questions: list[tuple[object, str, object]] | None = None) -> dict:
-    """Return the published question set due `DUE` and the `latest-llm.json` pointer to it.
+    """Return both files of the question set due `DUE`, by name, as the bucket stores them.
 
     Args:
       questions (list | None): (id, source, resolution dates) of each question; `QUESTIONS` when
         None
     """
     rows = [_question_set_row(*q) for q in (QUESTIONS if questions is None else questions)]
-    question_set = {
-        "forecast_due_date": DUE,
-        "question_set": f"{DUE}-llm.json",
-        "questions": rows,
-    }
     return {
-        "latest-llm.json": f"{DUE}-llm.json".encode(),
-        f"{DUE}-llm.json": json.dumps(question_set, indent=4, ensure_ascii=False).encode(),
+        f"{DUE}-{audience}.json": json.dumps(
+            {
+                "forecast_due_date": DUE,
+                "question_set": f"{DUE}-{audience}.json",
+                "questions": rows,
+            },
+            indent=4,
+            ensure_ascii=False,
+        ).encode()
+        for audience in ("llm", "human")
     }

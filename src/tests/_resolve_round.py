@@ -1,9 +1,9 @@
 """One resolve round on the local bucket fixture, shared by the resolve tests.
 
-`seed_round` writes a question bank of every source, the round's forecast files and the files of
-two other rounds to a `LocalBucket`, and returns the round's question sets as the datasets
-repository publishes them. `serve_question_sets` serves those over the raw GitHub URLs the job
-reads, through the opener `urllib.request.urlopen` uses, so the job's own reader runs.
+`seed_round` writes a question bank of every source, the round's question sets, its forecast files
+and the files of two other rounds to a `LocalBucket`. `serve_question_sets` serves files over the
+raw GitHub URLs of the datasets repository, through the opener `urllib.request.urlopen` uses; a
+test that serves none shows a job reads nothing from GitHub.
 
 The round is due `DUE` and resolved on `TODAY`. Its question set holds market and dataset
 questions, resolved and open, nullified ones, combination questions in the old format (`id` a
@@ -211,16 +211,13 @@ def _forecast_file(question_set: str, forecasts: list[dict], **identity: object)
     }
 
 
-def seed_round(bucket: LocalBucket, n: int = 8, n_external: int = 0) -> dict[str, bytes]:
-    """Write the bank, the round's forecast files and two other rounds to the bucket.
+def seed_round(bucket: LocalBucket, n: int = 8, n_external: int = 0) -> None:
+    """Write the bank, the round's question sets and forecast files, and two other rounds.
 
     Args:
       bucket (LocalBucket): The local bucket fixture
       n (int): Questions per source in the question set
       n_external (int): More external forecast files, each a copy of the first with its own name
-
-    Returns:
-      question_sets (dict[str, bytes]): The round's published question set files by name
     """
     llm, human = [], []
     for source in MARKET_SOURCES_IN_SET:
@@ -362,10 +359,9 @@ def seed_round(bucket: LocalBucket, n: int = 8, n_external: int = 0) -> dict[str
             ),
         )
 
-    return {
-        name: json.dumps(content, indent=4, ensure_ascii=False).encode()
-        for name, content in question_sets.items()
-    }
+    folder = bucket.root / bucket.bucket_names["QUESTION_SETS_BUCKET"]
+    for name, content in question_sets.items():
+        (folder / name).write_bytes(json.dumps(content, indent=4, ensure_ascii=False).encode())
 
 
 class _RawQuestionSets(urllib.request.BaseHandler):

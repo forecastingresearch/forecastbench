@@ -1,7 +1,10 @@
-"""The LLM question set a model run forecasts, as the datasets repository publishes it."""
+"""The LLM question set a model run forecasts, its questions as the published file holds them."""
 
+import json
 from collections.abc import Collection
 from dataclasses import dataclass
+
+from core.types import Audience, QuestionSet
 
 
 @dataclass(frozen=True)
@@ -21,6 +24,14 @@ class PublishedQuestionSet:
             question_set_filename=data.get("question_set", f"{forecast_due_date}-llm.json"),
             questions=data["questions"],
         )
+
+    @classmethod
+    def from_question_set(cls, question_set: QuestionSet) -> "PublishedQuestionSet":
+        """Build an LLM question set from a question set's LLM file, one dict per question.
+
+        The dicts are those the file holds, so a combination's `id` is a list, as published.
+        """
+        return cls.from_question_set_json(json.loads(question_set.serialize(Audience.LLM)))
 
 
 def split_questions(

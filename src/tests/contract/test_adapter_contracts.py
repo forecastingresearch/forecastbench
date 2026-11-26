@@ -2,33 +2,25 @@
 
 Each test runs on the in-memory fake of `tests/fakes.py` and on the adapter the jobs build:
 `GcsStorage` on the local bucket fixture; `GitDatasetsRepository` with `adapters.git` replaced by a
-copy into a directory that stands in for the repository, whose raw files are served from it;
+copy into a directory that stands in for the repository;
 `SlackNotifier` with the Slack client replaced by a recorder; and `LlmIdentities` on the real
 model run registry. No GCP, no network.
 """
 
-import email.message
-import io
 import json
 import os
 import shutil
 import threading
-import urllib.error
-import urllib.request
-import urllib.response
 from datetime import date, datetime, timezone
-from urllib.parse import unquote
 
 import pandas as pd
+import pandera.errors
 import pytest
 
 from adapters import git, keys, openai_safety, slack
 from adapters.fri_utils_llm import FORECAST_EXTRACTION_MODEL, FriUtilsLLMClient
 from adapters.gcs_storage import GcsStorage
-from adapters.git_datasets_repository import (
-    DATASETS_QUESTION_SETS_RAW_BASE_URL,
-    GitDatasetsRepository,
-)
+from adapters.git_datasets_repository import GitDatasetsRepository
 from adapters.llm_identities import LlmIdentities
 from adapters.slack_notifier import SlackNotifier
 from core import constants
@@ -63,36 +55,19 @@ def storage(request):
     if request.param == "fake":
         fake = FakeBenchmarkStorage()
 
-        def store(name, due_date, content):
-            fake.llm_question_set_files[(name, due_date)] = content
+        def store(name, filename, content):
+            fake.question_set_files[(name, filename)] = content
 
         return fake, store
 
     bucket = request.getfixturevalue("local_bucket")
 
-    def store(name, due_date, content):
+    def store(name, filename, content):
         # `binary`'s folder is the root of the question sets bucket.
         folder = bucket.root / bucket.bucket_names["QUESTION_SETS_BUCKET"]
-        (folder / f"{due_date.isoformat()}-llm.json").write_bytes(content)
+        (folder / filename).write_bytes(content)
 
     return GcsStorage(local_dir=request.getfixturevalue("tmp_path")), store
-
-
-def test_storage_returns_the_question_set_file_of_the_due_date_byte_for_byte(storage):
-    benchmark_storage, store = storage
-    store("binary", date(2026, 10, 11), b"{}")
-    store("binary", DUE, CONTENT)
-    store("binary", date(2026, 11, 8), b"[]")
-
-    assert benchmark_storage.read_llm_question_set_file("binary", DUE) == CONTENT
-
-
-def test_storage_raises_when_no_question_set_is_due_that_day(storage):
-    benchmark_storage, store = storage
-    store("binary", date(2026, 10, 11), b"{}")
-
-    with pytest.raises(FileNotFoundError):
-        benchmark_storage.read_llm_question_set_file("binary", DUE)
 
 
 @pytest.fixture(params=["fake", "gcs"])
@@ -225,7 +200,7 @@ def question_sets(request):
         fake = FakeBenchmarkStorage()
 
         def stored(name, due_date):
-            question_set = fake.question_sets[(name, due_date)]
+            question_set = fake.read_question_set(name, due_date)
             rows = {
                 Audience.LLM: question_set.llm.to_dict("records"),
                 Audience.HUMAN: question_set.human.to_dict("records"),
@@ -273,40 +248,96 @@ def test_storage_keeps_each_question_set_and_makes_the_last_written_the_latest(q
     assert latest == {Audience.LLM: date(2026, 10, 11), Audience.HUMAN: date(2026, 10, 11)}
 
 
-def test_storage_returns_the_llm_set_it_wrote_as_the_file_to_publish(question_sets):
-    """What `create_question_set` writes is what `publish_question_set` reads."""
+def test_storage_reads_back_the_question_set_it_wrote(question_sets):
     storage, _stored = question_sets
-    llm = question_set_rows(["q1", "q2"])
-
-    storage.write_question_set(QuestionSet("binary", DUE, llm, question_set_rows(["q2"])))
-
-    published = json.loads(storage.read_llm_question_set_file("binary", DUE))
-    assert published == {
-        "forecast_due_date": DUE.isoformat(),
-        "question_set": f"{DUE.isoformat()}-llm.json",
-        "questions": llm.to_dict("records"),
-    }
-
-
-class _RawFiles(urllib.request.BaseHandler):
-    """Serve the files of the stand-in repository at their raw GitHub URLs; 404 for any other."""
-
-    handler_order = 100  # ahead of the default HTTPS handler, which would reach the network
-
-    def __init__(self, remote) -> None:
-        self.remote = remote
-
-    def https_open(self, request):
-        url = request.full_url
-        name = unquote(url.removeprefix(f"{DATASETS_QUESTION_SETS_RAW_BASE_URL}/"))
-        path = self.remote / "datasets" / "question_sets" / name
-        if not url.startswith(f"{DATASETS_QUESTION_SETS_RAW_BASE_URL}/") or not path.exists():
-            raise urllib.error.HTTPError(url, 404, "Not Found", email.message.Message(), None)
-        response = urllib.response.addinfourl(
-            io.BytesIO(path.read_bytes()), email.message.Message(), url, 200
+    written = QuestionSet("binary", DUE, question_set_rows(["q1", "q2"]), question_set_rows(["q2"]))
+    storage.write_question_set(written)
+    storage.write_question_set(
+        QuestionSet(
+            "binary", date(2026, 11, 8), question_set_rows(["q3"]), question_set_rows(["q3"])
         )
-        response.msg = "OK"
-        return response
+    )
+
+    read = storage.read_question_set("binary", DUE)
+
+    assert (read.benchmark, read.forecast_due_date) == ("binary", DUE)
+    pd.testing.assert_frame_equal(read.llm, written.llm)
+    pd.testing.assert_frame_equal(read.human, written.human)
+
+
+def question_set_file(audience: Audience, questions: list[dict], **dumps) -> bytes:
+    """A question set file due `DUE`, encoded as the writer does unless `dumps` says otherwise."""
+    data = {
+        "forecast_due_date": DUE.isoformat(),
+        "question_set": f"{DUE.isoformat()}-{audience.value}.json",
+        "questions": questions,
+    }
+    return json.dumps(data, **{"indent": 4, "ensure_ascii": False, **dumps}).encode()
+
+
+@pytest.mark.parametrize(
+    "stored, missing",
+    [([], "2026-10-25-llm.json"), (["2026-10-25-llm.json"], "2026-10-25-human.json")],
+    ids=["no file", "no human file"],
+)
+def test_storage_names_the_question_set_file_it_lacks(storage, stored, missing):
+    benchmark_storage, store = storage
+    rows = question_set_rows(["q1"]).to_dict("records")
+    store("binary", "2026-10-11-llm.json", question_set_file(Audience.LLM, rows))
+    store("binary", "2026-10-11-human.json", question_set_file(Audience.HUMAN, rows))
+    for filename in stored:
+        store("binary", filename, question_set_file(Audience.LLM, rows))
+
+    with pytest.raises(FileNotFoundError, match=missing):
+        benchmark_storage.read_question_set("binary", DUE)
+
+
+def test_storage_reads_an_older_set_with_combinations_and_ascii_escapes(storage):
+    """Sets due up to 2025-10-12: a 15th key, `combination_of`, and a list `id`."""
+    benchmark_storage, store = storage
+    single, other = question_set_rows(["q1", "q2"]).to_dict("records")
+    rows = [
+        {**single, "combination_of": "N/A"},
+        {**single, "id": ["q1", "q2"], "combination_of": [single, other]},
+    ]
+    store("binary", "2026-10-25-llm.json", question_set_file(Audience.LLM, rows, ensure_ascii=True))
+    store(
+        "binary",
+        "2026-10-25-human.json",
+        question_set_file(Audience.HUMAN, rows, ensure_ascii=True),
+    )
+
+    question_set = benchmark_storage.read_question_set("binary", DUE)
+
+    assert list(question_set.llm["id"]) == ["q1", ("q1", "q2")]
+    assert list(question_set.human["combination_of"])[0] == "N/A"
+
+
+@pytest.mark.parametrize(
+    "llm, error",
+    [
+        (json.dumps({"forecast_due_date": DUE.isoformat()}).encode(), ValueError),
+        (
+            question_set_file(Audience.HUMAN, question_set_rows(["q1"]).to_dict("records")),
+            ValueError,
+        ),
+        (
+            question_set_file(
+                Audience.LLM, question_set_rows(["q1"]).drop(columns="url").to_dict("records")
+            ),
+            pandera.errors.SchemaError,
+        ),
+    ],
+    ids=["no questions", "another set", "a missing column"],
+)
+def test_storage_refuses_a_question_set_file_it_cannot_read(storage, llm, error):
+    benchmark_storage, store = storage
+    rows = question_set_rows(["q1"]).to_dict("records")
+    store("binary", "2026-10-25-llm.json", llm)
+    store("binary", "2026-10-25-human.json", question_set_file(Audience.HUMAN, rows))
+
+    with pytest.raises(error):
+        benchmark_storage.read_question_set("binary", DUE)
 
 
 @pytest.fixture(params=["fake", "git"])
@@ -337,7 +368,6 @@ def repository(request):
 
     monkeypatch.setenv("RUNNING_LOCALLY", "0")
     monkeypatch.setattr(git, "clone_and_push_files", push)
-    monkeypatch.setattr(urllib.request, "_opener", urllib.request.build_opener(_RawFiles(remote)))
     monkeypatch.setitem(vars(keys), "API_GITHUB_DATASET_REPO_URL", "git@github.com:o/d.git")
     monkeypatch.setattr(keys, "get_secret_that_may_not_exist", lambda name: None)
 
@@ -352,12 +382,15 @@ def repository(request):
     return GitDatasetsRepository(local_dir=tmp_path / "staging"), published
 
 
-def test_repository_publishes_the_file_as_given_and_as_the_latest_set(repository):
+def test_repository_publishes_the_llm_set_as_serialized_and_as_the_latest_set(repository):
     datasets_repository, published = repository
+    question_set = QuestionSet(
+        "binary", DUE, question_set_rows(["q1", "q2"]), question_set_rows(["q2"])
+    )
 
-    datasets_repository.write_question_set("binary", DUE, CONTENT)
+    datasets_repository.write_question_set(question_set)
 
-    assert published("binary", DUE) == (CONTENT, DUE)
+    assert published("binary", DUE) == (question_set.serialize(Audience.LLM), DUE)
 
 
 def test_repository_keeps_each_set_and_makes_the_last_published_the_latest_whatever_its_date(
@@ -368,89 +401,37 @@ def test_repository_keeps_each_set_and_makes_the_last_published_the_latest_whate
     `latest-llm.json` is re-pointed on every publish.
     """
     datasets_repository, published = repository
-    datasets_repository.write_question_set("binary", DUE, CONTENT)
+    first = QuestionSet("binary", DUE, question_set_rows(["q1"]), question_set_rows(["q1"]))
+    earlier = QuestionSet(
+        "binary", date(2026, 10, 11), question_set_rows(["q2"]), question_set_rows(["q2"])
+    )
+    datasets_repository.write_question_set(first)
 
-    datasets_repository.write_question_set("binary", date(2026, 10, 11), b"{}")
+    datasets_repository.write_question_set(earlier)
 
-    assert published("binary", DUE) == (CONTENT, date(2026, 10, 11))
-    assert published("binary", date(2026, 10, 11)) == (b"{}", date(2026, 10, 11))
-
-
-def test_repository_returns_the_questions_of_a_set_it_published(repository):
-    """A combination question's `id`, a list in the file, is a tuple of its two ids."""
-    datasets_repository, _published = repository
-    questions = [
-        {"id": "q1", "source": "fred", "resolution_dates": ["2026-11-01"]},
-        {"id": ["m1", "m2"], "source": "metaculus", "resolution_dates": "N/A"},
-    ]
-    content = json.dumps({"forecast_due_date": DUE.isoformat(), "questions": questions}).encode()
-    datasets_repository.write_question_set("binary", DUE, content)
-
-    read = datasets_repository.read_question_set("binary", f"{DUE.isoformat()}-llm.json")
-
-    assert read["id"].tolist() == ["q1", ("m1", "m2")]
-    assert read["resolution_dates"].tolist() == [["2026-11-01"], "N/A"]
-
-
-def test_repository_fails_for_a_set_it_never_published(repository):
-    datasets_repository, _published = repository
-
-    with pytest.raises(OSError):
-        datasets_repository.read_question_set("binary", f"{DUE.isoformat()}-human.json")
-
-
-@pytest.mark.parametrize(
-    "content",
-    [b"{not json", b"[]", b'{"forecast_due_date": "2026-10-25"}', b'{"questions": null}'],
-    ids=["not-json", "a-list", "no-questions", "null-questions"],
-)
-def test_repository_fails_with_a_value_error_on_a_set_that_holds_no_questions(repository, content):
-    """The job tells a set it cannot use from a missing one by the type: a `ValueError` is 400."""
-    datasets_repository, _published = repository
-    datasets_repository.write_question_set("binary", DUE, content)
-
-    with pytest.raises(ValueError):
-        datasets_repository.read_question_set("binary", f"{DUE.isoformat()}-llm.json")
-
-
-def test_repository_returns_a_set_it_published_as_its_file_holds_it(repository):
-    """Ids, dates and text come back as published: a combination's `id` stays a list."""
-    datasets_repository, _published = repository
-    data = {
-        "forecast_due_date": DUE.isoformat(),
-        "question_set": f"{DUE.isoformat()}-llm.json",
-        "questions": [
-            {"id": "q1", "source": "fred", "question": "Will the “Südmo” index rise? ✓"},
-            {"id": ["m1", "m2"], "source": "metaculus", "resolution_dates": "N/A"},
-        ],
-    }
-    datasets_repository.write_question_set("binary", DUE, json.dumps(data).encode())
-
-    assert datasets_repository.read_question_set_json("binary", f"{DUE.isoformat()}-llm.json") == (
-        data
+    assert published("binary", DUE) == (first.serialize(Audience.LLM), date(2026, 10, 11))
+    assert published("binary", date(2026, 10, 11)) == (
+        earlier.serialize(Audience.LLM),
+        date(2026, 10, 11),
     )
 
 
-def test_repository_fails_for_a_set_file_it_never_published(repository):
-    datasets_repository, _published = repository
+def test_a_set_read_from_storage_is_published_with_the_bytes_storage_holds(storage, repository):
+    """What `create_question_set` stores is what `publish_question_set` pushes, byte for byte."""
+    benchmark_storage, store = storage
+    datasets_repository, published = repository
+    llm, human = question_set_rows(["q1", "q2"]), question_set_rows(["q2"])
+    stored = question_set_file(Audience.LLM, llm.to_dict("records"))
+    store("binary", "2026-10-25-llm.json", stored)
+    store(
+        "binary",
+        "2026-10-25-human.json",
+        question_set_file(Audience.HUMAN, human.to_dict("records")),
+    )
 
-    with pytest.raises(OSError):
-        datasets_repository.read_question_set_json("binary", f"{DUE.isoformat()}-llm.json")
+    datasets_repository.write_question_set(benchmark_storage.read_question_set("binary", DUE))
 
-
-@pytest.mark.parametrize(
-    "content",
-    [b"[]", b'{"forecast_due_date": "2026-10-25"}', b'{"questions": null}'],
-    ids=["a-list", "no-questions", "null-questions"],
-)
-def test_repository_fails_with_a_value_error_on_a_set_file_that_holds_no_questions(
-    repository, content
-):
-    datasets_repository, _published = repository
-    datasets_repository.write_question_set("binary", DUE, content)
-
-    with pytest.raises(ValueError):
-        datasets_repository.read_question_set_json("binary", f"{DUE.isoformat()}-llm.json")
+    assert published("binary", DUE) == (stored, DUE)
 
 
 NIGHT = date(2025, 4, 15)

@@ -4,7 +4,6 @@ The question set due 2026-05-10 holds two fred series and three metaculus market
 forecast on that night. The model answers from a script by question; the extraction model too.
 """
 
-import json
 import logging
 import re
 from collections.abc import Callable
@@ -18,6 +17,7 @@ from core.protocols import Deps
 from core.run_mode import RunMode
 from core.stage import Task
 from core.types import SourceType
+from tests.factories import make_question_set_file
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -44,12 +44,14 @@ def question(qid: str, source: str) -> dict:
         else f"Will [{qid}] resolve Yes?",
         "resolution_criteria": "Criteria.",
         "background": "Background.",
+        "market_info_open_datetime": "N/A" if dataset else "2026-01-01",
         "market_info_close_datetime": "N/A" if dataset else "2026-07-01",
         "market_info_resolution_criteria": "N/A",
         "url": f"https://example.com/{qid}",
         "freeze_datetime": "2026-04-30",
         "freeze_datetime_value": "1.5",
         "freeze_datetime_value_explanation": "The value.",
+        "source_intro": "Intro.",
         "resolution_dates": ["2026-05-17", "2026-06-09"] if dataset else "N/A",
     }
 
@@ -100,14 +102,13 @@ def run(monkeypatch):
         **llm_options: Any,
     ) -> tuple[Deps, Callable[[], None]]:
         storage = FakeBenchmarkStorage()
-        repository = FakeDatasetsRepository()
-        content = {"forecast_due_date": DUE, "question_set": f"{DUE}-llm.json"}
-        repository.question_set_files[("binary", f"{DUE}-llm.json")] = json.dumps(
-            {**content, "questions": questions}
-        ).encode()
+        for audience in ("llm", "human"):
+            storage.question_set_files[("binary", f"{DUE}-{audience}.json")] = (
+                make_question_set_file(DUE, audience, questions)
+            )
         deps = Deps(
             benchmark_storage=storage,
-            datasets_repository=repository,
+            datasets_repository=FakeDatasetsRepository(),
             notifier=FakeNotifier(),
             forecaster_identities=FakeForecasterIdentities(),
             sources={},
@@ -300,13 +301,14 @@ def test_a_question_of_an_unknown_source_fails_after_the_keys_with_no_transcript
     assert deps.benchmark_storage.stored_llm_call_transcripts == {}
 
 
-def test_a_question_set_not_published_on_the_night_fails_the_run(run):
+def test_a_question_set_missing_from_storage_on_the_night_fails_the_run(run):
     deps, step = run(night=date(2026, 5, 12))
 
     with pytest.raises(FileNotFoundError, match="2026-05-12-llm.json"):
         step()
 
     assert deps.llm.prepared == 0
+    assert deps.benchmark_storage.forecast_files == {}
 
 
 @pytest.mark.parametrize(

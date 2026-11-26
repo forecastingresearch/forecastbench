@@ -176,15 +176,35 @@ def test_a_forecasting_benchmark_is_a_benchmark_the_orchestrator_can_read() -> N
 
 
 NIGHT = date(2026, 10, 25)
-# Non-ASCII text and a final newline: a step that parsed the set and wrote it back would show.
-QUESTION_SET = '{\n    "question": "Will the “Südmo – décor” index rise? ✓"\n}\n'.encode()
+
+
+def question_set_files(due: date, ids: list[str]) -> dict[str, bytes]:
+    """Both files of a set due on a date, as the bucket stores them: raw UTF-8, indented."""
+    rows = question_set_rows(ids).assign(question="Will the “Südmo – décor” index rise? ✓")
+    return {
+        f"{due}-{audience}.json": json.dumps(
+            {
+                "forecast_due_date": due.isoformat(),
+                "question_set": f"{due}-{audience}.json",
+                "questions": rows.to_dict(orient="records"),
+            },
+            indent=4,
+            ensure_ascii=False,
+        ).encode()
+        for audience in ("llm", "human")
+    }
 
 
 def publish_tonight(
-    benchmark: ForecastingBenchmark, stored: dict[tuple[str, date], bytes]
+    benchmark: ForecastingBenchmark,
+    stored: dict[str, bytes],
+    repository: FakeDatasetsRepository | None = None,
 ) -> FakeDatasetsRepository:
-    storage, repository = FakeBenchmarkStorage(), FakeDatasetsRepository()
-    storage.llm_question_set_files.update(stored)
+    storage = FakeBenchmarkStorage()
+    repository = FakeDatasetsRepository() if repository is None else repository
+    storage.question_set_files.update(
+        {("example", name): content for name, content in stored.items()}
+    )
     task = Task(night=NIGHT, stage="example.publish_question_set", unit=benchmark, key=None)
 
     benchmark.publish_question_set(
@@ -194,19 +214,20 @@ def publish_tonight(
     return repository
 
 
-def test_publish_question_set_releases_the_set_due_that_night_as_stored() -> None:
+def test_publish_question_set_releases_the_llm_set_due_that_night_with_the_bytes_stored() -> None:
     benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0})
+    tonight = question_set_files(NIGHT, ["q1", "q2"])
 
     repository = publish_tonight(
         benchmark,
         {
-            ("example", date(2026, 10, 11)): b"{}",
-            ("example", NIGHT): QUESTION_SET,
-            ("example", date(2026, 11, 8)): b"[]",
+            **question_set_files(date(2026, 10, 11), ["q0"]),
+            **tonight,
+            **question_set_files(date(2026, 11, 8), ["q3"]),
         },
     )
 
-    assert repository.question_sets == {("example", NIGHT): QUESTION_SET}
+    assert repository.question_sets == {("example", NIGHT): tonight["2026-10-25-llm.json"]}
     assert repository.latest_question_sets == {"example": NIGHT}
 
 
@@ -219,11 +240,23 @@ def test_publish_question_set_releases_nothing_when_question_sets_are_not_publis
     assert repository.question_sets == {}
 
 
-def test_publish_question_set_fails_when_no_set_is_due_that_night() -> None:
+@pytest.mark.parametrize(
+    "tonight, missing",
+    [([], "2026-10-25-llm.json"), (["2026-10-25-llm.json"], "2026-10-25-human.json")],
+    ids=["no set", "no human set"],
+)
+def test_publish_question_set_fails_naming_the_file_it_lacks(
+    tonight: list[str], missing: str
+) -> None:
     benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0})
+    files = question_set_files(date(2026, 10, 11), ["q0"])
+    files.update({name: question_set_files(NIGHT, ["q1"])[name] for name in tonight})
+    repository = FakeDatasetsRepository()
 
-    with pytest.raises(FileNotFoundError):
-        publish_tonight(benchmark, {("example", date(2026, 10, 11)): b"{}"})
+    with pytest.raises(FileNotFoundError, match=missing):
+        publish_tonight(benchmark, files, repository)
+
+    assert repository.question_sets == {}
 
 
 CURATION_NIGHT = date(2026, 10, 15)
@@ -349,7 +382,7 @@ def test_create_question_set_stores_the_drawn_sets_due_the_freeze_window_after_t
     benchmark, _sampler = create_tonight(storage)
 
     due = CURATION_NIGHT + timedelta(days=benchmark.question_sampling.freeze_window_days)
-    question_set = storage.question_sets[("example", due)]
+    question_set = storage.read_question_set("example", due)
     assert question_set.forecast_due_date == date(2026, 10, 25)
     assert question_set.llm["id"].tolist() == ["q1", "q2"]
     assert question_set.human["id"].tolist() == ["q2"]
@@ -428,7 +461,7 @@ def test_create_question_set_draws_nothing_when_a_sampled_source_is_not_current(
     with pytest.raises(StaleSources, match=f"No question set is drawn on 2026-10-15: {message}"):
         create_tonight(storage)
 
-    assert storage.question_sets == {}
+    assert storage.question_set_files == {}
 
 
 def test_create_question_set_names_every_stale_source() -> None:
@@ -477,7 +510,7 @@ def test_create_question_set_draws_nothing_when_a_sampled_source_s_task_failed_t
     assert str(stale.value) == (
         f"No question set is drawn on 2026-10-15: kalshi's {stage} task failed tonight."
     )
-    assert storage.question_sets == {}
+    assert storage.question_set_files == {}
 
 
 def test_create_question_set_draws_when_every_sampled_source_s_tasks_succeeded_tonight(
@@ -546,7 +579,8 @@ def test_the_set_created_on_the_curation_night_is_published_on_its_due_date(
         task, Deps(storage, repository, FakeNotifier(), FakeForecasterIdentities(), sources={})
     )
 
-    published = json.loads(repository.question_sets[("example", due)])
-    assert published["forecast_due_date"] == "2026-10-25"
-    assert [question["id"] for question in published["questions"]] == ["q1", "q2"]
+    published = repository.question_sets[("example", due)]
+    assert published == storage.question_set_files[("example", "2026-10-25-llm.json")]
+    assert json.loads(published)["forecast_due_date"] == "2026-10-25"
+    assert [question["id"] for question in json.loads(published)["questions"]] == ["q1", "q2"]
     assert repository.latest_question_sets == {"example": due}

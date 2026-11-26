@@ -17,15 +17,34 @@ from adapters.gcs_storage import GcsStorage
 from adapters.git_datasets_repository import GitDatasetsRepository
 from main import worker
 
-# Non-ASCII text, four-space indent and a final newline: a parse and a rewrite between the bucket
-# and the push would change these bytes.
-QUESTION = "Will the “Südmo – décor” index rise? ✓"
+# Non-ASCII text, an escaped quote and a line break: the push must hold the bucket's bytes.
+QUESTION = 'Will the “Südmo – décor” index say "yes"?\nIt rises ✓'
 
 
 def recorded(filename):
-    """Return the bytes the stubbed bucket holds for a question set file."""
-    payload = {"question_set": filename, "question": QUESTION}
-    return (json.dumps(payload, indent=4, ensure_ascii=False) + "\n").encode("utf-8")
+    """Return the bytes the stubbed bucket holds for a question set file, as the writer wrote it."""
+    question = {
+        "id": "q1",
+        "source": "fred",
+        "question": QUESTION,
+        "resolution_criteria": "Resolves to the value at the source's page.",
+        "background": "N/A",
+        "market_info_open_datetime": "N/A",
+        "market_info_close_datetime": "N/A",
+        "market_info_resolution_criteria": "N/A",
+        "url": "https://example.org/series",
+        "freeze_datetime": "2026-10-01T00:00:00+00:00",
+        "freeze_datetime_value": "4.1",
+        "freeze_datetime_value_explanation": "The latest value, in €.",
+        "source_intro": "The question comes from a data series.",
+        "resolution_dates": ["2026-10-18", "2026-11-10"],
+    }
+    payload = {
+        "forecast_due_date": filename[:10],
+        "question_set": filename,
+        "questions": [question],
+    }
+    return json.dumps(payload, indent=4, ensure_ascii=False).encode("utf-8")
 
 
 @pytest.fixture()
@@ -60,9 +79,15 @@ def publish_stubs(monkeypatch):
     monkeypatch.setenv("QUESTION_SETS_BUCKET", "question-sets")
     monkeypatch.setenv("RUNNING_LOCALLY", "0")
     seen = {
-        "bucket": ["2026-09-27-llm.json", "2026-10-11-llm.json", "latest-llm.json"],
+        "bucket": [
+            "2026-09-27-human.json",
+            "2026-09-27-llm.json",
+            "2026-10-11-human.json",
+            "2026-10-11-llm.json",
+            "latest-human.json",
+            "latest-llm.json",
+        ],
         "mirror": None,
-        "downloads": [],
         "pushes": [],
         "pushed_bytes": [],
         "posts": [],
@@ -74,7 +99,6 @@ def publish_stubs(monkeypatch):
 
     def fake_download(bucket_name, filename, local_filename=None):
         assert bucket_name == "question-sets"
-        seen["downloads"].append(filename)
         Path(local_filename).write_bytes(recorded(filename))
         return local_filename
 
@@ -120,12 +144,8 @@ def test_publish_question_set_pushes_the_set_and_a_latest_symlink_to_the_dataset
 
     local_folder = tmp_path / "datasets" / "question_sets"
     latest = local_folder / "latest-llm.json"
-    assert publish_stubs["downloads"] == ["2026-10-11-llm.json"]
     assert latest.is_symlink() and os.readlink(latest) == "2026-10-11-llm.json"
-    assert json.loads(latest.read_text(encoding="utf-8")) == {
-        "question_set": "2026-10-11-llm.json",
-        "question": QUESTION,
-    }
+    assert latest.read_bytes() == recorded("2026-10-11-llm.json")
     assert publish_stubs["pushes"] == [
         {
             "repo_url": "git@github.com:org/datasets.git",
@@ -179,7 +199,6 @@ def test_publish_question_set_stages_but_does_not_push_when_running_locally(
     publish("2026-10-11", local_dir=tmp_path)
 
     local_folder = tmp_path / "datasets" / "question_sets"
-    assert publish_stubs["downloads"] == ["2026-10-11-llm.json"]
     assert os.readlink(local_folder / "latest-llm.json") == "2026-10-11-llm.json"
     assert publish_stubs["pushes"] == []
 
@@ -187,7 +206,7 @@ def test_publish_question_set_stages_but_does_not_push_when_running_locally(
 def test_publish_question_set_fails_when_the_set_is_not_in_the_bucket(
     publish, publish_stubs, tmp_path
 ):
-    """No set under today's name means creation did not run; nothing is downloaded or pushed.
+    """No set under today's name means creation did not run; nothing is pushed.
 
     The task posts its failure.
     """
@@ -197,10 +216,24 @@ def test_publish_question_set_fails_when_the_set_is_not_in_the_bucket(
     assert str(error.value) == (
         "Question set 2026-10-25-llm.json not found in bucket question-sets."
     )
-    assert publish_stubs["downloads"] == []
     assert publish_stubs["pushes"] == []
     assert publish_stubs["posts"] == [
         "Task failed: `binary.publish_question_set` for binary, key None, on the night of "
         "2026-10-25 (execution None, task 0).\nFileNotFoundError: Question set "
         "2026-10-25-llm.json not found in bucket question-sets."
     ]
+
+
+def test_publish_question_set_fails_when_the_human_set_is_not_in_the_bucket(
+    publish, publish_stubs, tmp_path
+):
+    """The set is read whole: a set without its human file is published nowhere."""
+    publish_stubs["bucket"].remove("2026-10-11-human.json")
+
+    with pytest.raises(FileNotFoundError) as error:
+        publish("2026-10-11", local_dir=tmp_path)
+
+    assert str(error.value) == (
+        "Question set 2026-10-11-human.json not found in bucket question-sets."
+    )
+    assert publish_stubs["pushes"] == []

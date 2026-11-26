@@ -62,16 +62,18 @@ def _no_extraction(prompt: str) -> str:
 
 
 def _run_step(question_set: dict, monkeypatch) -> tuple[FakeBenchmarkStorage, FixedRun]:
-    """Run binary's step in test mode on the published question set; return the storage."""
+    """Run binary's step in test mode on the question set, stored as its LLM and human set."""
     due = question_set["forecast_due_date"]
     monkeypatch.setenv("TEST_OR_PROD", "TEST")
     storage = FakeBenchmarkStorage()
-    repository = FakeDatasetsRepository()
-    repository.question_set_files[("binary", f"{due}-llm.json")] = json.dumps(question_set).encode()
+    for audience in ("llm", "human"):
+        storage.question_set_files[("binary", f"{due}-{audience}.json")] = json.dumps(
+            {**question_set, "question_set": f"{due}-{audience}.json"}
+        ).encode()
     model_run = FixedRun()
     deps = Deps(
         benchmark_storage=storage,
-        datasets_repository=repository,
+        datasets_repository=FakeDatasetsRepository(),
         notifier=FakeNotifier(),
         forecaster_identities=FakeForecasterIdentities(),
         sources={},
@@ -232,11 +234,9 @@ def test_llm_forecaster_pipeline_offline_writes_forecast_set(monkeypatch):
 
 @pytest.mark.live  # reads the published question set over the network
 def test_llm_forecaster_pipeline_accepts_real_published_question_set(monkeypatch):
-    from adapters.git_datasets_repository import GitDatasetsRepository
+    from adapters.git_datasets_repository import read_question_set_json
 
-    published = GitDatasetsRepository(local_dir="/tmp").read_question_set_json(
-        "binary", "2026-05-24-llm.json"
-    )
+    published = read_question_set_json("2026-05-24-llm.json")
     FixedRun.calls.clear()
 
     storage, model_run = _run_step(published, monkeypatch)

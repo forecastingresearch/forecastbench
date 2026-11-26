@@ -207,6 +207,7 @@ def test_a_final_file_whose_upload_fails_is_logged_as_written_and_the_transcript
     from core.protocols import Deps
     from core.stage import Task
     from core.types import SourceType
+    from tests.factories import make_question_set_file, make_question_set_row
     from tests.fakes import (
         FakeDatasetsRepository,
         FakeForecasterIdentities,
@@ -226,33 +227,18 @@ def test_a_final_file_whose_upload_fails_is_logged_as_written_and_the_transcript
         return real_upload(bucket_name, local_filename, destination_folder, filename=filename)
 
     monkeypatch.setattr(gcs_storage.gcp.storage, "upload", upload)
-    repository = FakeDatasetsRepository()
-    question = {
-        "id": "m1",
-        "source": "metaculus",
-        "question": "Will it?",
-        "resolution_criteria": "Criteria.",
-        "background": "Background.",
-        "market_info_close_datetime": "2026-07-01",
-        "market_info_resolution_criteria": "N/A",
-        "url": "https://example.com/m1",
-        "freeze_datetime": "2026-04-30",
-        "freeze_datetime_value": "0.5",
-        "freeze_datetime_value_explanation": "The price.",
-        "resolution_dates": "N/A",
-    }
-    dataset_question = {
-        **question,
-        "id": "d1",
-        "source": "fred",
-        "resolution_dates": ["2026-06-01"],
-    }
-    repository.question_set_files[("binary", "2026-05-10-llm.json")] = json.dumps(
-        {"forecast_due_date": "2026-05-10", "questions": [dataset_question, question]}
-    ).encode()
+    question = make_question_set_row("m1", "metaculus", "N/A", url="https://example.com/m1")
+    dataset_question = make_question_set_row("d1", "fred", ["2026-06-01"])
+    for audience in ("llm", "human"):
+        local_bucket.seed_question_set(
+            f"2026-05-10-{audience}.json",
+            json.loads(
+                make_question_set_file("2026-05-10", audience, [dataset_question, question])
+            ),
+        )
     deps = Deps(
         benchmark_storage=GcsStorage(local_dir=tmp_path),
-        datasets_repository=repository,
+        datasets_repository=FakeDatasetsRepository(),
         notifier=FakeNotifier(),
         forecaster_identities=FakeForecasterIdentities(),
         sources={},

@@ -21,7 +21,12 @@ from core.types import Output, SourceQuestionBank, SourceType
 from main.registries import SOURCES
 from pipeline.forecasting import QuestionSetNotResolvedError
 from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
-from tests.factories import make_question_df, make_resolution_df
+from tests.factories import (
+    make_question_df,
+    make_question_set_file,
+    make_question_set_row,
+    make_resolution_df,
+)
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -33,12 +38,12 @@ DUE = "2025-01-01"
 NIGHT = date(2025, 2, 1)
 FRED_DATES = ["2025-01-08", "2025-01-31", "2025-04-01"]
 LLM_SET = [
-    {"id": "m1", "source": "metaculus", "resolution_dates": "N/A"},
-    {"id": "m2", "source": "metaculus", "resolution_dates": "N/A"},
-    {"id": "m-odd", "source": "metaculus", "resolution_dates": "N/A"},
-    {"id": ["m1", "m2"], "source": "metaculus", "resolution_dates": "N/A"},
-    {"id": "f1", "source": "fred", "resolution_dates": FRED_DATES},
-    {"id": "f2", "source": "fred", "resolution_dates": FRED_DATES},
+    make_question_set_row("m1", "metaculus", "N/A"),
+    make_question_set_row("m2", "metaculus", "N/A"),
+    make_question_set_row("m-odd", "metaculus", "N/A"),
+    make_question_set_row(["m1", "m2"], "metaculus", "N/A"),
+    make_question_set_row("f1", "fred", FRED_DATES),
+    make_question_set_row("f2", "fred", FRED_DATES),
 ]
 HUMAN_SET = [LLM_SET[0], LLM_SET[4]]
 ODD_MARKET_WARNING = (
@@ -158,14 +163,18 @@ def round_deps():
         f"{DUE}/{DUE}.E.human.json": HUMAN,
         "2025-01-15/2025-01-15.B.external.json": EXTERNAL,
     }
-    repository = FakeDatasetsRepository()
-    for audience, questions in (("llm", LLM_SET), ("human", HUMAN_SET)):
-        repository.question_set_files[("binary", f"{DUE}-{audience}.json")] = json.dumps(
-            {"forecast_due_date": DUE, "questions": questions}
-        ).encode()
+    store_question_set(storage, LLM_SET, HUMAN_SET)
     identities = FakeForecasterIdentities()
     identities.without_prompt_context[("ForecastBench", "gpt-zero-shot", "OpenAI")] = True
-    return Deps(storage, repository, FakeNotifier(), identities, SOURCES)
+    return Deps(storage, FakeDatasetsRepository(), FakeNotifier(), identities, SOURCES)
+
+
+def store_question_set(storage: FakeBenchmarkStorage, llm: list[dict], human: list[dict]) -> None:
+    """Store the round's question set, due `DUE`, as the question sets bucket holds it."""
+    for audience, questions in (("llm", llm), ("human", human)):
+        storage.question_set_files[("binary", f"{DUE}-{audience}.json")] = make_question_set_file(
+            DUE, audience, questions
+        )
 
 
 def resolve(deps: Deps, night: date = NIGHT) -> None:
@@ -449,6 +458,75 @@ def test_resolve_forecasts_fails_when_a_question_set_cannot_be_resolved(round_de
     assert round_deps.benchmark_storage.resolution_sets == {}
 
 
+@pytest.mark.parametrize("missing", ["llm", "human"])
+def test_resolve_forecasts_fails_naming_a_question_set_file_missing_from_storage(
+    round_deps, missing
+):
+    """A missing file is no set that cannot be resolved: the error leaves the step as it is."""
+    del round_deps.benchmark_storage.question_set_files[("binary", f"{DUE}-{missing}.json")]
+
+    with pytest.raises(FileNotFoundError, match=f"{DUE}-{missing}.json"):
+        resolve(round_deps)
+
+    assert round_deps.benchmark_storage.processed_forecast_files == {}
+    assert round_deps.benchmark_storage.resolution_sets == {}
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"[]", b'{"forecast_due_date": "2025-01-01", "question_set": "2025-01-01-llm.json"}'],
+    ids=["a list", "no questions"],
+)
+def test_resolve_forecasts_fails_on_a_question_set_that_holds_no_questions(round_deps, content):
+    round_deps.benchmark_storage.question_set_files[("binary", f"{DUE}-llm.json")] = content
+
+    with pytest.raises(QuestionSetNotResolvedError) as error:
+        resolve(round_deps)
+
+    assert str(error.value) == f"Question set {DUE}-llm.json holds no questions."
+    assert isinstance(error.value.__cause__, ValueError)
+    assert round_deps.benchmark_storage.processed_forecast_files == {}
+
+
+def test_a_round_forecast_on_the_llm_set_only_is_resolved(round_deps):
+    del round_deps.benchmark_storage.forecast_files[f"{DUE}/{DUE}.E.human.json"]
+
+    resolve(round_deps)
+
+    assert ("binary", f"{DUE}/{DUE}.B.external.json") in (
+        round_deps.benchmark_storage.processed_forecast_files
+    )
+    assert ("binary", f"{DUE}/{DUE}.E.human.json") not in (
+        round_deps.benchmark_storage.processed_forecast_files
+    )
+
+
+def test_a_file_s_forecasts_on_dates_its_own_set_does_not_ask_are_dropped_before_any_check(
+    round_deps,
+):
+    """The human set's dates rule the human file, even on a date the LLM set asks about.
+
+    The human file forecasts f1 twice on a date only the LLM set asks (on f2). Those rows are
+    dropped as invalid dates, so they are no duplicate, and the file is resolved.
+    """
+    llm_only_date = "2025-01-20"
+    llm = [
+        make_question_set_row("f2", "fred", [*FRED_DATES, llm_only_date])
+        if question["id"] == "f2"
+        else question
+        for question in LLM_SET
+    ]
+    store_question_set(round_deps.benchmark_storage, llm, HUMAN_SET)
+    extra = {"id": "f1", "source": "fred", "forecast": 0.6, "resolution_date": llm_only_date}
+    human = round_deps.benchmark_storage.forecast_files[f"{DUE}/{DUE}.E.human.json"]
+    human["forecasts"] = [*human["forecasts"], extra, extra]
+
+    resolve(round_deps)
+
+    rows = processed_rows(round_deps, "E.human.json")
+    assert {date_ for (qid, _, date_) in rows if qid == "f1"} == {"2025-01-08", "2025-01-31"}
+
+
 def test_resolve_forecasts_fails_on_a_file_that_forecasts_a_dataset_question_twice(round_deps):
     duplicated = EXTERNAL | {"forecasts": EXTERNAL["forecasts"] + EXTERNAL["forecasts"][-1:]}
     round_deps.benchmark_storage.forecast_files[f"{DUE}/{DUE}.B.external.json"] = duplicated
@@ -476,10 +554,10 @@ def test_resolve_forecasts_fails_on_a_forecastbench_llm_run_it_does_not_know(rou
 def test_resolve_forecasts_logs_the_sources_of_each_type_in_name_order(caplog):
     """The breakdown lists the sources as the job always did, whatever the catalog's order."""
     questions = [
-        {"id": "k1", "source": "kalshi", "resolution_dates": "N/A"},
-        {"id": "m1", "source": "metaculus", "resolution_dates": "N/A"},
-        {"id": "d1", "source": "dbnomics", "resolution_dates": FRED_DATES},
-        {"id": "f1", "source": "fred", "resolution_dates": FRED_DATES},
+        make_question_set_row("k1", "kalshi", "N/A"),
+        make_question_set_row("m1", "metaculus", "N/A"),
+        make_question_set_row("d1", "dbnomics", FRED_DATES),
+        make_question_set_row("f1", "fred", FRED_DATES),
     ]
     storage = FakeBenchmarkStorage()
     storage.question_bank = {
@@ -506,12 +584,15 @@ def test_resolve_forecasts_logs_the_sources_of_each_type_in_name_order(caplog):
     storage.forecast_files = {
         f"{DUE}/{DUE}.B.external.json": forecast_file("OrgB", "Model B", "OrgB", forecasts=rows)
     }
-    repository = FakeDatasetsRepository()
-    repository.question_set_files[("binary", f"{DUE}-llm.json")] = json.dumps(
-        {"forecast_due_date": DUE, "questions": questions}
-    ).encode()
+    store_question_set(storage, questions, questions)
     reversed_catalog = {name: SOURCES[name] for name in sorted(SOURCES, reverse=True)}
-    deps = Deps(storage, repository, FakeNotifier(), FakeForecasterIdentities(), reversed_catalog)
+    deps = Deps(
+        storage,
+        FakeDatasetsRepository(),
+        FakeNotifier(),
+        FakeForecasterIdentities(),
+        reversed_catalog,
+    )
 
     with caplog.at_level(logging.INFO, logger="pipeline"):
         resolve(deps)

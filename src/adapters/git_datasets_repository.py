@@ -6,14 +6,11 @@ import os
 import posixpath
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import urlopen
 
-import pandas as pd
-
-from core.types import Output, make_columns_hashable
+from core.types import Audience, Output, QuestionSet, question_set_filename
 
 from . import env
 
@@ -113,36 +110,34 @@ class GitDatasetsRepository:
 
     local_dir: str | os.PathLike  # a release is staged under it, in the repository's layout
 
-    def write_question_set(self, name: str, due_date: date, content: bytes) -> None:
+    def write_question_set(self, question_set: QuestionSet) -> None:
         """Push the LLM question set to `datasets/question_sets/`, also as `latest-llm.json`.
 
-        The latest set is a symlink to the dated file, the pointer
-        `_io.get_latest_llm_question_set_metadata` follows. Both are staged under
-        `<local_dir>/datasets/question_sets/` and go out in one commit.
+        The file is the one `QuestionSet.serialize` writes. The latest set is a symlink to the
+        dated file, the pointer `_io.get_latest_llm_question_set_metadata` follows. Both are
+        staged under `<local_dir>/datasets/question_sets/` and go out in one commit.
 
         Args:
-          name (str): The benchmark's name
-          due_date (date): The forecast due date of the question set
-          content (bytes): The question set file, published as given
+          question_set (QuestionSet): The question set
         """
         # `adapters.git` imports GitPython, which not every job that stages this module installs.
         from . import git, keys
 
-        question_set = f"{due_date.isoformat()}-llm.json"
+        filename = question_set_filename(question_set.forecast_due_date, Audience.LLM)
         local_folder = f"{self.local_dir}/{DATASETS_QUESTION_SETS_GIT_FOLDER}"
-        local_filename = f"{local_folder}/{question_set}"
+        local_filename = f"{local_folder}/{filename}"
         os.makedirs(local_folder, exist_ok=True)
-        Path(local_filename).write_bytes(content)
+        Path(local_filename).write_bytes(question_set.serialize(Audience.LLM))
 
         # The symlink is committed as one, so it must point at the bare name of its sibling.
         latest_question_set = latest_question_set_filename("llm")
         latest_filename = f"{local_folder}/{latest_question_set}"
         if os.path.exists(latest_filename):
             os.remove(latest_filename)
-        os.symlink(question_set, latest_filename)
+        os.symlink(filename, latest_filename)
 
         if env.RUNNING_LOCALLY:
-            logger.info(f"Running locally; not pushing {question_set} to git.")
+            logger.info(f"Running locally; not pushing {filename} to git.")
             return
 
         mirrors = keys.get_secret_that_may_not_exist("HUGGING_FACE_REPO_URL")
@@ -150,10 +145,10 @@ class GitDatasetsRepository:
         git.clone_and_push_files(
             repo_url=keys.API_GITHUB_DATASET_REPO_URL,
             files={
-                local_filename: f"{DATASETS_QUESTION_SETS_GIT_FOLDER}/{question_set}",
+                local_filename: f"{DATASETS_QUESTION_SETS_GIT_FOLDER}/{filename}",
                 latest_filename: f"{DATASETS_QUESTION_SETS_GIT_FOLDER}/{latest_question_set}",
             },
-            commit_message=f"publish {question_set}.",
+            commit_message=f"publish {filename}.",
             mirrors=mirrors,
         )
 
@@ -198,22 +193,3 @@ class GitDatasetsRepository:
         )
         if committed:
             logger.info(f"Pushed {len(staged)} dataset files to git in a single commit.")
-
-    def read_question_set_json(self, name: str, question_set: str) -> dict:
-        """Return a question set as its raw file on GitHub holds it.
-
-        Args:
-          name (str): The benchmark's name
-          question_set (str): The question set file's name, such as `2026-10-25-llm.json`
-        """
-        return read_question_set_json(question_set)
-
-    def read_question_set(self, name: str, question_set: str) -> pd.DataFrame:
-        """Return the questions of a question set from the repository's raw files on GitHub.
-
-        Args:
-          name (str): The benchmark's name
-          question_set (str): The question set file's name, such as `2026-10-25-llm.json`
-        """
-        data = read_question_set_json(question_set)
-        return make_columns_hashable(pd.DataFrame(data.get("questions")))

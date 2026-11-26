@@ -7,7 +7,6 @@ import pytest
 
 from adapters import gcs_storage, git_datasets_repository
 from adapters.gcs_storage import GcsStorage
-from adapters.git_datasets_repository import GitDatasetsRepository
 from core.types import QuestionSet
 from orchestration import _io
 
@@ -113,24 +112,6 @@ def test_read_question_set_json_preserves_json_error_from_raw_file(monkeypatch):
 
     with pytest.raises(json.JSONDecodeError):
         _io.read_question_set_json("2026-05-10-llm.json", run_locally=False)
-
-
-def test_read_question_set_returns_the_published_questions_as_a_dataframe(monkeypatch):
-    def fake_urlopen(url, timeout):
-        return _json_response(
-            {
-                "forecast_due_date": "2026-05-10",
-                "question_set": "2026-05-10-llm.json",
-                "questions": [{"id": "q1", "source": "fred"}],
-            }
-        )
-
-    monkeypatch.setattr(git_datasets_repository, "urlopen", fake_urlopen)
-
-    df = GitDatasetsRepository(local_dir="/tmp").read_question_set("binary", "2026-05-10-llm.json")
-
-    assert isinstance(df, pd.DataFrame)
-    assert df.to_dict(orient="records") == [{"id": "q1", "source": "fred"}]
 
 
 def test_get_latest_llm_question_set_metadata_uses_latest_file(monkeypatch):

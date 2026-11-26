@@ -23,6 +23,8 @@ import pandas as pd
 import pytest
 
 from adapters import slack
+from adapters.gcs_storage import GcsStorage
+from adapters.git_datasets_repository import GitDatasetsRepository
 from core import constants
 from main import registries, worker
 from pipeline.forecasting import StaleSources
@@ -215,6 +217,24 @@ def test_the_job_writes_the_same_bytes_for_the_same_bank_and_seed(bank, monkeypa
         "latest-llm.json": expected[f"{DUE}-llm.json"],
         "latest-human.json": expected[f"{DUE}-human.json"],
     }
+
+
+def test_the_set_published_on_its_due_date_has_the_bytes_the_job_wrote(bank, monkeypatch, tmp_path):
+    """The publish step reads the set back and writes it again: the pushed file keeps the pin."""
+    monkeypatch.setenv("RANDOM_SEED", "0")
+    bank()
+    monkeypatch.setenv("RUNNING_LOCALLY", "1")  # stage the push, do not make it
+    monkeypatch.setattr(worker, "GcsStorage", lambda local_dir: GcsStorage(tmp_path / "bucket"))
+    monkeypatch.setattr(
+        worker, "GitDatasetsRepository", lambda local_dir: GitDatasetsRepository(tmp_path / "git")
+    )
+    for name, value in {"NIGHT": DUE.isoformat(), "STAGE": "binary.publish_question_set"}.items():
+        monkeypatch.setenv(name, value)
+
+    worker.main()
+
+    staged = tmp_path / "git" / "datasets" / "question_sets" / f"{DUE}-llm.json"
+    assert hashlib.sha256(staged.read_bytes()).hexdigest() == SEEDED[0][f"{DUE}-llm.json"]
 
 
 # Numpy's global generator, seeded with 7 before the run.

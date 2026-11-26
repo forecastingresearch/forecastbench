@@ -6,7 +6,6 @@ resolution dates, and a question of a source that is neither.
 """
 
 import dataclasses
-import json
 import logging
 from datetime import date
 
@@ -19,6 +18,7 @@ from core.stage import Task
 from core.types import SourceType
 from pipeline.forecasting import ForecastingBenchmark
 from rules.dummy_forecasters import always, imputed, random
+from tests.factories import make_question_set_file, make_question_set_row
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -45,7 +45,7 @@ FILES = [
 
 
 def question(qid: object, source: str, resolution_dates: object) -> dict:
-    return {"id": qid, "source": source, "question": "?", "resolution_dates": resolution_dates}
+    return make_question_set_row(qid, source, resolution_dates)
 
 
 QUESTIONS = [
@@ -80,17 +80,13 @@ def run(
     **declared: str,
 ) -> FakeBenchmarkStorage:
     storage = FakeBenchmarkStorage() if storage is None else storage
-    repository = FakeDatasetsRepository()
-    content = {
-        "forecast_due_date": DUE,
-        "question_set": f"{DUE}-llm.json",
-        **declared,
-        "questions": questions,
-    }
-    repository.question_set_files[("binary", f"{DUE}-llm.json")] = json.dumps(content).encode()
+    for audience in ("llm", "human"):
+        storage.question_set_files[("binary", f"{DUE}-{audience}.json")] = make_question_set_file(
+            DUE, audience, questions, **declared
+        )
     deps = Deps(
         benchmark_storage=storage,
-        datasets_repository=repository,
+        datasets_repository=FakeDatasetsRepository(),
         notifier=FakeNotifier(),
         forecaster_identities=FakeForecasterIdentities(),
         sources={},
@@ -217,7 +213,7 @@ def test_the_step_logs_that_it_creates_the_dummy_forecasts(caplog):
     ]
 
 
-def test_a_set_that_was_not_published_fails_and_writes_nothing():
+def test_a_set_missing_from_storage_fails_and_writes_nothing():
     storage = FakeBenchmarkStorage()
     deps = Deps(
         benchmark_storage=storage,
@@ -247,10 +243,7 @@ def test_a_set_that_names_another_file_or_due_date_stops_the_step_before_any_fil
     with pytest.raises(ValueError) as error:
         run(storage=storage, **declared)
 
-    assert str(error.value) == (
-        f"The step read {DUE}-llm.json, which names itself {read}; it forecasts "
-        f"{DUE}-llm.json, due {DUE}."
-    )
+    assert str(error.value) == f"Question set {DUE}-llm.json names itself {read}."
     assert storage.forecast_files == {}
 
 
