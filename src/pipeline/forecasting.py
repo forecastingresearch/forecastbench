@@ -124,8 +124,7 @@ class ForecastingBenchmark(Benchmark):
         `question_sampling.filters` narrow in order, each given the benchmark's own metadata, and
         `question_sampling.sampler` draws both sets from what they keep, given that metadata too.
         `RANDOM_SEED`, for testing only, seeds one generator for every draw; unset, as in
-        deployment, the draws come from numpy's global generator. `RUNNING_LOCALLY` shows the
-        sampling plots.
+        deployment, the draws come from numpy's global generator.
 
         Before anything else is read, every source the shares name must be current on the night:
         current through its last scheduled night, by its cadence (`pipeline.shared.is_stale`), and
@@ -168,7 +167,6 @@ class ForecastingBenchmark(Benchmark):
         questions = deps.benchmark_storage.read_questions(sampled)
         seed = os.environ.get("RANDOM_SEED")
         random_state = None if not seed else np.random.RandomState(int(seed))
-        show_plots = bool(int(os.environ.get("RUNNING_LOCALLY", False)))
 
         candidates = prepare_candidates(
             questions, dfmeta, deps.sources, cfg, freeze_datetime, forecast_datetime
@@ -179,9 +177,7 @@ class ForecastingBenchmark(Benchmark):
         for by_source in candidates.values():
             for source_name, dfq in by_source.items():
                 logger.info(f"Kept {len(dfq):,} questions from {source_name} after the filters.")
-        question_sets = cfg.sampler(
-            candidates, cfg, meta, random_state, forecast_datetime, show_plots
-        )
+        question_sets = cfg.sampler(candidates, cfg, meta, random_state, forecast_datetime)
         deps.benchmark_storage.write_question_set(
             QuestionSet(
                 benchmark=self.name,

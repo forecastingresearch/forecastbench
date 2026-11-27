@@ -23,9 +23,9 @@ from .types import (
 if TYPE_CHECKING:
     from .benchmark import QuestionSamplingConfig
 
-# The last two: the forecast due date at midnight, and whether to show the sampling plots.
+# The last argument is the forecast due date at midnight, tz-aware UTC.
 type Sampler = Callable[
-    [Candidates, QuestionSamplingConfig, Table, RandomState | None, datetime, bool],
+    [Candidates, QuestionSamplingConfig, Table, RandomState | None, datetime],
     dict[Audience, DataFrame[QuestionSetFrame]],
 ]
 # The candidates it keeps, given the candidates and the benchmark's own metadata.

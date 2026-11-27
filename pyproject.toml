@@ -203,7 +203,8 @@ disable_error_code = ["import-untyped"]
 module = ["pipeline._leaderboard"]
 disable_error_code = ["arg-type", "call-overload", "operator", "union-attr"]
 
-# The sampling plots import plotly when a local run shows them; the jobs do not install it.
+# The leaderboard's histograms of the simulated scores import plotly when a local run shows them;
+# the jobs do not install it.
 [[tool.mypy.overrides]]
 module = ["plotly", "plotly.*"]
 ignore_missing_imports = true

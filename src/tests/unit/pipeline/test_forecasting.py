@@ -66,7 +66,6 @@ def no_questions(
     meta: Table,
     random_state: RandomState | None,
     forecast_datetime: datetime,
-    show_plots: bool,
 ) -> dict[Audience, DataFrame[QuestionSetFrame]]:
     return {
         Audience.LLM: DataFrame[QuestionSetFrame](),
@@ -369,7 +368,6 @@ class RecordingSampler:
         meta: Table,
         random_state: RandomState | None,
         forecast_datetime: datetime,
-        show_plots: bool,
     ) -> dict[Audience, DataFrame[QuestionSetFrame]]:
         self.calls.append(
             {
@@ -378,7 +376,6 @@ class RecordingSampler:
                 "meta": meta,
                 "random_state": random_state,
                 "forecast_datetime": forecast_datetime,
-                "show_plots": show_plots,
             }
         )
         return {
@@ -469,7 +466,6 @@ def test_create_question_set_samples_each_source_s_eligible_questions_by_source_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("RANDOM_SEED", raising=False)
-    monkeypatch.delenv("RUNNING_LOCALLY", raising=False)
 
     benchmark, sampler = create_tonight(bank_of_two_sources())
 
@@ -482,7 +478,6 @@ def test_create_question_set_samples_each_source_s_eligible_questions_by_source_
     assert call["cfg"] is benchmark.question_sampling
     assert call["forecast_datetime"] == datetime(2026, 10, 25, tzinfo=timezone.utc)
     assert call["random_state"] is None
-    assert call["show_plots"] is False
 
 
 def candidate_ids(candidates: Candidates) -> dict[str, list[str]]:
@@ -572,13 +567,11 @@ def test_create_question_set_draws_from_one_generator_seeded_by_random_seed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("RANDOM_SEED", "7")
-    monkeypatch.setenv("RUNNING_LOCALLY", "1")
 
     _benchmark, sampler = create_tonight(bank_of_two_sources())
 
     (call,) = sampler.calls
     assert call["random_state"].randint(1_000_000) == RandomState(7).randint(1_000_000)
-    assert call["show_plots"] is True
 
 
 @pytest.mark.parametrize(

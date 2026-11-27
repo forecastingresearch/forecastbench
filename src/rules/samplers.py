@@ -85,7 +85,6 @@ def stratified(
     meta: Table,
     random_state: int | RandomState | None,
     forecast_datetime: datetime,
-    show_plots: bool,
 ) -> dict[Audience, DataFrame[QuestionSetFrame]]:
     """Draw the LLM set by source, category and market bins, and the human set from it.
 
@@ -103,7 +102,6 @@ def stratified(
             ``None`` draws from numpy's global generator.
         forecast_datetime (datetime): The forecast due date, at midnight; tz-aware UTC, like the
             datetimes stored in the question bank
-        show_plots (bool): Whether to show the sampling distribution plots (local runs only)
 
     Returns
         question_sets (dict[Audience, DataFrame[QuestionSetFrame]]): The rows of each set
@@ -150,7 +148,6 @@ def stratified(
             cfg=cfg,
             market_sources=market_sources,
         ),
-        show_plots=show_plots,
         question_set_target=Audience.LLM,
         forecast_datetime=forecast_datetime,
         random_state=random_state,
@@ -163,7 +160,6 @@ def stratified(
         questions=LLM_QUESTIONS,
         to_questions=HUMAN_QUESTIONS,
         single_generation_func=human_sample_questions,
-        show_plots=show_plots,
         question_set_target=Audience.HUMAN,
         forecast_datetime=forecast_datetime,
         random_state=random_state,

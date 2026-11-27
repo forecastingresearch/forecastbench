@@ -16,7 +16,6 @@ from ._sampling_report import (
     log_all_market_source_sampling,
     log_sampling_summary,
     log_source_sampling,
-    plot_sampling_distribution,
 )
 
 
@@ -24,7 +23,6 @@ def process_questions(
     questions: dict,
     to_questions: dict,
     single_generation_func: Callable,
-    show_plots: bool,
     question_set_target: Audience,
     forecast_datetime: datetime,
     random_state: int | np.random.RandomState | None = None,
@@ -39,10 +37,9 @@ def process_questions(
         to_questions (dict): Allocation info keyed by source with "num_questions_to_sample"
         single_generation_func (Callable): Sampling function taking (values, n, random_state) and
             returning a DataFrame
-        show_plots (bool): Whether to display distribution plots
         question_set_target (Audience): Target question set ("llm" or "human")
         forecast_datetime (datetime): The forecast due date, used to bin market questions by time
-            horizon in the sampling logs and plots
+            horizon in the sampling logs
         random_state: Seed/``np.random.RandomState`` threaded to ``single_generation_func`` for
             reproducibility. ``None`` (default) samples without a fixed seed.
         cfg (QuestionSamplingConfig): The benchmark's sampling config, with the bins
@@ -86,40 +83,11 @@ def process_questions(
             market_available.append(df_available)
             market_sampled.append(df_sampled.copy())
 
-        if show_plots and source in market_sources and question_set_target != Audience.HUMAN:
-            # Plot per-source distribution
-            available_with_bins = add_bin_columns(df_available, forecast_datetime, cfg)
-            sampled_with_bins = add_bin_columns(df_sampled.copy(), forecast_datetime, cfg)
-            plot_sampling_distribution(
-                sampled_with_bins,
-                available_with_bins,
-                num_single,
-                cfg,
-                source_name=source,
-            )
-
     assert len(market_sampled) > 0, "Should not arrive here."
 
     total_market_requested = sum(
         to_questions[s]["num_questions_to_sample"] for s in to_questions if s in market_sources
     )
-
-    if show_plots:
-        # Plot overall market distribution
-        df_all_sampled = add_bin_columns(
-            pd.concat(market_sampled, ignore_index=True), forecast_datetime, cfg
-        )
-        df_all_available = add_bin_columns(
-            pd.concat(market_available, ignore_index=True), forecast_datetime, cfg
-        )
-        plot_sampling_distribution(
-            df_all_sampled,
-            df_all_available,
-            total_market_requested,
-            cfg,
-            source_name=f"ALL SOURCES ({question_set_target.value.upper()} SET)",
-            source_counts=[(source, got, want) for source, got, want, _ in source_summaries],
-        )
 
     log_sampling_summary(
         source_summaries,

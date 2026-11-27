@@ -255,9 +255,7 @@ class TestQuestionSetShape:
             candidates = prepare_candidates(
                 questions, dfmeta, SOURCES, cfg, FREEZE_DATETIME, FORECAST_DATETIME
             )
-            return stratified(
-                candidates, cfg, pd.DataFrame(), random_state, FORECAST_DATETIME, False
-            )
+            return stratified(candidates, cfg, pd.DataFrame(), random_state, FORECAST_DATETIME)
 
         by_int, by_generator = sample(0), sample(np.random.RandomState(0))
         for audience in Audience:

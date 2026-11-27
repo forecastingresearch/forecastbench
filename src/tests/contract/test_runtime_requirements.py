@@ -317,7 +317,8 @@ IMPORT_NAMES = {"fri-utils": "utils", "slack-sdk": "slack_sdk"}
 # `google-cloud-secret-manager`, which requires `google-api-core` (their package metadata), and
 # every bundle installs fri-utils.
 GOOGLE_MODULES_INSTALLED_WITH = {"utils": ("google.cloud.secretmanager", "google.api_core")}
-# Imported only inside the function that shows the sampling plots, which only a local run calls.
+# Imported only inside the leaderboard's histograms of the simulated scores, which only a local run
+# shows.
 LOCAL_ONLY_PACKAGES = {"plotly"}
 # Imports inside functions that no job deployed from a Makefile calls, which the walk leaves out.
 # The jobs that reach the Slack module or `adapters.git` only through them install neither

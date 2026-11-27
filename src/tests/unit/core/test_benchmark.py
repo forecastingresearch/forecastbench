@@ -38,7 +38,7 @@ MARKET, DATASET = SourceType.MARKET, SourceType.DATASET
 LLM, HUMAN = Audience.LLM, Audience.HUMAN
 
 
-def no_questions(candidates, cfg, meta, random_state):
+def no_questions(candidates, cfg, meta, random_state, forecast_datetime):
     return {LLM: candidates, HUMAN: candidates}
 
 
