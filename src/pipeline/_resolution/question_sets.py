@@ -2,11 +2,19 @@
 
 import logging
 from datetime import date
+from typing import cast
 
 import pandas as pd
+from pandera.typing import DataFrame
 
 from core.protocols import Deps
-from core.types import Audience, QuestionBank, QuestionSet, question_set_filename
+from core.types import (
+    Audience,
+    ExplodedQuestionSetFrame,
+    QuestionBank,
+    QuestionSet,
+    question_set_filename,
+)
 
 from .explode_question_set import explode_question_set
 from .resolve_all import resolve_all
@@ -61,8 +69,9 @@ def resolve_llm_question_set(
         night=night,
     )
 
+    # `resolve_all` validates its rows as `ExplodedQuestionSetFrame` before anything else.
     df, warnings_for_slack = resolve_all(
-        df=df,
+        df=cast(DataFrame[ExplodedQuestionSetFrame], df),
         question_bank=question_bank,
         sources=deps.sources,
         forecast_due_date=question_set.forecast_due_date,
@@ -131,11 +140,11 @@ def _print_question_set_breakdown(
     logger.info("")
     logger.info(f"{human_or_llm} QUESTION SET Breakdown {forecast_due_date}")
 
-    resolution_date = [df["resolution_date"].unique()]
-    if len(resolution_date) == 0:
+    resolution_dates = [df["resolution_date"].unique()]
+    if len(resolution_dates) == 0:
         logger.error("No resolution dates to breakdown.")
         return
-    resolution_date = resolution_date[0]
+    resolution_date = resolution_dates[0]
 
     def is_combo(x):
         return isinstance(x, tuple)

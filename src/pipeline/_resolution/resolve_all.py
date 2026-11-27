@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Mapping
 from datetime import date
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -92,20 +93,23 @@ def resolve_all(
             f"{n_dates} dates, {n_single} single & {n_combo} combo questions."
         )
 
-    df = pd.concat(parts, ignore_index=True)
+    # Each part is what a source's `resolve` returns, a `ResolveReadyFrame`.
+    df_resolved = cast(DataFrame[ResolveReadyFrame], pd.concat(parts, ignore_index=True))
 
     # Remove unresolved data-source rows
-    n_pre_drop = len(df)
-    df = df[~(df["source"].isin(dataset_sources) & (~df["resolved"]))]
-    unresolved_drop = n_pre_drop - len(df)
+    n_pre_drop = len(df_resolved)
+    df_resolved = df_resolved[
+        ~(df_resolved["source"].isin(dataset_sources) & (~df_resolved["resolved"]))
+    ]
+    unresolved_drop = n_pre_drop - len(df_resolved)
     if unresolved_drop > 0:
         logger.info(f"Dropped {unresolved_drop:,} dataset questions that have not yet resolved.")
 
     # Remove NaN resolved_to rows
-    n_pre_drop = len(df)
-    df = df[~df["resolved_to"].isna()]
-    na_drop = n_pre_drop - len(df)
+    n_pre_drop = len(df_resolved)
+    df_resolved = df_resolved[~df_resolved["resolved_to"].isna()]
+    na_drop = n_pre_drop - len(df_resolved)
     if na_drop > 0:
         logger.warning(f"! WARNING ! Dropped {na_drop:,} questions that have resolved to NaN.")
 
-    return df.reset_index(drop=True), warnings_for_slack
+    return df_resolved.reset_index(drop=True), warnings_for_slack

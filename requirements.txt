@@ -4,6 +4,7 @@ pytest==9.0.3
 pytest-mock==3.15.1
 import-linter==2.17
 mypy==2.4.1
+pandas-stubs==2.3.3.260113
 backoff
 beautifulsoup4
 certifi

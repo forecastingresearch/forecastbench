@@ -14,6 +14,7 @@ from threading import Lock
 from typing import Any
 
 import pandas as pd
+from pandera.typing import DataFrame
 
 from adapters import data_utils
 from core.constants import BENCHMARK_NAME
@@ -76,7 +77,7 @@ class FakeBenchmarkStorage:
         self.benchmark_metadata: dict[str, pd.DataFrame] = {}
 
     # A missing file fails with the `ValueError` the adapter's JSON reader raises.
-    def read_shared_metadata(self) -> pd.DataFrame:
+    def read_shared_metadata(self) -> DataFrame[MetadataFrame]:
         if self.shared_metadata is None:
             raise ValueError("The question bank holds no metadata file.")
         columns = list(MetadataFrame.to_schema().columns)

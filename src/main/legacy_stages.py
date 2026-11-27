@@ -90,7 +90,8 @@ def question_bank_summary(deps: Deps) -> str:
     df = pd.concat([df, pd.DataFrame([total])], ignore_index=True)
     for column in df.select_dtypes(include=["number"]).columns:
         df[column] = df[column].map(lambda x: f"{x:,}")
-    table = tabulate(df, headers="keys", tablefmt="psql", showindex=False)
+    # `tabulate` reads a frame as a table; its stubs' iterable of rows does not admit one.
+    table = tabulate(df, headers="keys", tablefmt="psql", showindex=False)  # type: ignore[arg-type]
     return f"```{table}```"
 
 

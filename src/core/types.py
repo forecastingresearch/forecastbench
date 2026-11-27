@@ -14,7 +14,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum, auto
-from typing import Any, Self
+from typing import Any, Self, cast
 
 import pandas as pd
 import pandera.pandas as pa
@@ -94,7 +94,7 @@ class SourceQuestionBank:
     shape (validated at runtime by the source class).
     """
 
-    dfq: pd.DataFrame  # QuestionFrame
+    dfq: DataFrame[QuestionFrame]
     dfr: pd.DataFrame  # ResolutionFrame or source-specific
     hash_mapping: dict[str, dict] | None = None
 
@@ -558,7 +558,7 @@ class QuestionSet:
             none, or a question lacks a key or a value the schema requires, or has a value of
             another type.
         """
-        frames = {}
+        frames: dict[Audience, DataFrame[QuestionSetFrame]] = {}
         for audience, content in ((Audience.LLM, llm), (Audience.HUMAN, human)):
             filename = question_set_filename(forecast_due_date, audience)
             try:
@@ -580,7 +580,8 @@ class QuestionSet:
             frame = pd.DataFrame(questions, dtype=object)
             # Before `make_columns_hashable`, which turns a missing `id` into a combination's ().
             QuestionSetFrame.validate(frame)
-            frames[audience] = make_columns_hashable(frame)
+            # `QuestionSet` validates both frames as `QuestionSetFrame` on construction.
+            frames[audience] = cast(DataFrame[QuestionSetFrame], make_columns_hashable(frame))
         return cls(benchmark, forecast_due_date, frames[Audience.LLM], frames[Audience.HUMAN])
 
 

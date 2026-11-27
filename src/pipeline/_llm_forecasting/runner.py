@@ -5,7 +5,7 @@ from collections.abc import Callable, Collection, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from threading import Lock
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import pandas as pd
 from pandera.typing import DataFrame
@@ -487,7 +487,13 @@ def iter_model_forecasts(
         if market_rows is None or market_rows.empty:
             raise RuntimeError(f"No market forecasts were produced for variant {variant.key}.")
         market_success_counts[variant] = len(market_rows)
-        rows = _sorted_forecast_rows(rows=pd.concat([dataset_rows, market_rows], ignore_index=True))
+        # Both parts are `ForecastFrame` rows; the stubs drop the schema type through `pd.concat`.
+        rows = _sorted_forecast_rows(
+            rows=cast(
+                DataFrame[ForecastFrame],
+                pd.concat([dataset_rows, market_rows], ignore_index=True),
+            )
+        )
         forecast_result = ForecastResult(variant=variant, rows=rows)
         logger.info(
             f"Generated LLM forecasts variant={variant.key} rows={len(forecast_result.rows)}"

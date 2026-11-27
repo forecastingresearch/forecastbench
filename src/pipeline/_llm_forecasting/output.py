@@ -96,7 +96,8 @@ def forecast_rows_to_records(rows: DataFrame[ForecastFrame]) -> list[dict[str, A
     """Return validated forecast rows as the records of a forecast file, a missing value as None."""
     validated_rows = ForecastFrame.validate(rows)
     object_rows = validated_rows.astype(object)
-    return object_rows.where(pd.notnull(object_rows), None).to_dict(orient="records")
+    # `pandas` takes None as `other`; the stubs' overloads of `where` leave it out.
+    return object_rows.where(pd.notnull(object_rows), None).to_dict(orient="records")  # type: ignore[call-overload]
 
 
 def all_stored_message(

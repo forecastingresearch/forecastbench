@@ -4,6 +4,7 @@ import logging
 from copy import deepcopy
 from datetime import datetime, timedelta
 from functools import partial
+from typing import cast
 
 import pandas as pd
 from numpy.random import RandomState
@@ -170,7 +171,12 @@ def stratified(
         market_sources=market_sources,
     )
 
+    # Every sampler's sets go into a `QuestionSet`, which validates them as `QuestionSetFrame`.
     return {
-        Audience.LLM: build_question_set(LLM_QUESTIONS, forecast_datetime),
-        Audience.HUMAN: build_question_set(HUMAN_QUESTIONS, forecast_datetime),
+        Audience.LLM: cast(
+            DataFrame[QuestionSetFrame], build_question_set(LLM_QUESTIONS, forecast_datetime)
+        ),
+        Audience.HUMAN: cast(
+            DataFrame[QuestionSetFrame], build_question_set(HUMAN_QUESTIONS, forecast_datetime)
+        ),
     }
