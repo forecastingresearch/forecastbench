@@ -135,8 +135,7 @@ def test_publish_question_set_pushes_the_set_and_a_latest_symlink_to_the_dataset
 ):
     """The dated set and `latest-llm.json` land in `datasets/question_sets/` in one commit.
 
-    The symlink is committed as one, so its target is the bare name of the dated file next to it:
-    that is the pointer `get_latest_llm_question_set_metadata` follows on the raw GitHub URL.
+    The symlink is committed as one, so its target is the bare name of the dated file next to it.
     """
     publish_stubs["mirror"] = "git@hf.co:datasets/org/forecastbench.git"
 

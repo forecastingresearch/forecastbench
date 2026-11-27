@@ -9,7 +9,11 @@ Run from the repository root:
         --model-run gpt-5-mini-2025-08-07-run-variant-01
 
 Omit --model-run to test all configured ForecastBench model runs. Omit
---forecast-due-date to use the latest LLM question-set metadata.
+--forecast-due-date to use the newest question set due today or earlier.
+
+The set's two files, `<due date>-llm.json` and `<due date>-human.json`, are read from the
+question sets bucket, or with --run-locally from the current folder. The bucket is the one
+`QUESTION_SETS_BUCKET` names, so load `variables.mk` into the environment first.
 """
 
 import argparse
@@ -18,6 +22,7 @@ import os
 import sys
 import uuid
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Sequence
@@ -128,7 +133,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--forecast-due-date",
         default=os.getenv("FORECAST_DUE_DATE"),
-        help="Forecast due date to smoke test. Defaults to FORECAST_DUE_DATE or latest LLM set.",
+        help=(
+            "Forecast due date to smoke test. Defaults to FORECAST_DUE_DATE, or the newest set "
+            "due today or earlier."
+        ),
     )
     parser.add_argument(
         "--sample-size",
@@ -148,16 +156,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--run-locally",
         action="store_true",
-        help="Read question-set metadata and questions from local files.",
+        help="Read the question set from local files.",
     )
     return parser.parse_args()
-
-
-def _get_io_module() -> Any:
-    """Return orchestration IO module without importing it at smoke_test import time."""
-    from orchestration import _io
-
-    return _io
 
 
 def _get_configured_model_runs() -> list[Any]:
@@ -377,6 +378,60 @@ def run_smoke_test(
     return SmokeRun(results=results, forecast_file_paths=forecast_file_paths)
 
 
+def _newest_due_date(due_dates: Sequence[date], today: date) -> date:
+    """Return the newest due date that is today or earlier.
+
+    Raises:
+      ValueError: No due date is today or earlier.
+    """
+    due = [due_date for due_date in due_dates if due_date <= today]
+    if not due:
+        raise ValueError(
+            f"No question set is due on {today} or earlier; name one with --forecast-due-date."
+        )
+    return max(due)
+
+
+def _read_question_set(forecast_due_date: str | None, run_locally: bool, local_dir: Path) -> Any:
+    """Return `binary`'s LLM question set for the due date.
+
+    Without a due date, the newest set due today or earlier, never one due in the future. Both
+    files of the set are read and checked, from the question sets bucket, or with `run_locally`
+    from the current folder.
+
+    Args:
+      forecast_due_date (str | None): The forecast due date, `YYYY-MM-DD`
+      run_locally (bool): Read the files of the current folder, not the bucket
+      local_dir (Path): Where the storage keeps the files it writes
+    """
+    from adapters.gcs_storage import GcsStorage
+    from benchmarks.binary import binary
+    from core import dates
+    from core.types import Audience, QuestionSet, question_set_due_dates, question_set_filename
+
+    storage = GcsStorage(local_dir=local_dir)
+    if forecast_due_date is not None:
+        due_date = date.fromisoformat(forecast_due_date)
+    elif run_locally:
+        due_date = _newest_due_date(question_set_due_dates(os.listdir()), dates.get_date_today())
+    else:
+        due_date = _newest_due_date(
+            storage.read_question_set_due_dates(binary.name), dates.get_date_today()
+        )
+
+    if run_locally:
+        files = {
+            audience: Path(question_set_filename(due_date, audience)).read_bytes()
+            for audience in Audience
+        }
+        question_set = QuestionSet.parse(
+            binary.name, due_date, llm=files[Audience.LLM], human=files[Audience.HUMAN]
+        )
+    else:
+        question_set = storage.read_question_set(binary.name, due_date)
+    return _get_question_set_module().PublishedQuestionSet.from_question_set(question_set)
+
+
 def _sample_question_set(question_set: Any, sample_size: int) -> Any:
     """Return a question set containing only sampled smoke questions."""
     question_set_module = _get_question_set_module()
@@ -414,20 +469,8 @@ def main() -> None:
     """Load questions, validate providers, run smoke checks, and exit."""
     logging.basicConfig(level=logging.INFO)
     args = parse_args()
-    forecast_due_date = args.forecast_due_date
-    _io = _get_io_module()
-    if forecast_due_date is None:
-        metadata = _io.get_latest_llm_question_set_metadata(run_locally=args.run_locally)
-        forecast_due_date = metadata["forecast_due_date"]
-
-    question_set_module = _get_question_set_module()
-    question_set_data = _io.read_question_set_json(
-        f"{forecast_due_date}-llm.json",
-        run_locally=args.run_locally,
-    )
-    question_set = question_set_module.PublishedQuestionSet.from_question_set_json(
-        question_set_data
-    )
+    output_dir = _new_output_dir()
+    question_set = _read_question_set(args.forecast_due_date, args.run_locally, output_dir)
     sampled_question_set = _sample_question_set(question_set, sample_size=args.sample_size)
     configured_model_runs = _get_configured_model_runs()
     shared_model_runs_module = _get_shared_model_runs_module()
@@ -441,7 +484,7 @@ def main() -> None:
     smoke_run = run_smoke_test(
         model_runs=selected_model_runs,
         question_set=sampled_question_set,
-        output_dir=_new_output_dir(),
+        output_dir=output_dir,
     )
     _log_results(smoke_run)
     sys.exit(exit_code_for_results(smoke_run.results))

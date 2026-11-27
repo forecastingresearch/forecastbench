@@ -1,10 +1,13 @@
+import json
 import logging
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from main import smoke_test
+from tests.factories import make_question_set_file, make_question_set_row
 
 
 def test_select_model_runs_defaults_to_all():
@@ -302,9 +305,53 @@ def test_log_results_includes_runtime_timing(caplog):
     ]
 
 
-def test_main_uses_latest_metadata_and_configured_paths(monkeypatch):
+SET_QUESTIONS = [
+    make_question_set_row("dataset-2", "fred", ["2026-06-14"]),
+    make_question_set_row("market-2", "metaculus", "N/A"),
+    make_question_set_row("dataset-1", "acled", ["2026-06-14"]),
+    make_question_set_row("market-1", "manifold", "N/A"),
+    make_question_set_row("dataset-3", "wikipedia", ["2026-06-14"]),
+    make_question_set_row("market-3", "polymarket", "N/A"),
+]
+
+
+STORED_SETS = {
+    "2026-04-26": SET_QUESTIONS[:2],
+    "2026-05-10": SET_QUESTIONS,
+    "2026-05-24": SET_QUESTIONS[2:4],
+}
+
+
+@pytest.fixture(params=["bucket", "local"])
+def stored_question_sets(request, monkeypatch, tmp_path):
+    """Store the sets due 2026-04-26, 2026-05-10 and 2026-05-24, and return `main`'s flags.
+
+    In the question sets bucket, or, with `--run-locally`, in the current folder, under the
+    names the bucket gives them. The last set created, due 2026-05-24, is also the latest copy.
+    """
+    if request.param == "bucket":
+        store = request.getfixturevalue("local_bucket").seed_question_set
+        flags = []
+    else:
+        monkeypatch.chdir(tmp_path)
+
+        def store(filename, payload):
+            (tmp_path / filename).write_text(json.dumps(payload))
+
+        flags = ["--run-locally"]
+
+    for due, questions in STORED_SETS.items():
+        for audience in ("llm", "human"):
+            content = json.loads(make_question_set_file(due, audience, questions))
+            store(f"{due}-{audience}.json", content)
+            if due == "2026-05-24":
+                store(f"latest-{audience}.json", content)
+    return flags
+
+
+def run_main(monkeypatch, args: list[str]) -> tuple[int, dict]:
+    """Run `main` with the command line arguments, up to the model runs, which are stand-ins."""
     calls = {}
-    expected_output_dir = Path(smoke_test.SMOKE_OUTPUT_DIR) / "run-1"
     selected_run = SimpleNamespace(
         model_run_key="b-run-variant-01",
         slug="b-slug",
@@ -319,42 +366,6 @@ def test_main_uses_latest_metadata_and_configured_paths(monkeypatch):
             provider=SimpleNamespace(name="Provider A"),
         ),
     ]
-    available_runs = [
-        *configured_runs,
-        selected_run,
-    ]
-
-    monkeypatch.delenv("FORECAST_DUE_DATE", raising=False)
-    monkeypatch.setattr(
-        smoke_test.sys,
-        "argv",
-        ["smoke_test.py", "--model-run", "b-run-variant-01", "--sample-size", "2"],
-    )
-
-    def read_question_set_json(filename, run_locally=False):
-        calls["read_question_set_json"] = (filename, run_locally)
-        return {
-            "forecast_due_date": "2026-05-10",
-            "question_set": "2026-05-10-llm.json",
-            "questions": [
-                {"id": "dataset-2", "source": "fred"},
-                {"id": "market-2", "source": "metaculus"},
-                {"id": "dataset-1", "source": "acled"},
-                {"id": "market-1", "source": "manifold"},
-                {"id": "dataset-3", "source": "wikipedia"},
-                {"id": "market-3", "source": "polymarket"},
-            ],
-        }
-
-    class FakeQuestionSet(SimpleNamespace):
-        @classmethod
-        def from_question_set_json(cls, data):
-            calls["parsed_question_set_json"] = data
-            return cls(
-                forecast_due_date=data["forecast_due_date"],
-                question_set_filename=data["question_set"],
-                questions=data["questions"],
-            )
 
     def configure_provider_keys(selected_runs):
         calls["configured"] = list(selected_runs)
@@ -375,23 +386,11 @@ def test_main_uses_latest_metadata_and_configured_paths(monkeypatch):
             forecast_file_paths=["/tmp/smoke/b.json"],
         )
 
+    monkeypatch.delenv("FORECAST_DUE_DATE", raising=False)
     monkeypatch.setattr(
-        smoke_test,
-        "_get_io_module",
-        lambda: SimpleNamespace(
-            get_latest_llm_question_set_metadata=lambda run_locally=False: {
-                "forecast_due_date": "2026-05-10",
-                "question_set": "latest",
-            },
-            read_question_set_json=read_question_set_json,
-        ),
-    )
-    monkeypatch.setattr(
-        smoke_test,
-        "_get_question_set_module",
-        lambda: SimpleNamespace(
-            PublishedQuestionSet=FakeQuestionSet,
-        ),
+        smoke_test.sys,
+        "argv",
+        ["smoke_test.py", "--model-run", "b-run-variant-01", "--sample-size", "2", *args],
     )
     monkeypatch.setattr(smoke_test, "_get_configured_model_runs", lambda: configured_runs)
     monkeypatch.setattr(
@@ -402,30 +401,69 @@ def test_main_uses_latest_metadata_and_configured_paths(monkeypatch):
     monkeypatch.setattr(
         smoke_test,
         "_get_shared_model_runs_module",
-        lambda: SimpleNamespace(MODEL_RUNS=available_runs),
+        lambda: SimpleNamespace(MODEL_RUNS=[*configured_runs, selected_run]),
     )
     monkeypatch.setattr(smoke_test, "run_smoke_test", run_smoke)
-    monkeypatch.setattr(smoke_test, "_new_output_dir", lambda: expected_output_dir)
+    monkeypatch.setattr(
+        smoke_test, "_new_output_dir", lambda: Path(smoke_test.SMOKE_OUTPUT_DIR) / "run-1"
+    )
 
     with pytest.raises(SystemExit) as exc_info:
         smoke_test.main()
 
-    assert exc_info.value.code == 1
-    assert calls["read_question_set_json"] == ("2026-05-10-llm.json", False)
-    assert calls["parsed_question_set_json"]["forecast_due_date"] == "2026-05-10"
     assert calls["configured"] == [selected_run]
-    selected_model_runs, selected_question_set, output_dir = calls["smoke"]
+    selected_model_runs, _question_set, output_dir = calls["smoke"]
     assert selected_model_runs == [selected_run]
-    assert selected_question_set.questions == [
-        {"id": "dataset-1", "source": "acled"},
-        {"id": "dataset-2", "source": "fred"},
-        {"id": "market-1", "source": "manifold"},
-        {"id": "market-2", "source": "metaculus"},
+    assert output_dir == Path(smoke_test.SMOKE_OUTPUT_DIR) / "run-1"
+    return exc_info.value.code, calls
+
+
+@pytest.mark.parametrize("today", [date(2026, 5, 10), date(2026, 5, 17)], ids=str)
+def test_main_without_a_due_date_samples_the_newest_set_due_by_today(
+    monkeypatch, stored_question_sets, freeze_today, today
+):
+    """Never the set due 2026-05-24, which is not published yet, though it is the latest copy."""
+    freeze_today(today)
+
+    code, calls = run_main(monkeypatch, stored_question_sets)
+
+    assert code == 1
+    _model_runs, question_set, _output_dir = calls["smoke"]
+    assert question_set.forecast_due_date == "2026-05-10"
+    assert question_set.question_set_filename == "2026-05-10-llm.json"
+    assert question_set.questions == [
+        SET_QUESTIONS[2],
+        SET_QUESTIONS[0],
+        SET_QUESTIONS[3],
+        SET_QUESTIONS[1],
     ]
-    assert selected_question_set.forecast_due_date == "2026-05-10"
-    assert selected_question_set.question_set_filename == "2026-05-10-llm.json"
-    assert output_dir == expected_output_dir
-    assert output_dir.parent == Path(smoke_test.SMOKE_OUTPUT_DIR)
+
+
+def test_main_with_a_due_date_samples_that_question_set_though_it_is_due_later(
+    monkeypatch, stored_question_sets, freeze_today
+):
+    freeze_today(date(2026, 5, 17))
+
+    code, calls = run_main(
+        monkeypatch, ["--forecast-due-date", "2026-05-24", *stored_question_sets]
+    )
+
+    assert code == 1
+    _model_runs, question_set, _output_dir = calls["smoke"]
+    assert question_set.forecast_due_date == "2026-05-24"
+    assert question_set.question_set_filename == "2026-05-24-llm.json"
+    assert question_set.questions == SET_QUESTIONS[2:4]
+
+
+def test_main_without_a_due_date_fails_when_no_set_is_due_by_today(
+    monkeypatch, stored_question_sets, freeze_today
+):
+    freeze_today(date(2026, 4, 25))
+    monkeypatch.delenv("FORECAST_DUE_DATE", raising=False)
+    monkeypatch.setattr(smoke_test.sys, "argv", ["smoke_test.py", *stored_question_sets])
+
+    with pytest.raises(ValueError, match="due on 2026-04-25 or earlier.*--forecast-due-date"):
+        smoke_test.main()
 
 
 def test_the_command_line_path_forecasts_through_the_job_s_code_and_writes_only_locally(
@@ -437,9 +475,6 @@ def test_the_command_line_path_forecasts_through_the_job_s_code_and_writes_only_
     script, and the secrets are dummies. No bucket is set up: an upload would build the GCS
     client, which the suite's guard refuses.
     """
-    import json
-    from datetime import date
-
     from utils.llm import model_registry
     from utils.llm import model_runs as shared_model_runs
 
@@ -449,34 +484,33 @@ def test_the_command_line_path_forecasts_through_the_job_s_code_and_writes_only_
     question = {
         "resolution_criteria": "Criteria.",
         "background": "Background.",
-        "market_info_resolution_criteria": "N/A",
         "freeze_datetime": "2026-04-30",
         "freeze_datetime_value": "0.5",
         "freeze_datetime_value_explanation": "The value.",
     }
     questions = [
-        {
+        make_question_set_row(
+            "d1",
+            "fred",
+            ["2026-06-01"],
             **question,
-            "id": "d1",
-            "source": "fred",
-            "question": "Will d1 rise by {resolution_date} after {forecast_due_date}?",
-            "url": "https://example.com/d1",
-            "market_info_close_datetime": "N/A",
-            "resolution_dates": ["2026-06-01"],
-        },
-        {
+            question="Will d1 rise by {resolution_date} after {forecast_due_date}?",
+            url="https://example.com/d1",
+        ),
+        make_question_set_row(
+            "m1",
+            "metaculus",
+            "N/A",
             **question,
-            "id": "m1",
-            "source": "metaculus",
-            "question": "Will m1 resolve Yes?",
-            "url": "https://example.com/m1",
-            "market_info_close_datetime": "2026-07-01",
-            "resolution_dates": "N/A",
-        },
+            question="Will m1 resolve Yes?",
+            url="https://example.com/m1",
+            market_info_close_datetime="2026-07-01",
+        ),
     ]
-    (tmp_path / "2026-05-10-llm.json").write_text(
-        json.dumps({"forecast_due_date": "2026-05-10", "questions": questions})
-    )
+    for audience in ("llm", "human"):
+        (tmp_path / f"2026-05-10-{audience}.json").write_bytes(
+            make_question_set_file("2026-05-10", audience, questions)
+        )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(smoke_test, "SMOKE_OUTPUT_DIR", str(tmp_path / "out"))
     sent = []

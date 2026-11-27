@@ -35,6 +35,7 @@ from core.types import (
     TaskOutcome,
     TaskStatus,
     UnreadableForecastFileError,
+    question_set_due_dates,
     question_set_filename,
 )
 from sources import ALL_SOURCE_NAMES, MARKET_SOURCE_NAMES, SOURCE_METADATA
@@ -519,6 +520,17 @@ class GcsStorage:
             if question is not None and fetch is not None:
                 current[name] = min(question, fetch).astimezone(timezone.utc).date()
         return current
+
+    def read_question_set_due_dates(self, name: str) -> list[date]:
+        """Return the due dates of the benchmark's question sets, in order.
+
+        A set counts when both of its files are at the root of the question sets bucket. Not in
+        `BenchmarkStorage`: no step reads it.
+
+        Args:
+          name (str): The benchmark's name
+        """
+        return question_set_due_dates(gcp.storage.list(bucket_name=env.QUESTION_SETS_BUCKET))
 
     def write_question_set(self, question_set: QuestionSet) -> None:
         """Write each set to `<local_dir>/<due_date>-<audience>.json` and upload it.

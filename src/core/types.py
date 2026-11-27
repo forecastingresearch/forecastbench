@@ -10,7 +10,7 @@ coerce columns to the declared types and catch structural problems early.
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum, auto
@@ -473,6 +473,26 @@ def question_set_filename(forecast_due_date: date, audience: Audience) -> str:
       audience (Audience): The audience the set is for
     """
     return f"{forecast_due_date.isoformat()}-{audience.value}.json"
+
+
+def question_set_due_dates(filenames: Iterable[str]) -> list[date]:
+    """Return the due dates of the question sets whose two files are among the names, in order.
+
+    A set's files are named as `question_set_filename` names them; any other name is ignored.
+
+    Args:
+      filenames (Iterable[str]): File names, such as a folder's or a bucket's
+    """
+    found: dict[date, set[Audience]] = {}
+    for filename in filenames:
+        for audience in Audience:
+            try:
+                due_date = date.fromisoformat(filename.removesuffix(f"-{audience.value}.json"))
+            except ValueError:
+                continue
+            if filename == question_set_filename(due_date, audience):
+                found.setdefault(due_date, set()).add(audience)
+    return sorted(due_date for due_date, audiences in found.items() if audiences == set(Audience))
 
 
 @dataclass(frozen=True)

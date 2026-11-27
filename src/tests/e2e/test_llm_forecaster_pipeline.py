@@ -2,7 +2,7 @@
 
 The model boundary is the fake client, which answers from a script. The question set uses the real
 published record shape (14 keys, captured from a live ``*-llm.json``); the ``@live`` companion
-reads the actual published set to catch upstream shape drift.
+reads a real set from the question sets bucket to catch upstream shape drift.
 """
 
 import ast
@@ -17,6 +17,7 @@ from benchmarks.binary import binary
 from core.forecast_variants import ZERO_SHOT, ZERO_SHOT_WITH_FREEZE_VALUES
 from core.protocols import Deps
 from core.stage import Task
+from core.types import Audience
 from pipeline._llm_forecasting import output
 from sources import DATASET_SOURCE_NAMES, SOURCE_METADATA
 from tests._golden import check_golden
@@ -232,11 +233,12 @@ def test_llm_forecaster_pipeline_offline_writes_forecast_set(monkeypatch):
     )
 
 
-@pytest.mark.live  # reads the published question set over the network
-def test_llm_forecaster_pipeline_accepts_real_published_question_set(monkeypatch):
-    from adapters.git_datasets_repository import read_question_set_json
+@pytest.mark.live  # reads a question set from the question sets bucket
+def test_llm_forecaster_pipeline_accepts_real_published_question_set(monkeypatch, tmp_path):
+    from adapters.gcs_storage import GcsStorage
 
-    published = read_question_set_json("2026-05-24-llm.json")
+    stored = GcsStorage(local_dir=tmp_path).read_question_set(binary.name, date(2026, 5, 24))
+    published = json.loads(stored.serialize(Audience.LLM))
     FixedRun.calls.clear()
 
     storage, model_run = _run_step(published, monkeypatch)

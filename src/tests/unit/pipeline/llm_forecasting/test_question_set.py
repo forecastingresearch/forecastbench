@@ -47,31 +47,6 @@ def test_limit_questions_for_test_mode_limits_each_type():
     )
 
 
-def test_question_set_from_question_set_json():
-    question_set = question_set_module.PublishedQuestionSet.from_question_set_json(
-        {
-            "forecast_due_date": "2026-05-10",
-            "question_set": "2026-05-10-llm.json",
-            "questions": [{"id": "q1", "source": "fred"}],
-        }
-    )
-
-    assert question_set.forecast_due_date == "2026-05-10"
-    assert question_set.question_set_filename == "2026-05-10-llm.json"
-    assert question_set.questions == [{"id": "q1", "source": "fred"}]
-
-
-def test_question_set_from_question_set_json_defaults_missing_question_set():
-    question_set = question_set_module.PublishedQuestionSet.from_question_set_json(
-        {
-            "forecast_due_date": "2026-05-10",
-            "questions": [{"id": "q1", "source": "fred"}],
-        }
-    )
-
-    assert question_set.question_set_filename == "2026-05-10-llm.json"
-
-
 def test_question_set_module_does_not_load_through_boundary_reader():
     assert not hasattr(question_set_module, "QuestionSetJsonReader")
     assert not hasattr(question_set_module, "load_question_set")
@@ -110,7 +85,9 @@ def test_a_question_set_gives_the_llm_run_the_questions_its_file_holds():
 
     built = question_set_module.PublishedQuestionSet.from_question_set(question_set)
 
-    assert built == question_set_module.PublishedQuestionSet.from_question_set_json(data)
+    assert built.forecast_due_date == data["forecast_due_date"] == "2026-05-10"
+    assert built.question_set_filename == data["question_set"] == "2026-05-10-llm.json"
+    assert built.questions == data["questions"]
     for from_frame, from_file in zip(built.questions, data["questions"], strict=True):
         assert list(from_frame) == list(from_file)
         assert {k: type(v) for k, v in from_frame.items()} == {

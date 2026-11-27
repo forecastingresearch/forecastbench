@@ -1,7 +1,7 @@
-"""Question bank and question set IO that some of today's jobs and the smoke test call.
+"""Question bank IO that some of today's jobs call.
 
-The hash mappings of the ACLED and Wikipedia update jobs, the question metadata of the metadata
-jobs, and the published LLM question sets the smoke test reads.
+The hash mappings of the ACLED and Wikipedia update jobs and the question metadata of the metadata
+jobs.
 """
 
 from __future__ import annotations
@@ -18,12 +18,6 @@ from adapters import env
 # the question metadata.
 from adapters.gcs_storage import load_hash_mapping as load_hash_mapping
 from adapters.gcs_storage import load_question_metadata as load_question_metadata
-
-# The question set reader lives with the repository it reads; the smoke test reads it through `_io`.
-from adapters.git_datasets_repository import (
-    latest_question_set_filename,
-    read_question_set_json,
-)
 from core import constants
 from core.types import MetadataFrame
 
@@ -73,21 +67,3 @@ def upload_question_metadata(
         bucket_name=env.QUESTION_BANK_BUCKET,
         local_filename=local_filename,
     )
-
-
-# ---------------------------------------------------------------------------
-# Question set download
-# ---------------------------------------------------------------------------
-
-
-def get_latest_llm_question_set_metadata(run_locally: bool = False) -> dict[str, str]:
-    """Return forecast due date and question set filename for the latest LLM set."""
-    data = read_question_set_json(latest_question_set_filename("llm"), run_locally=run_locally)
-    forecast_due_date = data.get("forecast_due_date")
-    question_set = data.get("question_set")
-    if not forecast_due_date or not question_set:
-        raise ValueError("Latest LLM question set metadata is missing required fields")
-    return {
-        "forecast_due_date": forecast_due_date,
-        "question_set": question_set,
-    }

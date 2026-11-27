@@ -16,22 +16,17 @@ class PublishedQuestionSet:
     questions: list[dict]
 
     @classmethod
-    def from_question_set_json(cls, data: dict) -> "PublishedQuestionSet":
-        """Build an LLM question set from the published question set JSON."""
-        forecast_due_date = data["forecast_due_date"]
-        return cls(
-            forecast_due_date=forecast_due_date,
-            question_set_filename=data.get("question_set", f"{forecast_due_date}-llm.json"),
-            questions=data["questions"],
-        )
-
-    @classmethod
     def from_question_set(cls, question_set: QuestionSet) -> "PublishedQuestionSet":
         """Build an LLM question set from a question set's LLM file, one dict per question.
 
         The dicts are those the file holds, so a combination's `id` is a list, as published.
         """
-        return cls.from_question_set_json(json.loads(question_set.serialize(Audience.LLM)))
+        data = json.loads(question_set.serialize(Audience.LLM))
+        return cls(
+            forecast_due_date=data["forecast_due_date"],
+            question_set_filename=data["question_set"],
+            questions=data["questions"],
+        )
 
 
 def split_questions(

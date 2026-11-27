@@ -258,7 +258,8 @@ def test_no_network_guard_blocks_real_connections():
 def test_smoke_test_tooling_imports_without_orchestration_io():
     """The LLM smoke-test tool imports with ``orchestration._io`` and ``termcolor`` blocked.
 
-    It imports both at call time; a cold subprocess blocks them and imports the tool.
+    It imports `termcolor` at call time and `orchestration._io` never; a cold subprocess blocks
+    them and imports the tool.
     """
     code = """
 import importlib.abc
