@@ -29,7 +29,7 @@ def explode_question_set(
     question_set_df: pd.DataFrame,
     forecast_due_date: str,
     market_sources: list[str],
-    today: date,
+    night: date,
 ) -> pd.DataFrame:
     """Explode a question set DataFrame into resolvable rows.
 
@@ -37,7 +37,7 @@ def explode_question_set(
         question_set_df: DataFrame with columns [id, source, resolution_dates].
         forecast_due_date: ISO date string (YYYY-MM-DD).
         market_sources: The names of the market sources, whose questions get every date.
-        today: Only the resolution dates before it are kept.
+        night: Only the resolution dates before it are kept.
 
     Returns:
         Exploded DataFrame with columns [id, source, direction, forecast_due_date, resolution_date].
@@ -59,7 +59,7 @@ def explode_question_set(
     df = df.explode("resolution_dates", ignore_index=True)
     df.rename(columns={"resolution_dates": "resolution_date"}, inplace=True)
     df["resolution_date"] = pd.to_datetime(df["resolution_date"]).dt.date
-    df = df[df["resolution_date"] < today]
+    df = df[df["resolution_date"] < night]
 
     # Expand combo question directions
     df["direction"] = df.apply(

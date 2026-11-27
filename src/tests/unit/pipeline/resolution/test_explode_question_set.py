@@ -87,12 +87,12 @@ class TestExplodeQuestionSet:
         )
         result = explode_question_set(df, "2025-01-01", MARKET_SOURCE_NAMES, date(2025, 1, 15))
 
-        # Jan 31 is in the future (today=Jan 15), only Jan 8 should remain
+        # Jan 31 is in the future (night=Jan 15), only Jan 8 should remain
         dates = set(result["resolution_date"].dt.strftime("%Y-%m-%d"))
         assert dates == {"2025-01-08"}
 
     def test_today_is_excluded_yesterday_included_strict_inequality(self):
-        # The filter is `resolution_date < today` (strict): today itself is not yet resolvable.
+        # The filter is `resolution_date < night` (strict): the night itself is not yet resolvable.
         df = make_question_set_df(
             [
                 {

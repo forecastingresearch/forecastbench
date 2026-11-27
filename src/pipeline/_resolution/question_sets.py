@@ -30,7 +30,7 @@ QUESTION_SET_FIELDS = [
 def resolve_llm_question_set(
     question_set: QuestionSet,
     question_bank: QuestionBank,
-    today: date,
+    night: date,
     deps: Deps,
     market_sources: list[str],
     dataset_sources: list[str],
@@ -40,8 +40,8 @@ def resolve_llm_question_set(
     Args:
       question_set (QuestionSet): The round's question set
       question_bank (QuestionBank): Every source's questions and resolution values
-      today (date): The night: only the resolution dates before it are resolved, and an open
-        market resolves to its value on the day before it
+      night (date): Only the resolution dates before it are resolved, and an open market
+        resolves to its value on the day before it
       deps (Deps): The sources and the notifier
       market_sources (list[str]): The names of the market sources
       dataset_sources (list[str]): The names of the dataset sources
@@ -58,7 +58,7 @@ def resolve_llm_question_set(
         question_set_df=df_orig_question_set,
         forecast_due_date=forecast_due_date,
         market_sources=market_sources,
-        today=today,
+        night=night,
     )
 
     df, warnings_for_slack = resolve_all(
@@ -67,7 +67,7 @@ def resolve_llm_question_set(
         sources=deps.sources,
         forecast_due_date=question_set.forecast_due_date,
         dataset_sources=dataset_sources,
-        night=today,
+        night=night,
     )
 
     for message in warnings_for_slack:
