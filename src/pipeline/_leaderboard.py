@@ -33,6 +33,7 @@ from core.types import (
     ParityDates,
     ProcessedForecastSet,
     QuestionSubset,
+    QuestionsWithoutEffectError,
     SourceType,
     UnreadableForecastFileError,
     is_combo,
@@ -107,7 +108,8 @@ class LeaderboardRun:
     Attributes:
         benchmark (str): The benchmark's name.
         storage (BenchmarkStorage): Where the processed forecast files are read.
-        notifier (Notifier): Who is told of a file skipped and of parity dates not found.
+        notifier (Notifier): Who is told of a file skipped, of a round left out and of parity
+            dates not found.
         identities (ForecasterIdentities): Who made each file, and the release dates of the models.
         night (date): The night the leaderboard is computed for, which the rounds' ages count to.
         n_replicates (int): The number of bootstrap replicates.
@@ -605,6 +607,30 @@ def peer_score(df: pd.DataFrame) -> pd.DataFrame:
     return df[orig_cols + ["peer_score"]]
 
 
+def scored_forecasts(
+    df: pd.DataFrame,
+    source_type: SourceType,
+    *,
+    scoring_rules: List[ScoringRule],
+    market_sources: Collection[str],
+    dataset_sources: Collection[str],
+) -> pd.DataFrame:
+    """Return the forecasts on questions of a source type, each scored by every rule.
+
+    Args:
+        df (pd.DataFrame): Combined forecast set.
+        source_type (SourceType): `DATASET` or `MARKET`.
+        scoring_rules (List[ScoringRule]): The benchmark's scoring rules.
+        market_sources (Collection[str]): The names of the market sources.
+        dataset_sources (Collection[str]): The names of the dataset sources.
+    """
+    masks = get_masks(df, market_sources=market_sources, dataset_sources=dataset_sources)
+    df_qt = df[masks[source_type.name.lower()]].reset_index(drop=True)
+    for rule in scoring_rules:
+        df_qt = rule(df_qt)
+    return df_qt
+
+
 def score_models(
     df: pd.DataFrame,
     scoring_funcs: List[Callable[..., pd.DataFrame]],
@@ -678,10 +704,13 @@ def score_models(
     question_fixed_effects = {}
     for source_type in [SourceType.DATASET, SourceType.MARKET]:
         question_type = source_type.name.lower()
-        masks = get_masks(df, market_sources=market_sources, dataset_sources=dataset_sources)
-        df_qt = df[masks[question_type]].reset_index(drop=True)
-        for rule in scoring_rules:
-            df_qt = rule(df_qt)
+        df_qt = scored_forecasts(
+            df,
+            source_type,
+            scoring_rules=scoring_rules,
+            market_sources=market_sources,
+            dataset_sources=dataset_sources,
+        )
         for func in scoring_funcs:
             name = func.__name__
             if func is difficulty_adjustment:
@@ -1493,6 +1522,25 @@ def get_sota_super_parity_expected_dates(
     return summarize_parity_dates(sim_95pct_ci, leaderboard_intersection_date)
 
 
+def combined_forecasts(
+    leaderboard_entries: List[pd.DataFrame], run: LeaderboardRun
+) -> pd.DataFrame:
+    """Return the forecasts a leaderboard scores, each with its model's age at the due date.
+
+    Args:
+        leaderboard_entries (List[pd.DataFrame]): Processed forecasts by model and date.
+        run (LeaderboardRun): The run, whose identities give the release dates.
+    """
+    df = combine_forecasting_rounds(leaderboard_entries)
+    df = get_model_release_date_info(
+        df=df,
+        add_model_age_at_due_date=True,
+        add_model_release_date=False,
+        identities=run.identities,
+    )
+    return filter_to_tournament_leaderboard_models(df=df)
+
+
 def make_leaderboard(
     leaderboard_entries: List[pd.DataFrame],
     spec: ForecastLeaderboardSpec,
@@ -1511,14 +1559,7 @@ def make_leaderboard(
     """
     logger.info(colored(f"Making {spec.name} leaderboard", "red"))
 
-    df = combine_forecasting_rounds(leaderboard_entries)
-    df = get_model_release_date_info(
-        df=df,
-        add_model_age_at_due_date=True,
-        add_model_release_date=False,
-        identities=run.identities,
-    )
-    df = filter_to_tournament_leaderboard_models(df=df)
+    df = combined_forecasts(leaderboard_entries, run)
 
     # The scoring functions to consider
     primary_scoring_func = run.scoring.difficulty_adjustment
@@ -1623,14 +1664,7 @@ def make_preliminary_leaderboard(
     """
     logger.info(colored("Making preliminary leaderboard", "red"))
 
-    df = combine_forecasting_rounds(leaderboard_entries)
-    df = get_model_release_date_info(
-        df=df,
-        add_model_age_at_due_date=True,
-        add_model_release_date=False,
-        identities=run.identities,
-    )
-    df = filter_to_tournament_leaderboard_models(df=df)
+    df = combined_forecasts(leaderboard_entries, run)
 
     primary_scoring_func = run.scoring.difficulty_adjustment
     scoring_funcs = [
@@ -1837,14 +1871,69 @@ def download_and_compile_processed_forecast_files(
     return leaderboard_entries, valid_dates
 
 
+def leave_out_rounds_without_question_effects(
+    leaderboard_entries: List[pd.DataFrame], rounds: List[str], run: LeaderboardRun
+) -> Tuple[List[pd.DataFrame], List[str]]:
+    """Leave out each round with a dataset question the difficulty adjustment estimates no effect for.
+
+    The adjustment is fitted on the dataset questions of every round, as the scoring fits it. A
+    round left out is left out whole, its market questions too, and a person is told. A question
+    still without an effect once they are left out stops the scoring.
+
+    Args:
+        leaderboard_entries (List[pd.DataFrame]): Processed forecasts by model and date.
+        rounds (List[str]): Their forecast due dates.
+        run (LeaderboardRun): The run.
+
+    Returns:
+        Tuple[List[pd.DataFrame], List[str]]: The entries and the forecast due dates kept.
+    """
+    adjustment = run.scoring.difficulty_adjustment
+    if adjustment is None or not leaderboard_entries:
+        return leaderboard_entries, rounds
+    dataset = scored_forecasts(
+        combined_forecasts(leaderboard_entries, run),
+        SourceType.DATASET,
+        scoring_rules=run.scoring.scoring_rules,
+        market_sources=run.market_sources,
+        dataset_sources=run.dataset_sources,
+    )
+    try:
+        adjustment(dataset, SourceType.DATASET)
+        return leaderboard_entries, rounds
+    except QuestionsWithoutEffectError as error:
+        lacking = dataset[dataset["question_pk"].isin(error.question_pks)]
+    # A dataset question has one `question_pk` per horizon; count each question once.
+    questions = lacking.drop_duplicates(["forecast_due_date", "source", "id"])
+    per_round = questions["forecast_due_date"].astype(str)
+    for due, n in sorted(per_round.value_counts().items()):
+        message = (
+            f"Leaderboard: too few forecasts to estimate the difficulty of {n} of the {due} "
+            "round's dataset questions. Dropping the round from evaluation."
+        )
+        logger.warning(message)
+        run.notifier.warn(message)
+    left_out = set(per_round)
+    return (
+        [
+            entry
+            for entry in leaderboard_entries
+            if not entry["forecast_due_date"].astype(str).isin(left_out).any()
+        ],
+        [due for due in rounds if due not in left_out],
+    )
+
+
 def compute_leaderboard(
     run: LeaderboardRun, spec: ForecastLeaderboardSpec
 ) -> Tuple[LeaderboardOutputs, List[str]]:
     """Compute one leaderboard of the benchmark, and the outputs that come with it.
 
-    A leaderboard of every question comes with the question fixed effects and the parity dates.
-    The rows are ranked by the spec's ranking column. The columns' tooltips name the number of
-    bootstrap replicates.
+    A round whose Always 0.5 file is missing or cannot be read is left out, and so is a round in
+    which too few forecasts estimate the difficulty of some dataset questions; a person is told of
+    each. A leaderboard of every question comes with the question fixed effects and the parity
+    dates. The rows are ranked by the spec's ranking column. The columns' tooltips name the number
+    of bootstrap replicates.
 
     Args:
         run (LeaderboardRun): The run.
@@ -1856,6 +1945,9 @@ def compute_leaderboard(
     logger.info(colored(f"Making {spec.name} leaderboard.", "red"))
     leaderboard_entries, valid_dates = download_and_compile_processed_forecast_files(
         run=run, spec=spec
+    )
+    leaderboard_entries, valid_dates = leave_out_rounds_without_question_effects(
+        leaderboard_entries, valid_dates, run
     )
     question_fixed_effects, parity_dates = None, None
     if spec.question_subset is QuestionSubset.ALL:

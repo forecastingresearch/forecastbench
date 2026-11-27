@@ -3,7 +3,7 @@
 import pandas as pd
 import pytest
 
-from core.types import SourceType
+from core.types import QuestionsWithoutEffectError, SourceType
 from rules.adjustments import two_way_fixed_effects
 from rules.scoring import brier
 from tests.factories import make_leaderboard_entries
@@ -96,9 +96,28 @@ def test_a_dataset_question_s_effect_counts_an_llm_run_a_day_younger_than_the_li
     assert not effects(added).equals(effects(ADJUSTMENT(rows, SourceType.DATASET)))
 
 
-def test_a_question_no_forecaster_of_the_estimate_forecast_has_no_effect_and_fails():
+@pytest.mark.parametrize(
+    "model", ["Always 0.5", "young-llm"], ids=["no forecaster of the estimate", "one forecaster"]
+)
+def test_a_dataset_question_too_few_forecast_has_no_effect_and_fails_naming_it(model):
     rows = scores("fred")
-    lone = forecaster(rows.iloc[[0]], "Always 0.5").iloc[[1]].assign(question_pk="lone")
+    lone = forecaster(
+        rows.iloc[[0]], model, model_organization="Anthropic", model_age_at_due_date=30
+    ).iloc[[1]]
+    lone = lone.assign(question_pk="lone")
 
-    with pytest.raises(ValueError, match="Estimated num. of question fixed effects"):
+    with pytest.raises(QuestionsWithoutEffectError, match="Estimated num. of question fixed") as e:
         ADJUSTMENT(pd.concat([rows, lone], ignore_index=True), SourceType.DATASET)
+
+    assert e.value.question_pks == ["lone"]
+
+
+def test_a_market_question_the_named_forecaster_did_not_forecast_has_no_effect_and_fails():
+    rows = scores("metaculus")
+    missing = rows["question_pk"].iloc[0]
+    rows = rows[~((rows["question_pk"] == missing) & (rows["model"] == "Imputed Forecaster"))]
+
+    with pytest.raises(QuestionsWithoutEffectError) as e:
+        ADJUSTMENT(rows, SourceType.MARKET)
+
+    assert e.value.question_pks == [missing]

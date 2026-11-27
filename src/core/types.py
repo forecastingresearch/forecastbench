@@ -10,7 +10,7 @@ coerce columns to the declared types and catch structural problems early.
 """
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum, auto
@@ -195,6 +195,27 @@ class UnreadableForecastFileError(Exception):
 
     The message says which file and why.
     """
+
+
+class QuestionsWithoutEffectError(ValueError):
+    """A difficulty adjustment that estimates no effect for some of the questions it is given.
+
+    Attributes:
+      question_pks (list[str]): Those questions, by `question_pk`
+    """
+
+    def __init__(self, message: str, question_pks: Collection[str] = ()) -> None:
+        """Hold the message and the questions.
+
+        `question_pks` has a default so the error crosses from a bootstrap worker process:
+        unpickling calls the class with the message alone, then restores the attribute.
+
+        Args:
+          message (str): What is wrong
+          question_pks (Collection[str]): The questions without an effect
+        """
+        super().__init__(message)
+        self.question_pks = list(question_pks)
 
 
 def make_columns_hashable(df: pd.DataFrame) -> pd.DataFrame:

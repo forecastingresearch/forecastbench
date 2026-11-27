@@ -22,10 +22,13 @@ from core.stage import Task
 from core.types import SourceType, StepOutcome, TaskOutcome, TaskStatus
 from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
 from tests._leaderboard_run import (
+    DATASET_SOURCES,
     NIGHT,
     PASSING,
+    filename,
     forecasters,
     processed_forecast_sets,
+    questions,
 )
 from tests.fakes import (
     FakeBenchmarkStorage,
@@ -245,6 +248,42 @@ def test_a_round_without_its_always_0_5_file_is_left_out_and_a_person_told(key: 
     assert staged(deps) == staged(without_the_round) != []
     assert isinstance(deps.notifier, FakeNotifier)
     assert deps.notifier.warnings == [SKIPPED, LEFT_OUT, left_out(PASSING[1])]
+
+
+@pytest.mark.parametrize("key", ["tournament", "preliminary"])
+def test_a_round_too_few_forecasters_estimate_the_difficulty_of_is_left_out_and_a_person_told(
+    key: str,
+) -> None:
+    deps = fake_deps()
+    assert isinstance(deps.benchmark_storage, FakeBenchmarkStorage)
+    # One LLM run and no human baseline: each dataset question of the round has one forecast its
+    # difficulty is estimated from. The dummy forecasters and the external teams stay.
+    for forecaster in forecasters():
+        llm = forecaster["fields"].get("model_run_key") is not None
+        human = forecaster["model"] in BENCHMARK.scoring.human_baselines
+        if (llm and forecaster["model"] != "gpt-5-mini") or human:
+            name = ("binary", f"{PASSING[1]}/{filename(forecaster, PASSING[1])}")
+            deps.benchmark_storage.processed_forecast_files.pop(name, None)
+    without_the_round = fake_deps()
+    assert isinstance(without_the_round.benchmark_storage, FakeBenchmarkStorage)
+    files = without_the_round.benchmark_storage.processed_forecast_files
+    for name in [name for name in files if name[1].startswith(f"{PASSING[1]}/")]:
+        del files[name]
+
+    BENCHMARK.compute_leaderboards(task(key), deps)
+    BENCHMARK.compute_leaderboards(task(key), without_the_round)
+
+    assert staged(deps) == staged(without_the_round) != []
+    n_dataset = len(
+        {row["id"] for row in questions(PASSING[1]) if row["source"] in DATASET_SOURCES}
+    )
+    assert isinstance(deps.notifier, FakeNotifier)
+    assert deps.notifier.warnings == [
+        SKIPPED,
+        LEFT_OUT,
+        f"Leaderboard: too few forecasts to estimate the difficulty of {n_dataset} of the "
+        f"{PASSING[1]} round's dataset questions. Dropping the round from evaluation.",
+    ]
 
 
 def test_the_rows_are_ranked_and_ordered_by_the_spec_s_ranking_column() -> None:

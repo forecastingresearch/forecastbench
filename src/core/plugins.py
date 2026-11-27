@@ -36,7 +36,8 @@ type Cadence = Callable[[date], bool]
 # The resolved forecasts, one row per forecast, with the rule's score of each in a column of its own.
 type ScoringRule = Callable[[Table], Table]
 # The scored forecasts on questions of one source type, with each adjusted score in a column named
-# for the adjustment, beside the question's `question_fixed_effect`.
+# for the adjustment, beside the question's `question_fixed_effect`. It raises
+# `QuestionsWithoutEffectError` naming the questions it estimates no effect for.
 type DifficultyAdjustment = Callable[[Table, SourceType], Table]
 # Why a leaderboard drops a forecast set, judged on as much of it as has been read, or None to
 # keep it.

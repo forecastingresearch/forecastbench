@@ -4,7 +4,7 @@ from collections.abc import Collection
 
 from core.constants import BENCHMARK_NAME
 from core.plugins import DifficultyAdjustment
-from core.types import SourceType, Table
+from core.types import QuestionsWithoutEffectError, SourceType, Table
 
 
 def two_way_fixed_effects(
@@ -43,7 +43,11 @@ def two_way_fixed_effects(
           Table: The scores with `two_way_fixed_effects` and `question_fixed_effect` columns.
 
         Raises:
-          ValueError: The source type has no estimate, or a question has no fixed effect.
+          ValueError: The source type has no estimate.
+          QuestionsWithoutEffectError: A question has no fixed effect: a market question
+            `market_effects_from` did not forecast, or a dataset question with fewer than two
+            forecasts the estimate keeps. pyfixest drops the singletons of a question or of a
+            forecaster until none is left, so dropping one can leave a question with one.
         """
         df = scores.copy()
         df_fe = df.copy()
@@ -79,10 +83,12 @@ def two_way_fixed_effects(
         else:
             raise ValueError(f"Question Type: {source_type} not found.")
 
-        if len(dict_question_fe) != len(df["question_pk"].unique()):
-            raise ValueError(
+        questions = df["question_pk"].unique()
+        if len(dict_question_fe) != len(questions):
+            raise QuestionsWithoutEffectError(
                 f"Estimated num. of question fixed effects ({len(dict_question_fe)}) not equal "
-                f"to num. of questions ({len(df['question_pk'].unique())})"
+                f"to num. of questions ({len(questions)})",
+                [pk for pk in questions if pk not in dict_question_fe],
             )
 
         df["question_fixed_effect"] = df["question_pk"].map(dict_question_fe)

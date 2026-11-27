@@ -596,9 +596,10 @@ class ForecastingBenchmark(Benchmark):
         names the rounds whose resolve task failed on the night, as the step outcome of the night's
         `<benchmark>.resolve_forecasts` records them, when any did; the leaderboard's CSV follows.
         A person is told of each file that cannot be read, which is skipped, of each round left
-        out because its Always 0.5 file is missing or cannot be read, and of each question type
-        without a parity date. A retired forecaster's processed files (`RETIRED_FORECASTERS`) are
-        read and left out of every leaderboard.
+        out because its Always 0.5 file is missing or cannot be read, of each round left out
+        because too few forecasts estimate the difficulty of some of its dataset questions, and of
+        each question type without a parity date. A retired forecaster's processed files
+        (`RETIRED_FORECASTERS`) are read and left out of every leaderboard.
 
         Args:
           task (Task): Its key names the leaderboard; its night dates the files and is the day the
