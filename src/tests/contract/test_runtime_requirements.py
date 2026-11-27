@@ -544,6 +544,47 @@ def test_the_image_s_requirements_name_every_package_a_step_can_import():
                     assert name in requirements, module
 
 
+# The tools that format, lint, type-check and test the code, and nothing a step runs needs.
+DEVELOPMENT_TOOLS = {"ruff", "pytest", "pytest-mock", "import-linter", "mypy", "pandas-stubs"}
+
+
+def requirement_lines(name: str, files: dict[str, Path]) -> list[str]:
+    """Return the requirements pip reads from one file, following its `-r` lines through `files`.
+
+    Args:
+      name (str): The file's path, as a `-r` line or the Dockerfile names it
+      files (dict[str, Path]): The files there are to read, by that path
+    """
+    assert name in files, f"{name} is not among the files"
+    lines = []
+    for line in files[name].read_text().splitlines():
+        if line.startswith("-r "):
+            lines.extend(requirement_lines(line.removeprefix("-r ").strip(), files))
+        elif line.strip() and not line.startswith("#"):
+            lines.append(line)
+    return lines
+
+
+def test_the_image_installs_no_development_tool():
+    """The image every step runs from carries no tool that only lints or tests the code."""
+    from main.deploy import image_files
+
+    files = image_files()
+    installs = re.findall(r"pip3? install\b[^\n]*?-r (\S+)", files["Dockerfile"].read_text())
+    added_for_development = [
+        line
+        for line in (ROOT / "requirements-dev.txt").read_text().splitlines()
+        if line.strip() and not line.startswith(("#", "-r"))
+    ]
+    tools = DEVELOPMENT_TOOLS | requirement_names("\n".join(added_for_development))
+
+    assert installs
+    assert "requirements-dev.txt" not in files
+    for name in installs:
+        installed = requirement_names("\n".join(requirement_lines(name, files)))
+        assert not installed & tools, f"the image installs {sorted(installed & tools)}"
+
+
 def test_deploy_requirements_do_not_duplicate_utils_owned_llm_provider_deps():
     for requirements_path, _makefile_path in iter_deploy_requirements():
         requirements = requirements_path.read_text().splitlines()
@@ -626,6 +667,51 @@ def test_root_make_test_bootstraps_python_env_before_pytest():
     assert "python -m pytest src/tests/ --version" in dry_run_output
 
 
+def test_root_setup_python_env_installs_the_root_requirements_and_the_development_tools(tmp_path):
+    """`make setup-python-env`, which CI runs before lint and tests, installs the tools too.
+
+    The fri-utils pin is installed alone and first; every other root requirement and every tool
+    then go in one install, so pip resolves them together.
+    """
+    listing = tmp_path / "root-requirements-no-runtime.txt"
+    result = subprocess.run(
+        [
+            "make",
+            "--dry-run",
+            "--always-make",
+            "setup-python-env",
+            f"ROOT_REQUIREMENTS_NO_RUNTIME={listing}",
+        ],
+        cwd=ROOT,
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+    recipe = result.stdout.splitlines()
+    writes_listing = [line for line in recipe if line.endswith(f"> {listing}")]
+    assert len(writes_listing) == 1, "one recipe line writes the second install's list"
+    subprocess.run(writes_listing[0], shell=True, cwd=ROOT, check=True)
+    files = {
+        name: ROOT / name
+        for name in ("requirements.runtime.txt", "requirements.txt", "requirements-dev.txt")
+    }
+    runtime = requirement_lines("requirements.runtime.txt", files)
+    listed = [
+        line
+        for line in listing.read_text().splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+
+    # The fri-utils pin on its own first, then everything else in one install.
+    installs = [line for line in recipe if "python -m pip install -r" in line]
+    assert "python -m pip install -r requirements.runtime.txt" in installs[0]
+    assert f"python -m pip install -r {listing}" in installs[1]
+    assert sorted(listed) == sorted(
+        line for line in requirement_lines("requirements-dev.txt", files) if line not in runtime
+    )
+    assert DEVELOPMENT_TOOLS <= requirement_names("\n".join(listed))
+
+
 def test_root_install_requirements_uses_deployed_utils_pin():
     makefile = (ROOT / "Makefile").read_text()
 
@@ -636,8 +722,8 @@ def test_root_install_requirements_uses_deployed_utils_pin():
         not in makefile
     )
     assert (
-        "$(ROOT_REQUIREMENTS_STAMP): Makefile requirements.txt requirements.runtime.txt |"
-        in makefile
+        "$(ROOT_REQUIREMENTS_STAMP): Makefile requirements.txt requirements.runtime.txt "
+        "requirements-dev.txt |" in makefile
     )
     assert (
         "$(ALL_REQUIREMENTS_STAMP): Makefile $(ROOT_REQUIREMENTS_STAMP) $(SRC_REQUIREMENTS)"

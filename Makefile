@@ -97,8 +97,9 @@ $(VENV_PYTHON):
 
 .venv: $(VENV_PYTHON)
 
-$(ROOT_REQUIREMENTS_STAMP): Makefile requirements.txt requirements.runtime.txt | $(VENV_PYTHON)
-	@grep -v -x -- "-r requirements.runtime.txt" requirements.txt > $(ROOT_REQUIREMENTS_NO_RUNTIME)
+# The fri-utils pin on its own, then the image's requirements and the development tools together.
+$(ROOT_REQUIREMENTS_STAMP): Makefile requirements.txt requirements.runtime.txt requirements-dev.txt | $(VENV_PYTHON)
+	@grep -h -v -x -e "-r requirements.runtime.txt" -e "-r requirements.txt" requirements.txt requirements-dev.txt > $(ROOT_REQUIREMENTS_NO_RUNTIME)
 	@. ${ROOT_DIR}.venv/bin/activate && python -m pip install -r requirements.runtime.txt
 	@. ${ROOT_DIR}.venv/bin/activate && python -m pip install -r $(ROOT_REQUIREMENTS_NO_RUNTIME)
 	@touch $@

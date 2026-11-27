@@ -70,7 +70,7 @@ def stub_tree(tmp_path: Path) -> StubTree:
     makefile = (ROOT / "Makefile").read_text()
     (root / "Makefile").write_text(makefile)
     shutil.copy(ROOT / ".python-version", root / ".python-version")
-    for name in ("requirements.txt", "requirements.runtime.txt"):
+    for name in ("requirements.txt", "requirements.runtime.txt", "requirements-dev.txt"):
         (root / name).write_text("")
     sub_deploys = sorted(set(re.findall(r"\$\(MAKE\) -C ([^\s$]+)", makefile)))
     for name in sub_deploys:
