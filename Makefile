@@ -4,8 +4,12 @@ ROOT_DIR := $(dir $(ROOT_DIR))
 MAKE_FAILURE_LOG ?= .make_failures.log
 export MAKE_FAILURE_LOG
 
+# A top-level `make` empties the log unless every goal is one that logs no failure, so a `make
+# lint` beside a running `make deploy`, or `make check-failures` after it, keeps its failures.
+KEEP_FAILURE_LOG_GOALS := lint test clean setup-python-env install-requirements benchmark-jobs \
+	check-failures
 ifeq ($(MAKELEVEL),0)
-ifeq (,$(filter check-failures,$(MAKECMDGOALS)))
+ifneq (,$(filter-out $(KEEP_FAILURE_LOG_GOALS),$(MAKECMDGOALS)))
   $(shell : > $(MAKE_FAILURE_LOG))
 endif
 endif
@@ -45,7 +49,8 @@ comma := ,
 # SKIP_DATASETS_PUSH=1 in variables.mk: the deployment pushes nothing to the datasets repository.
 export DEFAULT_CLOUD_FUNCTION_ENV_VARS=CLOUD_PROJECT=$(CLOUD_PROJECT),GOOGLE_CLOUD_PROJECT=$(CLOUD_PROJECT),QUESTION_BANK_BUCKET=$(QUESTION_BANK_BUCKET),QUESTION_SETS_BUCKET=$(QUESTION_SETS_BUCKET),FORECAST_SETS_BUCKET=$(FORECAST_SETS_BUCKET),FORECAST_SETS_TRANSCRIPTS_BUCKET=$(FORECAST_SETS_TRANSCRIPTS_BUCKET),PROCESSED_FORECAST_SETS_BUCKET=$(PROCESSED_FORECAST_SETS_BUCKET),PUBLIC_RELEASE_BUCKET=$(PUBLIC_RELEASE_BUCKET),WEBSITE_BUCKET=$(WEBSITE_BUCKET),WEBSITE_STAGING_ASSETS_BUCKET=$(WEBSITE_STAGING_ASSETS_BUCKET),CLOUD_DEPLOY_REGION=$(CLOUD_DEPLOY_REGION),LLM_BASELINE_DOCKER_IMAGE_NAME=$(LLM_BASELINE_DOCKER_IMAGE_NAME),LLM_BASELINE_DOCKER_REPO_NAME=$(LLM_BASELINE_DOCKER_REPO_NAME),LLM_BASELINE_STAGING_BUCKET=$(LLM_BASELINE_STAGING_BUCKET),LLM_BASELINE_SERVICE_ACCOUNT=$(LLM_BASELINE_SERVICE_ACCOUNT),LLM_BASELINE_PUB_SUB_TOPIC_NAME=$(LLM_BASELINE_PUB_SUB_TOPIC_NAME),RUNNING_LOCALLY=0,BUCKET_MOUNT_POINT=$(BUCKET_MOUNT_POINT),WORKSPACE_BUCKET=$(WORKSPACE_BUCKET)$(if $(SKIP_DATASETS_PUSH),$(comma)SKIP_DATASETS_PUSH=$(SKIP_DATASETS_PUSH))
 
-.PHONY: all clean lint test deploy install-requirements setup-python-env benchmark-jobs
+.PHONY: all clean lint test deploy install-requirements setup-python-env benchmark-jobs \
+	check-failures
 
 MAKE_LINT_ERROR_OUT ?= 0
 RUFF_CHECK_FLAGS := $(if $(filter 1,$(MAKE_LINT_ERROR_OUT)),,--fix --exit-zero)
@@ -115,8 +120,8 @@ setup-python-env: install-requirements
 
 # The one image and the job definition of each step of the graph and of the orchestrator, from
 # `main.deploy`. `ARGS=--print` prints them as JSON and deploys nothing; what the environment's
-# set-up prints goes to stderr, so stdout holds the JSON alone. A failure fails `make`; within
-# `deploy` it is logged as any rule's is.
+# set-up prints goes to stderr, so stdout holds the JSON alone. Run alone, a failure fails `make`;
+# within `deploy` it is logged as a sub-deploy's is, and fails `deploy` at the end.
 benchmark-jobs:
 	@$(MAKE) --no-print-directory setup-python-env >&2
 	@. ${ROOT_DIR}.venv/bin/activate && PYTHONPATH=src python -m main.deploy $(ARGS)
@@ -141,10 +146,14 @@ check-failures:
 	fi
 
 all: deploy
-	@$(MAKE) check-failures
 
+# Every job: each legacy job's sub-deploy, then `benchmark-jobs`. A failed sub-deploy is logged to
+# `$(MAKE_FAILURE_LOG)` and the others still run, `benchmark-jobs` included; then `check-failures`
+# lists the failed rules and fails `make`. A legacy job's rule run alone, `make <rule>`, logs a
+# failure the same way and exits 0: `make check-failures` after it says whether it failed.
 deploy: orchestration questions metadata website
 	$(MAKE) benchmark-jobs || echo "* benchmark-jobs" >> $(MAKE_FAILURE_LOG)
+	@$(MAKE) --no-print-directory check-failures
 
 questions: manifold metaculus acled infer kalshi yfinance polymarket wikipedia fred dbnomics serpapi
 
