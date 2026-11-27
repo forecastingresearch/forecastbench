@@ -88,8 +88,8 @@ def clone_and_push_files(
         MissingSshKeyError: The SSH key secret is not set; nothing is cloned or pushed.
     """
     if mirrors is None:
-        mirrors = keys.get_secret_that_may_not_exist("HUGGING_FACE_REPO_URL")
-        mirrors = [mirrors] if mirrors else []
+        hugging_face_repo_url = keys.get_secret_that_may_not_exist("HUGGING_FACE_REPO_URL")
+        mirrors = [hugging_face_repo_url] if hugging_face_repo_url else []
 
     repo, local_repo_dir, tmp_key_file_path = clone(repo_url=repo_url)
 

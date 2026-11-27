@@ -879,7 +879,7 @@ def get_confidence_interval(
     df_leaderboard: pd.DataFrame,
     df_simulated_scores: pd.DataFrame,
     question_type: str,
-    primary_scoring_func: Callable[[pd.DataFrame], pd.DataFrame],
+    primary_scoring_func: DifficultyAdjustment | None,
     method: str = "percentile",
     show_histograms: bool = False,
 ) -> pd.DataFrame:
@@ -889,7 +889,7 @@ def get_confidence_interval(
         df_leaderboard (pd.DataFrame): Leaderboard.
         df_simulated_scores (pd.DataFrame): Bootstrapped replicates of overall scores.
         question_type (str): one of "dataset", "market", "overall"
-        primary_scoring_func (Callable[[pd.DataFrame], pd.DataFrame]): Function to compute the
+        primary_scoring_func (DifficultyAdjustment | None): Function to compute the
                      primary overall score.
         method (str): CI calculation method, either 'percentile' or 'bca'.
         show_histograms (bool): Whether to display simulated score histograms.
@@ -902,7 +902,7 @@ def get_confidence_interval(
         raise ValueError(f"question type {question_type} not valid.")
 
     if _running_locally() and show_histograms:
-        models = [
+        models: list[str] = [
             # list model_pk's to plot
         ]
         if models:
@@ -1028,6 +1028,7 @@ def get_comparison_p_val(
 
     sim_comparison_scores = df_simulated_scores.loc[comparison_model_pk]
 
+    p_value_one_sided: dict[Any, Any] | pd.Series
     if is_centered:
         observed_diffs = comparison_mean_score - df_leaderboard[score_col]
         observed_diff_dict = dict(zip(df_leaderboard["model_pk"], observed_diffs))
@@ -1086,13 +1087,13 @@ def get_simulation_performance_metrics(
 
 def rescale_difficulty_adjusted_brier(
     df_leaderboard: pd.DataFrame,
-    primary_scoring_func: Callable[[pd.DataFrame], pd.DataFrame],
+    primary_scoring_func: DifficultyAdjustment,
 ) -> pd.DataFrame:
     """Rescale scores such that Always 0.5 has an average score of 0.25.
 
     Args:
         df_leaderboard (pd.DataFrame): Leaderboard.
-        primary_scoring_func (Callable[[pd.DataFrame], pd.DataFrame]):
+        primary_scoring_func (DifficultyAdjustment):
             Function used to compute the primary overall score.
 
     Returns:
@@ -1117,7 +1118,7 @@ def rescale_difficulty_adjusted_brier(
 
 def apply_brier_index_transform(
     df_leaderboard: pd.DataFrame,
-    primary_scoring_func: Callable[[pd.DataFrame], pd.DataFrame],
+    primary_scoring_func: DifficultyAdjustment,
 ) -> pd.DataFrame:
     """Transform rescaled difficulty-adjusted Brier scores to the Brier Index scale.
 
@@ -1128,7 +1129,7 @@ def apply_brier_index_transform(
 
     Args:
         df_leaderboard (pd.DataFrame): Leaderboard with rescaled scores.
-        primary_scoring_func (Callable[[pd.DataFrame], pd.DataFrame]):
+        primary_scoring_func (DifficultyAdjustment):
             Function used to compute the primary overall score.
 
     Returns:
@@ -1293,7 +1294,7 @@ def summarize_parity_dates(all_dates: dict, leaderboard_intersection_dates: dict
     def fmt(ordinal: float) -> str:
         return pd.Timestamp.fromordinal(int(round(ordinal))).strftime("%B %Y") if ordinal else ""
 
-    retval = {}
+    retval: dict[str, dict[Any, dict[str, str] | None]] = {}
     for question_type, leaderboards in all_dates.items():
         retval[question_type] = {}
         for leaderboard, super_parity_dates in leaderboards.items():
@@ -1420,8 +1421,10 @@ def get_sota_super_parity_expected_dates(
     leaderboard_key = leaderboard
 
     # Compile LLM-Super parity dates
-    sim_95pct_ci = {question_type: {leaderboard_key: None} for question_type in question_types}
-    leaderboard_intersection_date = {
+    sim_95pct_ci: dict[str, dict[str, list[float] | None]] = {
+        question_type: {leaderboard_key: None} for question_type in question_types
+    }
+    leaderboard_intersection_date: dict[str, dict[str, float | NaTType | None]] = {
         question_type: {leaderboard_key: None} for question_type in question_types
     }
 

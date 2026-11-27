@@ -192,29 +192,16 @@ follow_imports = "silent"
 # A library that ships no type information is treated as `Any`.
 disable_error_code = ["import-untyped"]
 
-# The leaderboard computation, moved as it was from the leaderboard job's entry point, whose annotations
-# `mypy` did not check. The step that calls it is checked.
+# The leaderboard computation, moved as it was from the leaderboard job's entry point, whose
+# annotations `mypy` did not check. What is left needs more than an annotation:
+# - `union-attr`, `arg-type`: it assumes a difficulty adjustment, which the scoring config makes
+#   optional; it passes its scoring functions in a list narrower than the one `score_models` takes;
+#   and it passes on fields of a processed forecast file read with `get`, which may be None.
+# - `call-overload`, `operator`: indexing and arithmetic on `.values` and on `.loc` cells, which
+#   `pandas-stubs` types as an `ExtensionArray` or as any scalar.
 [[tool.mypy.overrides]]
 module = ["pipeline._leaderboard"]
-ignore_errors = true
-
-# The datasets repository's push, moved as it was from `helpers`, which `mypy` did not check: a bare
-# `return` where it returns an optional tuple, and the mirrors' list rebound to a secret's string.
-[[tool.mypy.overrides]]
-module = ["adapters.git"]
-disable_error_code = ["return-value", "list-item"]
-
-# The LLM identities, kept as they were written before `mypy` checked them: `normalize_llm_identity`
-# rebinds an identity to an optional one and passes optional fields on.
-[[tool.mypy.overrides]]
-module = ["adapters._llm_identities"]
-disable_error_code = ["assignment", "arg-type"]
-
-# The LLM smoke test, kept as it was written before `mypy` checked it: an empty list without a type
-# annotation.
-[[tool.mypy.overrides]]
-module = ["main.smoke_test"]
-disable_error_code = ["var-annotated"]
+disable_error_code = ["arg-type", "call-overload", "operator", "union-attr"]
 
 # The sampling plots import plotly when a local run shows them; the jobs do not install it.
 [[tool.mypy.overrides]]

@@ -471,8 +471,8 @@ LEGACY_LLM_IDENTITY_MAP = _build_legacy_llm_identity_map()
 
 
 def _identity_for_legacy_forecastbench_llm(
-    model_organization: str,
-    model: str,
+    model_organization: str | None,
+    model: str | None,
 ) -> ForecastBenchLLMIdentity | None:
     """Return normalized identity metadata for a legacy ForecastBench LLM display identity.
 
@@ -483,6 +483,8 @@ def _identity_for_legacy_forecastbench_llm(
             forecast_variant=ZERO_SHOT,
         )
     """
+    if model_organization is None or model is None:
+        return None
     return LEGACY_LLM_IDENTITY_MAP.get((model_organization, model))
 
 
@@ -526,11 +528,11 @@ def normalize_llm_identity(data: dict) -> dict:
         normalized.update(identity.as_normalized_fields())
         return normalized
 
-    identity = _identity_for_legacy_forecastbench_llm(model_organization, model)
-    if identity is None:
+    legacy_identity = _identity_for_legacy_forecastbench_llm(model_organization, model)
+    if legacy_identity is None:
         raise KeyError(f"Unmapped ForecastBench LLM model: {(model_organization, model)}")
 
-    normalized.update(identity.as_normalized_fields())
+    normalized.update(legacy_identity.as_normalized_fields())
     return normalized
 
 

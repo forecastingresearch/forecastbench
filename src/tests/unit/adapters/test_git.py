@@ -4,6 +4,7 @@ The origin is a bare repository on disk with a `main` branch; a mirror that cann
 is a path where no repository is. The SSH key is a stub, since a local clone does not use it.
 """
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -60,3 +61,19 @@ def test_a_push_given_no_mirror_reads_no_mirror_secret(tmp_path, secrets_read):
     )
 
     assert secrets_read == ["API_GITHUB_SSH_ID_RSA"]
+
+
+def test_a_push_given_no_mirror_list_pushes_to_the_mirror_its_secret_names(tmp_path, monkeypatch):
+    origin = bare_origin(tmp_path)
+    mirror = tmp_path / "mirror.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(mirror)], check=True)
+    secrets = {"API_GITHUB_SSH_ID_RSA": "fake key", "HUGGING_FACE_REPO_URL": str(mirror)}
+    monkeypatch.setattr(
+        keys, "get_secret_that_may_not_exist", lambda name, version_id="latest": secrets.get(name)
+    )
+
+    git.clone_and_push_files(
+        repo_url=str(origin), files=a_file(tmp_path), commit_message="publish."
+    )
+
+    assert "datasets/question_sets/2026-10-11-llm.json" in head_files(mirror)

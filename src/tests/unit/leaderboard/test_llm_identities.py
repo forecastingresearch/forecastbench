@@ -695,6 +695,20 @@ def test_non_exact_forecastbench_llm_parenthetical_variant_raises_key_error():
         )
 
 
+@pytest.mark.parametrize("missing", ["model", "model_organization"])
+def test_forecastbench_llm_without_its_display_identity_raises_key_error(missing):
+    from adapters._llm_identities import normalize_llm_identity
+
+    identity = {
+        "organization": "ForecastBench",
+        "model": "Claude-Opus-4-7 (zero shot)",
+        "model_organization": "Anthropic",
+    }
+    del identity[missing]
+    with pytest.raises(KeyError, match="Unmapped ForecastBench LLM model"):
+        normalize_llm_identity(identity)
+
+
 def test_non_forecastbench_identity_passes_through_unchanged():
     from adapters._llm_identities import normalize_llm_identity
 

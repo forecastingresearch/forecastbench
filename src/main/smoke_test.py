@@ -308,7 +308,7 @@ def run_smoke_test(
 ) -> SmokeRun:
     """Run every selected model through the ForecastBench LLM runner path."""
     results = []
-    forecast_file_paths = []
+    forecast_file_paths: list[str] = []
     expected_rows = _expected_rows_per_forecast_file(question_set)
 
     for model_run in model_runs:
