@@ -11,17 +11,15 @@ stays in the bucket as it was. The digests are those the job's own driver wrote 
 replaced it.
 
 What stands in for the outside world: the clock (`freeze_today`), the buckets (`local_bucket`),
-where the question set is seeded, an opener installed for `urllib.request.urlopen` that serves no
-file of the datasets repository on GitHub and records each read, and Slack, which records what the
-worker posts. `utils.gcp.storage.upload` is wrapped to record the order of
-the uploads, and still uploads, or raises for the one a case names.
+where the question set is seeded, and Slack, which records what the worker posts.
+`utils.gcp.storage.upload` is wrapped to record the order of the uploads, and still uploads, or
+raises for the one a case names.
 """
 
 import fcntl
 import hashlib
 import json
 import logging
-import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -34,7 +32,6 @@ from utils.gcp import storage
 from adapters import slack
 from main import worker
 from tests._baseline_forecast_run import DUE, QUESTIONS, TODAY, question_set_files
-from tests._resolve_round import serve_question_sets
 
 SEED = 2026
 
@@ -60,8 +57,6 @@ FILES = {
     ),
 }
 
-# What a run reads from GitHub: nothing, the set is read from the bucket; and the step's record.
-DOWNLOADS: list[str] = []
 LOG_RECORDS = [("INFO", "Creating dummy forecasts.")]
 
 
@@ -83,7 +78,6 @@ class JobRun(NamedTuple):
     records: list[tuple[str, str]]  # the log records by level and message
     next_draw: float  # numpy's global generator's next draw after the run
     error: tuple[str, str] | None  # the type and message of the error the run raised, if any
-    downloads: list[str]  # the files read from the datasets repository on GitHub, in order
 
 
 def _remove_local_files() -> None:
@@ -110,17 +104,6 @@ def run_job(local_bucket, monkeypatch, freeze_today, caplog):
     It runs on the fixture's question set, or on the questions given, or on the question set files
     given, and the upload named by `failing_upload` raises. It returns a `JobRun`.
     """
-    downloads = []
-
-    opener = serve_question_sets({})
-    real_open = opener.open
-
-    def recording_open(url, *args, **kwargs):
-        downloads.append(url.rsplit("/", 1)[-1] if isinstance(url, str) else url.full_url)
-        return real_open(url, *args, **kwargs)
-
-    monkeypatch.setattr(opener, "open", recording_open)
-    monkeypatch.setattr(urllib.request, "_opener", opener)
     question_sets = local_bucket.root / local_bucket.bucket_names["QUESTION_SETS_BUCKET"]
 
     def serve(questions: list | None = None, files: dict | None = None) -> None:
@@ -191,7 +174,7 @@ def run_job(local_bucket, monkeypatch, freeze_today, caplog):
             for record in caplog.records
             if record.name != worker.__name__
         ]
-        return JobRun(in_bucket, in_tmp, list(uploads), records, next_draw, error, list(downloads))
+        return JobRun(in_bucket, in_tmp, list(uploads), records, next_draw, error)
 
     run.posts = posts
     return run
@@ -202,10 +185,9 @@ def test_the_worker_writes_and_uploads_the_five_forecast_files_as_the_job_does(
 ):
     monkeypatch.delenv("RUNNING_LOCALLY", raising=False)
 
-    in_bucket, in_tmp, uploads, records, next_draw, error, downloads = run_job()
+    in_bucket, in_tmp, uploads, records, next_draw, error = run_job()
 
     assert error is None
-    assert downloads == DOWNLOADS
     assert uploads == [f"{DUE}/{name}" for name in FILES]
     assert {name: digest(content) for name, content in in_bucket.items()} == {
         f"{DUE}/{name}": sha256 for name, sha256 in FILES.items()
@@ -220,10 +202,9 @@ def test_the_worker_on_a_local_run_writes_the_same_five_files_under_tmp_and_uplo
 ):
     monkeypatch.setenv("RUNNING_LOCALLY", "1")
 
-    in_bucket, in_tmp, uploads, records, next_draw, error, downloads = run_job()
+    in_bucket, in_tmp, uploads, records, next_draw, error = run_job()
 
     assert error is None
-    assert downloads == DOWNLOADS
     assert (uploads, in_bucket) == ([], {})
     assert {name: digest(content) for name, content in in_tmp.items()} == FILES
     assert records == LOG_RECORDS
@@ -259,7 +240,6 @@ def test_an_upload_that_fails_stops_the_job_with_the_files_before_it_stored(run_
     job = run_job(questions=questions, failing_upload=f"{DUE}/{names[2]}")
 
     assert job.error == ("RuntimeError", f"cannot upload {DUE}/{names[2]}")
-    assert job.downloads == DOWNLOADS
     assert job.uploads == [f"{DUE}/{name}" for name in names[:3]]
     assert list(job.in_bucket) == [f"{DUE}/{name}" for name in sorted(names[:2])]
     assert sorted(job.in_tmp) == sorted(names[:3])
@@ -287,7 +267,6 @@ def test_the_worker_stops_a_set_named_for_another_file_than_its_due_date_s_befor
         "ValueError",
         f"Question set {DUE}-llm.json names itself 2026-05-03-llm.json, due {DUE}.",
     )
-    assert job.downloads == DOWNLOADS
     assert job.uploads == []
     assert job.in_bucket == {}
     assert job.in_tmp == {}

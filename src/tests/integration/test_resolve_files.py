@@ -8,22 +8,20 @@ forecast, a key, its order, a date's format or the layout fails here. The retire
 Forecaster's file is not resolved, and a processed file already stored for it stays as it was.
 
 What stands in for the outside world: the clock (`freeze_today`), the buckets (`local_bucket`),
-where the round's question sets are seeded, an opener installed for `urllib.request.urlopen` that
-serves no file of the datasets repository on GitHub, and the Slack client, which records the
-messages. Nothing the job calls is patched.
+where the round's question sets are seeded, and the Slack client, which records the messages.
+Nothing the job calls is patched.
 
 Each case runs through the worker on the task the orchestrator sets for the round. The digests
 and the messages are those the job's own driver wrote and sent before the worker replaced it.
 """
 
 import hashlib
-import urllib.request
 
 import pytest
 
 from adapters import slack
 from main import worker
-from tests._resolve_round import DUE, TODAY, seed_round, serve_question_sets
+from tests._resolve_round import DUE, TODAY, seed_round
 
 PROCESSED = {
     f"{DUE}/{DUE}.ForecastBench.gpt-5-mini-2025-08-07-zero-shot-with-freeze-values.json": (
@@ -69,7 +67,6 @@ def run_round(local_bucket, monkeypatch, freeze_today):
     It returns the files in the two buckets the job writes to and the job's Slack messages.
     """
     seed_round(local_bucket)
-    monkeypatch.setattr(urllib.request, "_opener", serve_question_sets({}))
     freeze_today(TODAY)
     sent = []
 

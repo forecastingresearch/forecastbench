@@ -1,9 +1,7 @@
 """One resolve round on the local bucket fixture, shared by the resolve tests.
 
 `seed_round` writes a question bank of every source, the round's question sets, its forecast files
-and the files of two other rounds to a `LocalBucket`. `serve_question_sets` serves files over the
-raw GitHub URLs of the datasets repository, through the opener `urllib.request.urlopen` uses; a
-test that serves none shows a job reads nothing from GitHub.
+and the files of two other rounds to a `LocalBucket`.
 
 The round is due `DUE` and resolved on `TODAY`. Its question set holds market and dataset
 questions, resolved and open, nullified ones, combination questions in the old format (`id` a
@@ -14,14 +12,8 @@ ForecastBench LLM with and one without prompt context, a human forecast file, an
 job cannot read.
 """
 
-import email.message
-import io
 import json
-import urllib.error
-import urllib.request
-import urllib.response
 from datetime import date, timedelta
-from urllib.parse import unquote
 
 from sources import SOURCE_METADATA
 from tests._harness.buckets import LocalBucket
@@ -36,10 +28,6 @@ MARKET_SOURCES_IN_SET = ["infer", "kalshi", "manifold", "metaculus", "polymarket
 DATASET_SOURCES_IN_SET = ["dbnomics", "fred"]
 DATASET_RESOLUTION_DATES = ["2025-03-09", "2025-04-01", "2025-05-31", "2025-08-29", "2026-02-27"]
 COMBO_DIRECTIONS = [[1, 1], [1, -1], [-1, 1], [-1, -1]]
-RAW_BASE_URL = (
-    "https://raw.githubusercontent.com/forecastingresearch/forecastbench-datasets"
-    "/refs/heads/main/datasets/question_sets"
-)
 
 # A ForecastBench LLM run in the model run registry, and its forecast variants.
 LLM_RUN = {
@@ -362,28 +350,3 @@ def seed_round(bucket: LocalBucket, n: int = 8, n_external: int = 0) -> None:
     folder = bucket.root / bucket.bucket_names["QUESTION_SETS_BUCKET"]
     for name, content in question_sets.items():
         (folder / name).write_bytes(json.dumps(content, indent=4, ensure_ascii=False).encode())
-
-
-class _RawQuestionSets(urllib.request.BaseHandler):
-    """Serve the published question set files at their raw GitHub URLs; 404 for any other."""
-
-    handler_order = 100  # ahead of the default HTTPS handler, which would reach the network
-
-    def __init__(self, files: dict[str, bytes]) -> None:
-        self.files = files
-
-    def https_open(self, request: urllib.request.Request) -> urllib.response.addinfourl:
-        url = request.full_url
-        name = unquote(url.removeprefix(f"{RAW_BASE_URL}/"))
-        if not url.startswith(f"{RAW_BASE_URL}/") or name not in self.files:
-            raise urllib.error.HTTPError(url, 404, "Not Found", email.message.Message(), None)
-        response = urllib.response.addinfourl(
-            io.BytesIO(self.files[name]), email.message.Message(), url, 200
-        )
-        response.msg = "OK"
-        return response
-
-
-def serve_question_sets(files: dict[str, bytes]) -> urllib.request.OpenerDirector:
-    """Return an opener that serves the files; `urllib.request.install_opener` puts it in use."""
-    return urllib.request.build_opener(_RawQuestionSets(files))

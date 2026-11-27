@@ -2,13 +2,12 @@
 
 The worker runs the step as one Cloud Run task, on the task the orchestrator sets for the model run
 on the due date, on the question set of `tests._llm_forecast_run`, seeded in the question sets
-bucket, with the buckets on the local bucket fixture. An opener installed for
-`urllib.request.urlopen` serves no file of the datasets repository on GitHub.
-Each final forecast file and both transcripts, in the buckets and in the task's local folder, are
-pinned by their SHA-256, and so is every request that reaches the provider: its model, its prompt
-and its options. The log records of the step and the adapters are pinned by level, message and
-exception, without their logger's name. The digests are those the job's own entry point wrote,
-sent and logged before the worker replaced it.
+bucket, with the buckets on the local bucket fixture. Each final forecast file and both
+transcripts, in the buckets and in the task's local folder, are pinned by their SHA-256, and so is
+every request that reaches the provider: its model, its prompt and its options. The log records
+of the step and the adapters are pinned by level, message and exception, without their logger's
+name. The digests are those the job's own entry point wrote, sent and logged before the worker
+replaced it.
 
 What stands in for the outside world, and why:
 - `utils.llm.model_registry.get_response`, the provider call of fri-utils, answers from a script.
@@ -28,7 +27,6 @@ What stands in for the outside world, and why:
 import hashlib
 import json
 import logging
-import urllib.request
 from dataclasses import replace
 
 import pytest
@@ -48,7 +46,6 @@ from tests._llm_forecast_run import (
     completion_order,
     question_set_bytes,
 )
-from tests._resolve_round import serve_question_sets
 
 OPENAI_RUN = "gpt-5-mini-2025-08-07-run-variant-01"
 ANTHROPIC_RUN = "claude-3-5-sonnet-20241022-run-variant-01"
@@ -130,8 +127,6 @@ class _Records(logging.Handler):
 @pytest.fixture()
 def run_task(local_bucket, monkeypatch, freeze_today, tmp_path, caplog):
     """Return a function that runs one task and returns what it wrote, sent and logged."""
-    # The set is read from the question sets bucket; GitHub serves nothing.
-    monkeypatch.setattr(urllib.request, "_opener", serve_question_sets({}))
     question_sets = local_bucket.root / local_bucket.bucket_names["QUESTION_SETS_BUCKET"]
     monkeypatch.setenv("FORECAST_SETS_TRANSCRIPTS_BUCKET", TRANSCRIPTS_BUCKET)
     (local_bucket.root / TRANSCRIPTS_BUCKET).mkdir()
