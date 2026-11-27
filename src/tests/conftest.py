@@ -240,6 +240,15 @@ def _fake_secrets(request):
     metadata_llm._get_metadata_model_run.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def _pushes_to_the_datasets_repository(monkeypatch):
+    """Unset ``SKIP_DATASETS_PUSH``, so every test pushes as a deployment that does not set it.
+
+    A test of the switch sets it itself.
+    """
+    monkeypatch.delenv("SKIP_DATASETS_PUSH", raising=False)
+
+
 @pytest.fixture()
 def local_bucket(tmp_path, monkeypatch):
     """Provide a temp-dir-backed stand-in for the project's GCS buckets.

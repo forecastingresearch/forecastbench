@@ -236,6 +236,7 @@ def test_a_final_file_whose_upload_fails_is_logged_as_written_and_the_transcript
                 make_question_set_file("2026-05-10", audience, [dataset_question, question])
             ),
         )
+    local_bucket.seed_published_question_set("2026-05-10")
     deps = Deps(
         benchmark_storage=GcsStorage(local_dir=tmp_path),
         datasets_repository=FakeDatasetsRepository(),

@@ -38,7 +38,10 @@ class GitDatasetsRepository:
     """`DatasetsRepository` through `adapters.git`, with the Hugging Face mirror when it is set.
 
     `binary` is the only benchmark, and its folders are the repository's. Under `RUNNING_LOCALLY`
-    a release is staged and not pushed.
+    a release is staged and not pushed. Under `SKIP_DATASETS_PUSH=1`, for a deployment that must
+    not push, such as one without the SSH key, nothing is pushed either and no secret is read.
+    Otherwise a push that cannot happen fails: a missing SSH key raises
+    `adapters.git.MissingSshKeyError`.
     """
 
     local_dir: str | os.PathLike  # a release is staged under it, in the repository's layout
@@ -47,11 +50,16 @@ class GitDatasetsRepository:
         """Push the LLM question set to `datasets/question_sets/`, also as `latest-llm.json`.
 
         The file is the one `QuestionSet.serialize` writes. The latest set is a symlink to the
-        dated file, the pointer `_io.get_latest_llm_question_set_metadata` follows. Both are
-        staged under `<local_dir>/datasets/question_sets/` and go out in one commit.
+        dated file, the pointer a reader of the repository follows to the latest set. Both are
+        staged under `<local_dir>/datasets/question_sets/` and go out in one commit. Under
+        `RUNNING_LOCALLY` or `SKIP_DATASETS_PUSH=1` they are staged and not pushed.
 
         Args:
           question_set (QuestionSet): The question set
+
+        Raises:
+          adapters.git.MissingSshKeyError: The SSH key is not set; nothing is pushed.
+          SystemExit: The push to the repository failed, as `adapters.git` exits.
         """
         # `adapters.git` imports GitPython, which not every job that stages this module installs.
         from . import git, keys
@@ -72,6 +80,9 @@ class GitDatasetsRepository:
         if env.RUNNING_LOCALLY:
             logger.info(f"Running locally; not pushing {filename} to git.")
             return
+        if env.SKIP_DATASETS_PUSH:
+            logger.warning(f"SKIP_DATASETS_PUSH is 1; not pushing {filename} to git.")
+            return
 
         mirrors = keys.get_secret_that_may_not_exist("HUGGING_FACE_REPO_URL")
         mirrors = [mirrors] if mirrors else []
@@ -88,19 +99,29 @@ class GitDatasetsRepository:
     def write_release(self, files: Mapping[Output, Mapping[str, bytes]]) -> None:
         """Push the night's release in one commit, each file in its kind's folder.
 
-        Everything the nightly run publishes goes out in a single commit, from one job at the end
-        of the run, so no two jobs push to the repository at once. The files are staged under
-        `<local_dir>/<folder>/`. Under `RUNNING_LOCALLY` nothing is staged or pushed.
+        The night's release files go out in one commit, from one job at the end of the run, so no
+        two jobs push to the repository at once; a question set is pushed on its own by its
+        publish step, hours earlier. The files are staged under
+        `<local_dir>/<folder>/`. Under `RUNNING_LOCALLY` or `SKIP_DATASETS_PUSH=1` nothing is
+        staged or pushed.
 
         Args:
           files (Mapping[Output, Mapping[str, bytes]]): Each kind's files by name, published as
             given, in the order given
+
+        Raises:
+          adapters.git.MissingSshKeyError: The SSH key is not set and a file is given; nothing is
+            pushed.
+          SystemExit: The push to the repository failed, as `adapters.git` exits.
         """
         # `adapters.git` imports GitPython, which not every job that stages this module installs.
         from . import git, keys
 
         if env.RUNNING_LOCALLY:
             logger.info("Running locally; not pushing datasets to git.")
+            return
+        if env.SKIP_DATASETS_PUSH:
+            logger.warning("SKIP_DATASETS_PUSH is 1; not pushing datasets to git.")
             return
 
         staged = {}

@@ -15,23 +15,35 @@ from core import constants
 logger = logging.getLogger(__name__)
 
 
-def clone(repo_url: str) -> Optional[Tuple[Repo, str, str]]:
+class MissingSshKeyError(RuntimeError):
+    """The SSH key the push needs, the secret `API_GITHUB_SSH_ID_RSA`, is not set.
+
+    The message names the secret, the repository and `SKIP_DATASETS_PUSH`, which a deployment that
+    must not push sets instead.
+    """
+
+
+def clone(repo_url: str) -> Tuple[Repo, str, str]:
     """Clone a Git repository into a temporary directory with a temporary SSH key.
 
     Args:
         repo_url (str): The SSH URL of the repository to clone.
 
     Returns:
-        Optional[Tuple[Repo, str, str]]: None if the SSH key secret is not set, otherwise:
+        Tuple[Repo, str, str]:
             - repo (Repo): The cloned GitPython Repo object.
             - local_repo_dir (str): The temporary directory where the repository was cloned.
             - tmp_key_file_path (str): Path to the temporary SSH private key used for cloning.
+
+    Raises:
+        MissingSshKeyError: The SSH key secret is not set, or is empty; nothing is cloned.
     """
-    """Clone the git repository given by repo_url."""
     github_ssh_id_rsa = keys.get_secret_that_may_not_exist("API_GITHUB_SSH_ID_RSA")
-    if github_ssh_id_rsa is None:
-        logger.info(f"Not pushing to {repo_url}, ssh id_rsa not set.")
-        return
+    if not github_ssh_id_rsa:
+        raise MissingSshKeyError(
+            f"Cannot push to {repo_url}: the secret API_GITHUB_SSH_ID_RSA is not set. A "
+            "deployment that must not push to the datasets repository sets SKIP_DATASETS_PUSH=1."
+        )
 
     with tempfile.NamedTemporaryFile(delete=False, dir="/tmp") as tmp_key_file:
         tmp_key_file.write(github_ssh_id_rsa.encode())
@@ -68,19 +80,18 @@ def clone_and_push_files(
                                        If None, attempts to load from secrets.
 
     Returns:
-        bool: True if a new commit was created, False if HEAD was unchanged or if the SSH key
-              secret is not set, in which case nothing is cloned or pushed. Origin and mirrors
+        bool: True if a new commit was created, False if HEAD was unchanged. Origin and mirrors
               are pushed either way. Exits with status 1 if the push to origin fails; a failed
-              mirror push is logged and sent to Slack as a warning.
+              mirror push is logged and sent to Slack as a warning, and a failed post is logged.
+
+    Raises:
+        MissingSshKeyError: The SSH key secret is not set; nothing is cloned or pushed.
     """
-    if not mirrors:
+    if mirrors is None:
         mirrors = keys.get_secret_that_may_not_exist("HUGGING_FACE_REPO_URL")
         mirrors = [mirrors] if mirrors else []
 
-    cloned = clone(repo_url=repo_url)
-    if cloned is None:
-        return False
-    repo, local_repo_dir, tmp_key_file_path = cloned
+    repo, local_repo_dir, tmp_key_file_path = clone(repo_url=repo_url)
 
     for source, destination in files.items():
         full_destination_path = f"{local_repo_dir}/{destination}"
@@ -123,7 +134,10 @@ def clone_and_push_files(
                 error = e.message if hasattr(e, "message") else str(e)
                 message = f"Could not push to {mirror_url} (mirror): {error}"
                 logger.warning(message)
-                slack.send_message(message=f"*MIRROR PUSH FAILED*\n{message}")
+                try:
+                    slack.send_message(message=f"*MIRROR PUSH FAILED*\n{message}")
+                except Exception:
+                    logger.exception("The failed mirror push could not be posted to Slack.")
 
     os.remove(tmp_key_file_path)
     shutil.rmtree(local_repo_dir, ignore_errors=True)

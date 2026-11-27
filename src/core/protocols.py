@@ -137,6 +137,25 @@ class BenchmarkStorage(Protocol):
             list of questions among them.
         """
 
+    def write_published_question_set(self, question_set: QuestionSet) -> None:
+        """Stage a released LLM question set in the benchmark's public release.
+
+        The file is the one `QuestionSet.serialize` writes, the one the datasets repository
+        publishes. It is the record `is_published` reads, so it is staged only once the set is
+        released.
+
+        Args:
+          question_set (QuestionSet): The question set
+        """
+
+    def is_published(self, name: str, due_date: date) -> bool:
+        """Whether `publish_question_set` released the benchmark's set for the due date.
+
+        Args:
+          name (str): The benchmark's name
+          due_date (date): The forecast due date of the question set
+        """
+
     def read_question_bank(self, night: date) -> QuestionBank:
         """Return every source's questions and resolution values, for resolving forecasts.
 
@@ -269,7 +288,8 @@ class BenchmarkStorage(Protocol):
         The kinds are the resolution sets, the leaderboard CSVs, the question fixed effects and
         the parity dates, in that order; each kind holds its files by name, in the order they are
         listed, with every kind's files of every benchmark. A leaderboard document is not staged
-        for the repository.
+        for the repository. A staged question set is not returned: `publish_question_set` pushes
+        each one itself.
         """
 
     def read_step_outcome(self, night: date, step: str) -> StepOutcome | None:
@@ -370,7 +390,9 @@ class DatasetsRepository(Protocol):
         """Publish a benchmark's LLM question set, also as its latest set.
 
         The file is the one `QuestionSet.serialize` writes. One commit, pushed to the repository
-        and to its mirrors.
+        and to its mirrors. A push that cannot happen, as without the repository's key, or that
+        fails, raises or exits, and the set is not published. A deployment may be set to push
+        nothing; the set is then not pushed and nothing fails.
 
         Args:
           question_set (QuestionSet): The question set
@@ -380,7 +402,9 @@ class DatasetsRepository(Protocol):
         """Publish the night's release: every file given, in its kind's folder, in one commit.
 
         One commit, pushed to the repository and to its mirrors. Nothing is pushed when no file
-        is given.
+        is given. A push that cannot happen, as without the repository's key, or that fails,
+        raises or exits, and nothing is published. A deployment may be set to push nothing; the
+        files are then not pushed and nothing fails.
 
         Args:
           files (Mapping[Output, Mapping[str, bytes]]): Each kind's files by name, published as

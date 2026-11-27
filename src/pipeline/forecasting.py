@@ -165,13 +165,18 @@ class ForecastingBenchmark(Benchmark):
         )
 
     def publish_question_set(self, task: Task, deps: Deps) -> None:
-        """Publish the LLM question set due `task.night` to the datasets repository.
+        """Publish the LLM question set due `task.night`, then stage it as released.
 
-        A no-op when `publication.published_outputs` leaves out question sets.
+        The set is pushed to the datasets repository, and once the push has succeeded, or found
+        the repository holding the set already, it is staged in the benchmark's public release:
+        the record `is_published` reads, which the forecast steps check. A push that cannot
+        happen or fails fails the step, and nothing is staged. A no-op when
+        `publication.published_outputs` leaves out question sets.
 
         Args:
           task (Task): Its night is the forecast due date of the set
-          deps (Deps): The storage the set is read from and the repository it is published to
+          deps (Deps): The storage the set is read from and staged in, and the repository it is
+            published to
 
         Raises:
           FileNotFoundError: The benchmark has no LLM or no human set due `task.night`.
@@ -182,9 +187,9 @@ class ForecastingBenchmark(Benchmark):
         """
         if Output.QUESTION_SETS not in self.publication.published_outputs:
             return
-        deps.datasets_repository.write_question_set(
-            deps.benchmark_storage.read_question_set(self.name, task.night)
-        )
+        question_set = deps.benchmark_storage.read_question_set(self.name, task.night)
+        deps.datasets_repository.write_question_set(question_set)
+        deps.benchmark_storage.write_published_question_set(question_set)
 
     def resolve_forecasts(self, task: Task, deps: Deps) -> None:
         """Resolve every forecast file of one round, and release the round's resolutions.
@@ -343,17 +348,19 @@ class ForecastingBenchmark(Benchmark):
             deps.benchmark_storage.write_processed_forecast_file(self.name, f, processed)
 
     def run_llm_forecasts(self, task: Task, deps: Deps) -> None:
-        """Forecast the LLM question set due the night with one model run.
+        """Forecast the LLM question set due the night with one model run, once it is published.
 
-        The set is read from the benchmark's storage. A test run, any run whose
-        `TEST_OR_PROD` is not `PROD`, forecasts the set's first dataset and market questions only
-        and names its files for the test mode. When every final forecast file of the run is
-        stored already, nothing more is done. Otherwise the provider keys are set up, and for each
-        of `forecasters.forecast_variants` the dataset questions and then the market questions are
-        forecast on as many threads as `deps.llm` allows, each answer that does not parse handed
-        to `deps.extraction_llm`, and one final forecast file is stored. A question whose call or
-        parse fails is logged and left out. Every call is recorded in the run's transcript, which
-        is stored when the run ends, however it ends.
+        A no-op, which logs a warning, when `publish_question_set` did not release the set due the
+        night (`is_published`): nothing is read, set up or written. The set is read from the
+        benchmark's storage. A test run, any run whose `TEST_OR_PROD` is not `PROD`, forecasts the
+        set's first dataset and market questions only and names its files for the test mode. When
+        every final forecast file of the run is stored already, nothing more is done. Otherwise the
+        provider keys are set up, and for each of `forecasters.forecast_variants` the dataset
+        questions and then the market questions are forecast on as many threads as `deps.llm`
+        allows, each answer that does not parse handed to `deps.extraction_llm`, and one final
+        forecast file is stored. A question whose call or parse fails is logged and left out. Every
+        call is recorded in the run's transcript, which is stored when the run ends, however it
+        ends.
 
         Args:
           task (Task): Its night is the due date of the set and the date the prompts give as
@@ -369,6 +376,12 @@ class ForecastingBenchmark(Benchmark):
             list of questions among them.
           RuntimeError: A variant has no dataset forecast or no market forecast.
         """
+        if not deps.benchmark_storage.is_published(self.name, task.night):
+            logger.warning(
+                f"The {self.name} question set due {task.night} was not published; no LLM "
+                "forecasts are made."
+            )
+            return
         # Only the worker's task of this step builds these.
         assert deps.llm is not None and deps.extraction_llm is not None
         assert deps.source_types is not None
@@ -450,12 +463,13 @@ class ForecastingBenchmark(Benchmark):
     def run_baseline_forecasts(self, task: Task, deps: Deps) -> None:
         """Store one forecast file per dummy forecaster on the LLM question set due `task.night`.
 
-        The set is read from the benchmark's storage. Each of
-        `forecasters.dummy_forecasters`, in order, forecasts every row of the set at once: one row
-        per market question and one per resolution date of any other question, ordered by source
-        and resolution date with the rows of the dataset sources last, in the order
-        `deps.source_types` gives them. Its file carries its name as the `model`. A no-op when the
-        benchmark names no dummy forecaster.
+        A no-op, which logs a warning, when `publish_question_set` did not release the set
+        (`is_published`): nothing is read or written. The set is read from the benchmark's
+        storage. Each of `forecasters.dummy_forecasters`, in order, forecasts every row of the set
+        at once: one row per market question and one per resolution date of any other question,
+        ordered by source and resolution date with the rows of the dataset sources last, in the
+        order `deps.source_types` gives them. Its file carries its name as the `model`. A no-op
+        when the benchmark names no dummy forecaster.
 
         Args:
           task (Task): Its night is the forecast due date of the set
@@ -469,6 +483,12 @@ class ForecastingBenchmark(Benchmark):
           pandera.errors.SchemaError: The set's questions do not fit `QuestionSetFrame`, an empty
             list of questions among them; no file is written.
         """
+        if not deps.benchmark_storage.is_published(self.name, task.night):
+            logger.warning(
+                f"The {self.name} question set due {task.night} was not published; no baseline "
+                "forecasts are made."
+            )
+            return
         if not self.forecasters.dummy_forecasters:
             return
         # Only the jobs whose step reads the source types build them.

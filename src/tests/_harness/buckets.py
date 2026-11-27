@@ -105,6 +105,22 @@ class LocalBucket:
         """Write a question set at ``QUESTION_SETS_BUCKET/<filename>`` (e.g. ``<date>-llm.json``)."""
         return self.seed_json("QUESTION_SETS_BUCKET", filename, payload)
 
+    def seed_published_question_set(self, due_date: str) -> Path:
+        """Stage the question sets bucket's ``<due_date>-llm.json`` as released, byte for byte.
+
+        It lands where ``publish_question_set`` stages a set it published, in the public release
+        bucket, so ``GcsStorage.is_published`` is true for the due date.
+        """
+        from adapters.gcs_storage import PUBLISHED_QUESTION_SETS_FOLDER
+
+        filename = f"{due_date}-llm.json"
+        source = self.root / self.bucket_names["QUESTION_SETS_BUCKET"] / filename
+        release = self.root / self.bucket_names["PUBLIC_RELEASE_BUCKET"]
+        path = release / PUBLISHED_QUESTION_SETS_FOLDER / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(source.read_bytes())
+        return path
+
     def seed_processed_forecast_set(self, date: str, filename: str, payload: object) -> Path:
         """Write a processed forecast set at ``PROCESSED_FORECAST_SETS_BUCKET/<date>/<filename>``."""
         return self.seed_json("PROCESSED_FORECAST_SETS_BUCKET", f"{date}/{filename}", payload)

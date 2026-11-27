@@ -167,6 +167,7 @@ def run_task(local_bucket, monkeypatch, freeze_today, tmp_path, caplog):
         files = {f"{DUE}-llm.json": question_set, f"{DUE}-human.json": human}
         for name, content in files.items():
             (question_sets / name).write_bytes(question_set_bytes(content))
+        local_bucket.seed_published_question_set(DUE)
         monkeypatch.setenv("TEST_OR_PROD", test_or_prod)
         # The orchestrator sets the night and the task's model run.
         for name, value in {

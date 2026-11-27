@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from adapters import git, keys
+from adapters import git, keys, slack
 from adapters.gcs_storage import GcsStorage
 from adapters.git_datasets_repository import GitDatasetsRepository
 from adapters.llm_identities import LlmIdentities
@@ -118,24 +118,32 @@ def push(request, local_bucket, monkeypatch, caplog, tmp_path):
     """Return a function that runs the push on the bucket and reports what it did.
 
     It takes the mirror the secret holds, whether the push makes a commit, and which files the
-    bucket holds, and returns the pushes and the log records by level and text.
+    bucket holds, and returns the pushes and the log records by level and text. With
+    `with_git_push`, the push is `adapters.git`'s own, which needs the SSH key the secrets lack.
+    The names of the secrets read are in its `secrets_read`.
     """
     monkeypatch.setitem(vars(keys), "API_GITHUB_DATASET_REPO_URL", REPO_URL)
     folder = local_bucket.root / local_bucket.bucket_names["PUBLIC_RELEASE_BUCKET"]
+    secrets_read: list[str] = []
 
     def run(
-        mirror: str | None = None, committed: bool = True, files: dict[str, bytes] | None = None
+        mirror: str | None = None,
+        committed: bool = True,
+        files: dict[str, bytes] | None = None,
+        with_git_push: bool = False,
     ) -> tuple[list[dict], list[tuple[str, str]]]:
         for name, content in (BUCKET if files is None else files).items():
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             (folder / name).write_bytes(content)
-        monkeypatch.setattr(
-            keys,
-            "get_secret_that_may_not_exist",
-            lambda name: mirror if name == "HUGGING_FACE_REPO_URL" else None,
-        )
+
+        def secret_that_may_not_exist(name: str) -> str | None:
+            secrets_read.append(name)
+            return mirror if name == "HUGGING_FACE_REPO_URL" else None
+
+        monkeypatch.setattr(keys, "get_secret_that_may_not_exist", secret_that_may_not_exist)
         recorder = PushRecorder(committed)
-        monkeypatch.setattr(git, "clone_and_push_files", recorder)
+        if not with_git_push:
+            monkeypatch.setattr(git, "clone_and_push_files", recorder)
         caplog.clear()
         with caplog.at_level(logging.INFO):
             if request.param == "stage":
@@ -149,6 +157,7 @@ def push(request, local_bucket, monkeypatch, caplog, tmp_path):
         ]
         return recorder.pushes, records
 
+    run.secrets_read = secrets_read
     return run
 
 
@@ -249,3 +258,43 @@ def test_a_local_run_pushes_nothing(push, monkeypatch, files):
 
     assert pushes == []
     assert records == [("INFO", "Running locally; not pushing datasets to git.")]
+
+
+def test_a_push_without_the_ssh_key_fails_and_the_worker_posts_why(push, monkeypatch, request):
+    """A deployment that has no key and does not say it must not push fails, and says why."""
+    monkeypatch.setenv("RUNNING_LOCALLY", "0")
+    monkeypatch.delenv("SKIP_DATASETS_PUSH", raising=False)
+    posts = []
+    monkeypatch.setattr(slack, "send_message", lambda message="": posts.append(message))
+    missing_key = (
+        f"Cannot push to {REPO_URL}: the secret API_GITHUB_SSH_ID_RSA is not set. A deployment "
+        "that must not push to the datasets repository sets SKIP_DATASETS_PUSH=1."
+    )
+
+    with pytest.raises(git.MissingSshKeyError) as error:
+        push(mirror=MIRROR, with_git_push=True)
+
+    assert str(error.value) == missing_key
+    through_the_worker = request.node.callspec.params["push"] == "worker"
+    assert posts == (
+        [
+            "Task failed: `push_datasets` for no unit, key None, on the night of 2026-11-22 "
+            f"(execution None, task 0).\nMissingSshKeyError: {missing_key}"
+        ]
+        if through_the_worker
+        else []
+    )
+
+
+@pytest.mark.parametrize("files", [None, {}], ids=["files to publish", "empty bucket"])
+def test_a_deployment_told_not_to_push_pushes_nothing_and_reads_no_secret(push, monkeypatch, files):
+    monkeypatch.setenv("RUNNING_LOCALLY", "0")
+    monkeypatch.setenv("SKIP_DATASETS_PUSH", "1")
+    monkeypatch.delitem(vars(keys), "API_GITHUB_DATASET_REPO_URL")
+    monkeypatch.setattr(keys, "get_secret", lambda name, *args: push.secrets_read.append(name))
+
+    pushes, records = push(mirror=MIRROR, files=files)
+
+    assert pushes == []
+    assert push.secrets_read == []
+    assert records == [("WARNING", "SKIP_DATASETS_PUSH is 1; not pushing datasets to git.")]

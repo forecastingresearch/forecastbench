@@ -55,6 +55,9 @@ PARITY_DATES_PATH = "simulated_llm_parity/parity_dates.tournament_leaderboard.js
 # Where the workspace bucket holds the outcome of each step of each night, one JSON file per step.
 STEP_OUTCOMES_FOLDER = "step_outcomes"
 
+# Where the public release holds each LLM question set released, as the datasets repository does.
+PUBLISHED_QUESTION_SETS_FOLDER = "datasets/question_sets"
+
 # Where the public release holds each kind of file the datasets repository publishes, and the
 # pattern of their names. The patterns keep out the files of the same folder that are not
 # published, such as the dated question fixed effects files from before one file per leaderboard
@@ -594,6 +597,37 @@ class GcsStorage:
             name, due_date, llm=files[Audience.LLM], human=files[Audience.HUMAN]
         )
 
+    def write_published_question_set(self, question_set: QuestionSet) -> None:
+        """Upload the LLM set to `datasets/question_sets/<due_date>-llm.json` in the public release.
+
+        The file goes through a temporary folder and is uploaded under `RUNNING_LOCALLY` too.
+
+        Args:
+          question_set (QuestionSet): The question set
+        """
+        filename = question_set_filename(question_set.forecast_due_date, Audience.LLM)
+        with tempfile.TemporaryDirectory() as local_dir:
+            local_filename = Path(local_dir) / filename
+            local_filename.write_bytes(question_set.serialize(Audience.LLM))
+            gcp.storage.upload(
+                bucket_name=env.PUBLIC_RELEASE_BUCKET,
+                local_filename=str(local_filename),
+                filename=f"{PUBLISHED_QUESTION_SETS_FOLDER}/{filename}",
+            )
+
+    def is_published(self, name: str, due_date: date) -> bool:
+        """Whether the public release holds `datasets/question_sets/<due_date>-llm.json`.
+
+        Args:
+          name (str): The benchmark's name
+          due_date (date): The forecast due date of the question set
+        """
+        filename = question_set_filename(due_date, Audience.LLM)
+        return gcp.storage.file_exists(
+            bucket_name=env.PUBLIC_RELEASE_BUCKET,
+            filename=f"{PUBLISHED_QUESTION_SETS_FOLDER}/{filename}",
+        )
+
     def read_question_bank(self, night: date) -> QuestionBank:
         """Return every source's questions and resolution values, from the question bank's mount.
 
@@ -786,7 +820,8 @@ class GcsStorage:
 
         Each kind's folder is listed, a file in a folder below it included, and the files whose
         names fit the kind's pattern are downloaded, by name, in the order listed. Two files of one
-        name in a kind's folders are one file: the last one listed.
+        name in a kind's folders are one file: the last one listed. The question sets in
+        `PUBLISHED_QUESTION_SETS_FOLDER` are not read: `publish_question_set` pushes each one itself.
         """
         files: dict[Output, dict[str, bytes]] = {}
         with tempfile.TemporaryDirectory() as local_dir:

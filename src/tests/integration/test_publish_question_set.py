@@ -1,8 +1,9 @@
 """Publishing a question set: `binary`'s publish step on the adapters the job builds.
 
-The bucket and the git push are stubbed; what is checked is what would be pushed, and where. Each
-case runs through the worker on the task the orchestrator sets for the night, its adapters staging
-under a folder of the test's.
+The question sets bucket and the git push are stubbed; what is checked is what would be pushed,
+and where, and what is staged as released in the public release bucket, the local bucket fixture.
+Each case runs through the worker on the task the orchestrator sets for the night, its adapters
+staging under a folder of the test's.
 """
 
 import json
@@ -16,6 +17,7 @@ from adapters import git, keys, slack
 from adapters.gcs_storage import GcsStorage
 from adapters.git_datasets_repository import GitDatasetsRepository
 from main import worker
+from tests._harness.git_repos import bare_origin, head_files
 
 # Non-ASCII text, an escaped quote and a line break: the push must hold the bucket's bytes.
 QUESTION = 'Will the “Südmo – décor” index say "yes"?\nIt rises ✓'
@@ -74,11 +76,22 @@ def publish(monkeypatch):
 
 
 @pytest.fixture()
-def publish_stubs(monkeypatch):
-    """Stub the bucket and the git push around `publish_question_set` and record what it did."""
+def publish_stubs(monkeypatch, local_bucket):
+    """Stub the bucket and the git push around `publish_question_set` and record what it did.
+
+    `staged` returns each file of the public release bucket, by its path there. `committed` is
+    what the push reports: whether it made a commit.
+    """
     monkeypatch.setenv("QUESTION_SETS_BUCKET", "question-sets")
     monkeypatch.setenv("RUNNING_LOCALLY", "0")
+    release = local_bucket.root / local_bucket.bucket_names["PUBLIC_RELEASE_BUCKET"]
     seen = {
+        "staged": lambda: {
+            path.relative_to(release).as_posix(): path.read_bytes()
+            for path in sorted(release.rglob("*"))
+            if path.is_file()
+        },
+        "committed": True,
         "bucket": [
             "2026-09-27-human.json",
             "2026-09-27-llm.json",
@@ -112,7 +125,7 @@ def publish_stubs(monkeypatch):
                 if not os.path.islink(local)
             }
         )
-        return True
+        return seen["committed"]
 
     monkeypatch.setattr(gcp.storage, "list", fake_list)
     monkeypatch.setattr(gcp.storage, "download", fake_download)
@@ -161,6 +174,44 @@ def test_publish_question_set_pushes_the_set_and_a_latest_symlink_to_the_dataset
     assert publish_stubs["pushed_bytes"] == [
         {"datasets/question_sets/2026-10-11-llm.json": recorded("2026-10-11-llm.json")}
     ]
+    # Staged as released once pushed, with the bytes pushed, and nothing else in the release.
+    assert publish_stubs["staged"]() == {
+        "datasets/question_sets/2026-10-11-llm.json": recorded("2026-10-11-llm.json")
+    }
+
+
+def test_publish_question_set_stages_the_set_when_the_repository_holds_it_already(
+    publish, publish_stubs, tmp_path
+):
+    """A rerun pushes no new commit, and the set is released all the same."""
+    publish_stubs["committed"] = False
+
+    publish("2026-10-11", local_dir=tmp_path)
+
+    assert len(publish_stubs["pushes"]) == 1
+    assert publish_stubs["staged"]() == {
+        "datasets/question_sets/2026-10-11-llm.json": recorded("2026-10-11-llm.json")
+    }
+
+
+def test_publish_question_set_stages_nothing_when_the_push_fails(
+    publish, publish_stubs, tmp_path, monkeypatch
+):
+    """A rejected push exits, as `adapters.git` does; the set is not marked released."""
+
+    def rejected_push(**kwargs):
+        raise SystemExit(1)
+
+    monkeypatch.setattr(git, "clone_and_push_files", rejected_push)
+
+    with pytest.raises(SystemExit):
+        publish("2026-10-11", local_dir=tmp_path)
+
+    assert publish_stubs["staged"]() == {}
+    assert publish_stubs["posts"] == [
+        "Task failed: `binary.publish_question_set` for binary, key None, on the night of "
+        "2026-10-11 (execution None, task 0).\nSystemExit: 1"
+    ]
 
 
 def test_publish_question_set_replaces_the_symlink_left_by_the_previous_round(
@@ -200,6 +251,10 @@ def test_publish_question_set_stages_but_does_not_push_when_running_locally(
     local_folder = tmp_path / "datasets" / "question_sets"
     assert os.readlink(local_folder / "latest-llm.json") == "2026-10-11-llm.json"
     assert publish_stubs["pushes"] == []
+    # Released in the local run's own staging, so its forecast steps can run.
+    assert publish_stubs["staged"]() == {
+        "datasets/question_sets/2026-10-11-llm.json": recorded("2026-10-11-llm.json")
+    }
 
 
 def test_publish_question_set_fails_when_the_set_is_not_in_the_bucket(
@@ -216,6 +271,7 @@ def test_publish_question_set_fails_when_the_set_is_not_in_the_bucket(
         "Question set 2026-10-25-llm.json not found in bucket question-sets."
     )
     assert publish_stubs["pushes"] == []
+    assert publish_stubs["staged"]() == {}
     assert publish_stubs["posts"] == [
         "Task failed: `binary.publish_question_set` for binary, key None, on the night of "
         "2026-10-25 (execution None, task 0).\nFileNotFoundError: Question set "
@@ -236,3 +292,79 @@ def test_publish_question_set_fails_when_the_human_set_is_not_in_the_bucket(
         "Question set 2026-10-11-human.json not found in bucket question-sets."
     )
     assert publish_stubs["pushes"] == []
+    assert publish_stubs["staged"]() == {}
+
+
+# The push itself, for the cases that let it run to where it reads the SSH key.
+REAL_CLONE_AND_PUSH_FILES = git.clone_and_push_files
+
+MISSING_KEY = (
+    "Cannot push to git@github.com:org/datasets.git: the secret API_GITHUB_SSH_ID_RSA is not set. "
+    "A deployment that must not push to the datasets repository sets SKIP_DATASETS_PUSH=1."
+)
+
+
+def test_publish_question_set_fails_without_the_ssh_key_and_posts_the_failure(
+    publish, publish_stubs, tmp_path, monkeypatch
+):
+    """A deployment that has no key and does not say it must not push fails, and says why."""
+    monkeypatch.delenv("SKIP_DATASETS_PUSH", raising=False)
+    monkeypatch.setattr(git, "clone_and_push_files", REAL_CLONE_AND_PUSH_FILES)
+
+    with pytest.raises(git.MissingSshKeyError) as error:
+        publish("2026-10-11", local_dir=tmp_path)
+
+    assert str(error.value) == MISSING_KEY
+    assert publish_stubs["staged"]() == {}
+    assert publish_stubs["posts"] == [
+        "Task failed: `binary.publish_question_set` for binary, key None, on the night of "
+        f"2026-10-11 (execution None, task 0).\nMissingSshKeyError: {MISSING_KEY}"
+    ]
+
+
+def test_publish_question_set_pushes_nothing_reads_no_secret_and_stages_when_told_not_to_push(
+    publish, publish_stubs, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("SKIP_DATASETS_PUSH", "1")
+    secrets_read = []
+    monkeypatch.delitem(vars(keys), "API_GITHUB_DATASET_REPO_URL")
+    monkeypatch.setattr(keys, "get_secret", lambda name, *args: secrets_read.append(name))
+    monkeypatch.setattr(
+        keys, "get_secret_that_may_not_exist", lambda name, *args: secrets_read.append(name)
+    )
+
+    publish("2026-10-11", local_dir=tmp_path)
+
+    assert publish_stubs["pushes"] == []
+    assert secrets_read == []
+    assert publish_stubs["posts"] == []
+    # A deployment that never pushes releases the set in its own staging, for its forecast steps.
+    assert publish_stubs["staged"]() == {
+        "datasets/question_sets/2026-10-11-llm.json": recorded("2026-10-11-llm.json")
+    }
+
+
+def test_publish_question_set_stages_the_set_when_only_the_mirror_and_its_post_fail(
+    publish, publish_stubs, tmp_path, monkeypatch
+):
+    """The repository holds the set, so it is released, whatever became of the mirror."""
+    origin = bare_origin(tmp_path / "remotes")
+    monkeypatch.setitem(vars(keys), "API_GITHUB_DATASET_REPO_URL", str(origin))
+    secrets = {
+        "API_GITHUB_SSH_ID_RSA": "fake key",
+        "HUGGING_FACE_REPO_URL": str(tmp_path / "remotes" / "no-such-mirror.git"),
+    }
+    monkeypatch.setattr(keys, "get_secret_that_may_not_exist", lambda name: secrets.get(name))
+    monkeypatch.setattr(git, "clone_and_push_files", REAL_CLONE_AND_PUSH_FILES)
+
+    def failing_post(message=""):
+        raise RuntimeError("Slack is down")
+
+    monkeypatch.setattr(slack, "send_message", failing_post)
+
+    publish("2026-10-11", local_dir=tmp_path / "staging")
+
+    assert "datasets/question_sets/2026-10-11-llm.json" in head_files(origin)
+    assert publish_stubs["staged"]() == {
+        "datasets/question_sets/2026-10-11-llm.json": recorded("2026-10-11-llm.json")
+    }

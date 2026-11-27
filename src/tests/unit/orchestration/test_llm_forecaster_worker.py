@@ -2,6 +2,7 @@
 
 import dataclasses
 import logging
+from datetime import date
 
 import pytest
 
@@ -67,6 +68,9 @@ def run_worker(monkeypatch):
             storage.question_set_files[("binary", f"{DUE}-{audience}.json")] = (
                 make_question_set_file(DUE, audience, questions)
             )
+        storage.write_published_question_set(
+            storage.read_question_set("binary", date.fromisoformat(DUE))
+        )
         clients = []
 
         def client(model_run):

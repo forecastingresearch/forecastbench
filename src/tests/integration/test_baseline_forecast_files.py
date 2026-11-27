@@ -126,6 +126,7 @@ def run_job(local_bucket, monkeypatch, freeze_today, caplog):
     def serve(questions: list | None = None, files: dict | None = None) -> None:
         for name, content in (question_set_files(questions) if files is None else files).items():
             (question_sets / name).write_bytes(content)
+        local_bucket.seed_published_question_set(DUE)
 
     serve()
     freeze_today(TODAY)

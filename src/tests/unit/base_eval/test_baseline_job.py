@@ -36,6 +36,9 @@ def test_the_dummy_files_type_and_order_every_source_as_the_sources_do():
         storage.question_set_files[("binary", f"2026-05-10-{audience}.json")] = (
             make_question_set_file("2026-05-10", audience, questions)
         )
+    storage.published_question_sets[("binary", date(2026, 5, 10))] = storage.question_set_files[
+        ("binary", "2026-05-10-llm.json")
+    ]
     deps = dataclasses.replace(
         worker.deps_without_model_runs(),
         benchmark_storage=storage,

@@ -99,6 +99,7 @@ def run(monkeypatch):
     def _run(
         questions: list[dict] = QUESTIONS,
         night: date = NIGHT,
+        published: date | None = NIGHT,
         **llm_options: Any,
     ) -> tuple[Deps, Callable[[], None]]:
         storage = FakeBenchmarkStorage()
@@ -106,6 +107,11 @@ def run(monkeypatch):
             storage.question_set_files[("binary", f"{DUE}-{audience}.json")] = (
                 make_question_set_file(DUE, audience, questions)
             )
+        if published is not None:
+            # Released on that due date, as `publish_question_set` stages a set.
+            storage.published_question_sets[("binary", published)] = storage.question_set_files[
+                ("binary", f"{DUE}-llm.json")
+            ]
         deps = Deps(
             benchmark_storage=storage,
             datasets_repository=FakeDatasetsRepository(),
@@ -301,8 +307,8 @@ def test_a_question_of_an_unknown_source_fails_after_the_keys_with_no_transcript
     assert deps.benchmark_storage.stored_llm_call_transcripts == {}
 
 
-def test_a_question_set_missing_from_storage_on_the_night_fails_the_run(run):
-    deps, step = run(night=date(2026, 5, 12))
+def test_a_question_set_published_and_missing_from_storage_on_the_night_fails_the_run(run):
+    deps, step = run(night=date(2026, 5, 12), published=date(2026, 5, 12))
 
     with pytest.raises(FileNotFoundError, match="2026-05-12-llm.json"):
         step()
@@ -328,3 +334,39 @@ def test_the_step_reads_the_run_mode_as_the_entry_point_logs_it(run, monkeypatch
     test_final = f"{DUE}/TEST.{STEM}-zero-shot-with-freeze-values.json"
     expected = test_final if RunMode.from_string(test_or_prod).is_test else FINAL
     assert list(deps.benchmark_storage.forecast_files) == [expected]
+
+
+@pytest.mark.parametrize(
+    "published", [None, date(2026, 4, 26)], ids=["not published", "another set published"]
+)
+def test_a_set_not_published_on_the_night_is_not_forecast_and_nothing_is_set_up(
+    run, caplog, published
+):
+    """The set is stored and was not released on its due date: the step stops before anything."""
+    deps, step = run(published=published)
+
+    with caplog.at_level(logging.INFO):
+        step()
+
+    assert deps.benchmark_storage.forecast_files == {}
+    assert deps.benchmark_storage.llm_call_transcripts == {}
+    assert deps.benchmark_storage.stored_llm_call_transcripts == {}
+    assert deps.llm.prepared == 0
+    assert deps.llm.prompts == [] and deps.extraction_llm.prompts == []
+    assert deps.notifier.warnings == []
+    assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+        (
+            "WARNING",
+            "The binary question set due 2026-05-10 was not published; no LLM forecasts are made.",
+        )
+    ]
+
+
+def test_a_set_not_published_is_not_read(run):
+    """Without its files in storage, a read would fail; the step returns before one."""
+    deps, step = run(published=None)
+    deps.benchmark_storage.question_set_files.clear()
+
+    step()
+
+    assert deps.benchmark_storage.forecast_files == {}

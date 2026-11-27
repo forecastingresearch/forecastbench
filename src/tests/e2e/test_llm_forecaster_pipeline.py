@@ -71,6 +71,9 @@ def _run_step(question_set: dict, monkeypatch) -> tuple[FakeBenchmarkStorage, Fi
         storage.question_set_files[("binary", f"{due}-{audience}.json")] = json.dumps(
             {**question_set, "question_set": f"{due}-{audience}.json"}
         ).encode()
+    storage.write_published_question_set(
+        storage.read_question_set("binary", date.fromisoformat(due))
+    )
     model_run = FixedRun()
     deps = Deps(
         benchmark_storage=storage,

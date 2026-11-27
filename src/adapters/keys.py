@@ -4,6 +4,7 @@ Secrets are resolved lazily on first attribute access (PEP 562 module ``__getatt
 and memoized. This ensures that merely *importing* this module performs no network/Secret Manager call.
 """
 
+from google.api_core import exceptions
 from google.cloud import secretmanager
 
 from . import env
@@ -44,11 +45,29 @@ def get_secret(secret_name, version_id="latest"):
     return response.payload.data.decode("UTF-8")
 
 
+# What Secret Manager answers for a secret with no value to read: no such secret or version, one
+# the caller may not read (as an absent secret answers without project-wide access), or a version
+# that is disabled or destroyed.
+_ABSENT_SECRET_ERRORS = (
+    exceptions.NotFound,
+    exceptions.PermissionDenied,
+    exceptions.FailedPrecondition,
+)
+
+
 def get_secret_that_may_not_exist(secret_name, version_id="latest"):
-    """Get a secret from Secret Manager but don't fail if it doesn't exist."""
+    """Return a secret from Secret Manager, or None when it has no value to read.
+
+    Only the answers that mean the secret is absent give None. Any other failure, such as an outage
+    of Secret Manager or bad credentials, is raised, so it is not taken for an absent secret.
+
+    Args:
+      secret_name (str): The secret's name
+      version_id (str): The version to read, the latest by default
+    """
     try:
         return get_secret(secret_name, version_id)
-    except Exception:
+    except _ABSENT_SECRET_ERRORS:
         return None
 
 

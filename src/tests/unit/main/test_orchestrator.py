@@ -206,6 +206,10 @@ def test_a_failed_publish_skips_both_forecast_steps_and_nothing_else():
     night = run(PUBLICATION, launcher)
 
     assert not {"binary--run-llm-forecasts", "binary--run-baseline-forecasts"} & set(night.jobs)
+    assert any(
+        post.startswith(f"binary.publish_question_set failed on {PUBLICATION}: 1 of 1 tasks")
+        for post in night.posts
+    )
     assert "binary.run_llm_forecasts skipped: a step it needs failed" in night.posts
     assert "binary.run_baseline_forecasts skipped: a step it needs failed" in night.posts
     assert {

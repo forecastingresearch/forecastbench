@@ -77,6 +77,7 @@ def run(
     benchmark: ForecastingBenchmark = binary,
     source_types: dict[str, SourceType] = SOURCE_TYPES,
     storage: FakeBenchmarkStorage | None = None,
+    published: date | None = NIGHT,
     **declared: str,
 ) -> FakeBenchmarkStorage:
     storage = FakeBenchmarkStorage() if storage is None else storage
@@ -84,6 +85,11 @@ def run(
         storage.question_set_files[("binary", f"{DUE}-{audience}.json")] = make_question_set_file(
             DUE, audience, questions, **declared
         )
+    if published is not None:
+        # Released on that due date, as `publish_question_set` stages a set.
+        storage.published_question_sets[("binary", published)] = storage.question_set_files[
+            ("binary", f"{DUE}-llm.json")
+        ]
     deps = Deps(
         benchmark_storage=storage,
         datasets_repository=FakeDatasetsRepository(),
@@ -182,6 +188,7 @@ def test_a_benchmark_with_no_dummy_forecaster_reads_logs_and_writes_nothing(capl
         binary, forecasters=dataclasses.replace(binary.forecasters, dummy_forecasters={})
     )
     storage = FakeBenchmarkStorage()
+    storage.published_question_sets[("binary", NIGHT)] = b"{}"
     # No source types, and no set to read: the step must not need either.
     deps = Deps(
         benchmark_storage=storage,
@@ -213,8 +220,9 @@ def test_the_step_logs_that_it_creates_the_dummy_forecasts(caplog):
     ]
 
 
-def test_a_set_missing_from_storage_fails_and_writes_nothing():
+def test_a_set_published_and_missing_from_storage_fails_and_writes_nothing():
     storage = FakeBenchmarkStorage()
+    storage.published_question_sets[("binary", NIGHT)] = b"{}"
     deps = Deps(
         benchmark_storage=storage,
         datasets_repository=FakeDatasetsRepository(),
@@ -264,3 +272,56 @@ def test_each_forecaster_is_called_once_with_every_row_of_the_set():
     run(benchmark=benchmark)
 
     assert calls == [len(ROWS)]
+
+
+@pytest.mark.parametrize(
+    "published", [None, date(2026, 4, 26)], ids=["not published", "another set published"]
+)
+def test_a_set_not_published_on_the_night_gets_no_baseline_forecast(caplog, published):
+    """The set is stored and was not released on its due date: the step stops before anything."""
+    notifier = FakeNotifier()
+    storage = FakeBenchmarkStorage()
+    for audience in ("llm", "human"):
+        storage.question_set_files[("binary", f"{DUE}-{audience}.json")] = make_question_set_file(
+            DUE, audience, QUESTIONS
+        )
+    if published is not None:
+        storage.published_question_sets[("binary", published)] = b"{}"
+    deps = Deps(
+        benchmark_storage=storage,
+        datasets_repository=FakeDatasetsRepository(),
+        notifier=notifier,
+        forecaster_identities=FakeForecasterIdentities(),
+        sources={},
+        source_types=SOURCE_TYPES,
+    )
+
+    with caplog.at_level(logging.INFO):
+        binary.run_baseline_forecasts(TASK, deps)
+
+    assert storage.forecast_files == {}
+    assert notifier.warnings == []
+    assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+        (
+            "WARNING",
+            "The binary question set due 2026-05-10 was not published; no baseline forecasts "
+            "are made.",
+        )
+    ]
+
+
+def test_a_set_not_published_is_not_read():
+    """Without its files in storage, a read would fail; the step returns before one."""
+    storage = FakeBenchmarkStorage()
+    deps = Deps(
+        benchmark_storage=storage,
+        datasets_repository=FakeDatasetsRepository(),
+        notifier=FakeNotifier(),
+        forecaster_identities=FakeForecasterIdentities(),
+        sources={},
+        source_types=SOURCE_TYPES,
+    )
+
+    binary.run_baseline_forecasts(TASK, deps)
+
+    assert storage.forecast_files == {}

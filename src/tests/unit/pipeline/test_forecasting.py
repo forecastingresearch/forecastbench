@@ -199,8 +199,9 @@ def publish_tonight(
     benchmark: ForecastingBenchmark,
     stored: dict[str, bytes],
     repository: FakeDatasetsRepository | None = None,
+    storage: FakeBenchmarkStorage | None = None,
 ) -> FakeDatasetsRepository:
-    storage = FakeBenchmarkStorage()
+    storage = FakeBenchmarkStorage() if storage is None else storage
     repository = FakeDatasetsRepository() if repository is None else repository
     storage.question_set_files.update(
         {("example", name): content for name, content in stored.items()}
@@ -217,6 +218,7 @@ def publish_tonight(
 def test_publish_question_set_releases_the_llm_set_due_that_night_with_the_bytes_stored() -> None:
     benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0})
     tonight = question_set_files(NIGHT, ["q1", "q2"])
+    storage = FakeBenchmarkStorage()
 
     repository = publish_tonight(
         benchmark,
@@ -225,19 +227,45 @@ def test_publish_question_set_releases_the_llm_set_due_that_night_with_the_bytes
             **tonight,
             **question_set_files(date(2026, 11, 8), ["q3"]),
         },
+        storage=storage,
     )
 
     assert repository.question_sets == {("example", NIGHT): tonight["2026-10-25-llm.json"]}
     assert repository.latest_question_sets == {"example": NIGHT}
+    assert storage.published_question_sets == {("example", NIGHT): tonight["2026-10-25-llm.json"]}
+    assert storage.is_published("example", NIGHT)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [RuntimeError("Cannot push"), SystemExit(1)],
+    ids=["the push raises", "the push exits"],
+)
+def test_publish_question_set_marks_nothing_published_when_the_push_fails(
+    failure: BaseException,
+) -> None:
+    """The set is staged as released only once the repository holds it."""
+    benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0})
+    storage, repository = FakeBenchmarkStorage(), FakeDatasetsRepository()
+    repository.failure = failure
+
+    with pytest.raises(type(failure)):
+        publish_tonight(benchmark, question_set_files(NIGHT, ["q1"]), repository, storage)
+
+    assert repository.question_sets == {}
+    assert storage.published_question_sets == {}
+    assert not storage.is_published("example", NIGHT)
 
 
 def test_publish_question_set_releases_nothing_when_question_sets_are_not_published() -> None:
     """A benchmark that publishes no question sets may store none: the step reads nothing."""
     benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0}, published_outputs=set())
+    storage = FakeBenchmarkStorage()
 
-    repository = publish_tonight(benchmark, {})
+    repository = publish_tonight(benchmark, {}, storage=storage)
 
     assert repository.question_sets == {}
+    assert storage.published_question_sets == {}
 
 
 @pytest.mark.parametrize(
@@ -251,12 +279,13 @@ def test_publish_question_set_fails_naming_the_file_it_lacks(
     benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0})
     files = question_set_files(date(2026, 10, 11), ["q0"])
     files.update({name: question_set_files(NIGHT, ["q1"])[name] for name in tonight})
-    repository = FakeDatasetsRepository()
+    storage, repository = FakeBenchmarkStorage(), FakeDatasetsRepository()
 
     with pytest.raises(FileNotFoundError, match=missing):
-        publish_tonight(benchmark, files, repository)
+        publish_tonight(benchmark, files, repository, storage)
 
     assert repository.question_sets == {}
+    assert storage.published_question_sets == {}
 
 
 CURATION_NIGHT = date(2026, 10, 15)
@@ -584,3 +613,4 @@ def test_the_set_created_on_the_curation_night_is_published_on_its_due_date(
     assert json.loads(published)["forecast_due_date"] == "2026-10-25"
     assert [question["id"] for question in json.loads(published)["questions"]] == ["q1", "q2"]
     assert repository.latest_question_sets == {"example": due}
+    assert storage.is_published("example", due)

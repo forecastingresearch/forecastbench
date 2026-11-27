@@ -36,6 +36,16 @@ def __getattr__(name):
         return int(os.environ.get("NUM_CPUS", 1))
     if name == "RUNNING_LOCALLY":
         return bool(int(os.environ.get("RUNNING_LOCALLY", False)))
+    if name == "SKIP_DATASETS_PUSH":
+        # 1: the deployment pushes nothing to the datasets repository, as a project without its
+        # SSH key must say. Unset, empty or 0: it pushes, and fails when it cannot.
+        value = os.environ.get("SKIP_DATASETS_PUSH", "")
+        if value not in ("", "0", "1"):
+            raise ValueError(
+                f"SKIP_DATASETS_PUSH must be unset, empty, 0 or 1, not {value!r}: 1 pushes nothing "
+                "to the datasets repository, 0 pushes."
+            )
+        return value == "1"
     if name == "BUCKET_MOUNT_POINT":
         return os.environ.get("BUCKET_MOUNT_POINT", "")
     if name == "RANDOM_SEED":
@@ -47,5 +57,11 @@ def __getattr__(name):
 
 def __dir__():
     """Expose the lazily-read environment variable names to ``dir()``/autocomplete."""
-    extra = {"NUM_CPUS", "RUNNING_LOCALLY", "BUCKET_MOUNT_POINT", "RANDOM_SEED"}
+    extra = {
+        "NUM_CPUS",
+        "RUNNING_LOCALLY",
+        "SKIP_DATASETS_PUSH",
+        "BUCKET_MOUNT_POINT",
+        "RANDOM_SEED",
+    }
     return sorted(set(globals()) | set(_STR_VARS) | extra)

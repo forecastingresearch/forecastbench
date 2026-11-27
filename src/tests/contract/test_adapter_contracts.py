@@ -434,6 +434,86 @@ def test_a_set_read_from_storage_is_published_with_the_bytes_storage_holds(stora
     assert published("binary", DUE) == (stored, DUE)
 
 
+@pytest.fixture()
+def published_sets(storage, request):
+    """Return a `BenchmarkStorage`, a function that stores a question set file, and a reader.
+
+    The reader returns each file the public release holds, by its path there, as bytes.
+    """
+    benchmark_storage, store = storage
+    if isinstance(benchmark_storage, FakeBenchmarkStorage):
+        return (
+            benchmark_storage,
+            store,
+            lambda: {
+                f"datasets/question_sets/{due_date.isoformat()}-llm.json": content
+                for (_name, due_date), content in benchmark_storage.published_question_sets.items()
+            },
+        )
+
+    local_bucket = request.getfixturevalue("local_bucket")
+    bucket = local_bucket.root / local_bucket.bucket_names["PUBLIC_RELEASE_BUCKET"]
+    return (
+        benchmark_storage,
+        store,
+        lambda: {
+            path.relative_to(bucket).as_posix(): path.read_bytes()
+            for path in sorted(bucket.rglob("*"))
+            if path.is_file()
+        },
+    )
+
+
+def test_storage_knows_no_set_as_published_until_it_is_staged(published_sets):
+    storage, _store, staged = published_sets
+
+    assert storage.is_published("binary", DUE) is False
+    assert staged() == {}
+
+
+@pytest.mark.parametrize("running_locally", ["0", "1"])
+def test_storage_stages_a_released_set_as_serialized_and_knows_it_as_published(
+    published_sets, monkeypatch, running_locally
+):
+    """Only the LLM set is staged, as the repository publishes it, and only for its due date."""
+    monkeypatch.setenv("RUNNING_LOCALLY", running_locally)
+    storage, _store, staged = published_sets
+    question_set = QuestionSet(
+        "binary", DUE, question_set_rows(["q1", "q2"]), question_set_rows(["q2"])
+    )
+
+    storage.write_published_question_set(question_set)
+
+    assert staged() == {
+        "datasets/question_sets/2026-10-25-llm.json": question_set.serialize(Audience.LLM)
+    }
+    assert storage.is_published("binary", DUE) is True
+    assert storage.is_published("binary", date(2026, 10, 11)) is False
+
+
+def test_a_set_read_from_storage_is_staged_with_the_bytes_the_repository_publishes(
+    published_sets, repository
+):
+    """What `publish_question_set` stages as released is what it pushes, byte for byte."""
+    benchmark_storage, store, staged = published_sets
+    datasets_repository, published = repository
+    llm, human = question_set_rows(["q1", "q2"]), question_set_rows(["q2"])
+    stored = question_set_file(Audience.LLM, llm.to_dict("records"))
+    store("binary", "2026-10-25-llm.json", stored)
+    store(
+        "binary",
+        "2026-10-25-human.json",
+        question_set_file(Audience.HUMAN, human.to_dict("records")),
+    )
+    question_set = benchmark_storage.read_question_set("binary", DUE)
+
+    datasets_repository.write_question_set(question_set)
+    benchmark_storage.write_published_question_set(question_set)
+
+    assert published("binary", DUE) == (stored, DUE)
+    assert staged() == {"datasets/question_sets/2026-10-25-llm.json": stored}
+
+
 NIGHT = date(2025, 4, 15)
 RESOLUTION_ROWS = {
     "fred": [
@@ -964,6 +1044,10 @@ def test_storage_returns_the_staged_files_the_repository_publishes_by_kind_and_n
     storage.write_parity_dates("binary", RELEASE_FILE)
     # A leaderboard document is staged for the website and not for the repository.
     storage.write_leaderboard("binary", "tournament", "{}")
+    # A released question set is staged and pushed by its own step.
+    storage.write_published_question_set(
+        QuestionSet("binary", DUE, question_set_rows(["q1"]), question_set_rows(["q1"]))
+    )
 
     files = storage.read_release_files()
 

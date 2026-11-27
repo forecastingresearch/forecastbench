@@ -45,6 +45,8 @@ class FakeBenchmarkStorage:
         self.question_set_files: dict[tuple[str, str], bytes] = {}
         # The due date of each benchmark's latest set of each audience.
         self.latest_question_sets: dict[tuple[str, Audience], date] = {}
+        # The LLM sets staged as released, by benchmark name and due date: the file's bytes.
+        self.published_question_sets: dict[tuple[str, date], bytes] = {}
         # Every source's questions and resolution values; None, as a bank that cannot be read.
         self.question_bank: QuestionBank | None = None
         # The forecast files by name, `<due date>/<file>`; None for a file that cannot be read.
@@ -110,6 +112,13 @@ class FakeBenchmarkStorage:
         return QuestionSet.parse(
             name, due_date, llm=files[Audience.LLM], human=files[Audience.HUMAN]
         )
+
+    def write_published_question_set(self, question_set: QuestionSet) -> None:
+        key = (question_set.benchmark, question_set.forecast_due_date)
+        self.published_question_sets[key] = question_set.serialize(Audience.LLM)
+
+    def is_published(self, name: str, due_date: date) -> bool:
+        return (name, due_date) in self.published_question_sets
 
     # A bank that cannot be read fails with the `ValueError` the adapter raises.
     def read_question_bank(self, night: date) -> QuestionBank:
@@ -319,6 +328,8 @@ class FakeDatasetsRepository:
         self.latest_question_sets: dict[str, date] = {}
         # Each release pushed, one commit each: its files by kind and name.
         self.releases: list[dict[Output, dict[str, bytes]]] = []
+        # What a question set's push raises, as a push that cannot happen does; None: it succeeds.
+        self.failure: BaseException | None = None
 
     # A release with no file is no commit, as the adapter pushes none.
     def write_release(self, files: Mapping[Output, Mapping[str, bytes]]) -> None:
@@ -326,6 +337,8 @@ class FakeDatasetsRepository:
             self.releases.append({kind: dict(named) for kind, named in files.items() if named})
 
     def write_question_set(self, question_set: QuestionSet) -> None:
+        if self.failure is not None:
+            raise self.failure
         name, due_date = question_set.benchmark, question_set.forecast_due_date
         self.question_sets[(name, due_date)] = question_set.serialize(Audience.LLM)
         self.latest_question_sets[name] = due_date
