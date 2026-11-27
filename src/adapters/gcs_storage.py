@@ -52,6 +52,9 @@ QUESTION_FIXED_EFFECTS_PATH = (
 )
 PARITY_DATES_PATH = "simulated_llm_parity/parity_dates.tournament_leaderboard.json"
 
+# Where the question bank holds `binary`'s own metadata table, as JSON lines.
+BENCHMARK_METADATA_FILENAME = "benchmark_metadata.jsonl"
+
 # Where the workspace bucket holds the outcome of each step of each night, one JSON file per step.
 STEP_OUTCOMES_FOLDER = "step_outcomes"
 
@@ -523,6 +526,38 @@ class GcsStorage:
             if question is not None and fetch is not None:
                 current[name] = min(question, fetch).astimezone(timezone.utc).date()
         return current
+
+    def read_benchmark_metadata(self, name: str) -> pd.DataFrame:
+        """Return `benchmark_metadata.jsonl` from the question bank, or the empty frame without it.
+
+        Columns are read as the file stores them, with no dtype inference.
+
+        Args:
+          name (str): The benchmark's name
+        """
+        if not gcp.storage.file_exists(
+            bucket_name=env.QUESTION_BANK_BUCKET, filename=BENCHMARK_METADATA_FILENAME
+        ):
+            return pd.DataFrame()
+        with tempfile.TemporaryDirectory() as local_dir:
+            local_filename = gcp.storage.download(
+                bucket_name=env.QUESTION_BANK_BUCKET,
+                filename=BENCHMARK_METADATA_FILENAME,
+                local_filename=f"{local_dir}/{BENCHMARK_METADATA_FILENAME}",
+            )
+            return pd.read_json(local_filename, lines=True, dtype=False, convert_dates=False)
+
+    def write_benchmark_metadata(self, name: str, table: pd.DataFrame) -> None:
+        """Store the table as `benchmark_metadata.jsonl` in the question bank, one record a line.
+
+        Args:
+          name (str): The benchmark's name
+          table (pd.DataFrame): The table
+        """
+        with tempfile.TemporaryDirectory() as local_dir:
+            local_filename = f"{local_dir}/{BENCHMARK_METADATA_FILENAME}"
+            table.to_json(local_filename, orient="records", lines=True, force_ascii=False)
+            gcp.storage.upload(bucket_name=env.QUESTION_BANK_BUCKET, local_filename=local_filename)
 
     def read_question_set_due_dates(self, name: str) -> list[date]:
         """Return the due dates of the benchmark's question sets, in order.

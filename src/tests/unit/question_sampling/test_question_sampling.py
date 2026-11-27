@@ -204,6 +204,7 @@ class TestQuestionSetShape:
         assert result.benchmark == "binary"
         assert result.forecast_due_date == date(2026, 10, 13)
         assert list(result.llm.columns) == PUBLISHED_QUESTION_KEYS
+        assert list(result.human.columns) == PUBLISHED_QUESTION_KEYS
         for question in result.llm.to_dict(orient="records"):
             assert list(question) == PUBLISHED_QUESTION_KEYS
             assert question["freeze_datetime"] == FREEZE_DATETIME.isoformat()

@@ -17,6 +17,7 @@ from .types import (
     ResolveReadyFrame,
     SourceType,
     StepOutcome,
+    Table,
 )
 
 
@@ -111,6 +112,23 @@ class BenchmarkStorage(Protocol):
 
         Args:
           sources (list[str]): The source names, in the order of the returned mapping
+        """
+
+    def read_benchmark_metadata(self, name: str) -> Table:
+        """Return the benchmark's own metadata table, or an empty table when none is stored.
+
+        An empty table, stored or not, has no columns.
+
+        Args:
+          name (str): The benchmark's name
+        """
+
+    def write_benchmark_metadata(self, name: str, table: Table) -> None:
+        """Store the benchmark's own metadata table in place of any stored before.
+
+        Args:
+          name (str): The benchmark's name
+          table (Table): The table
         """
 
     def write_question_set(self, question_set: QuestionSet) -> None:

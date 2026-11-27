@@ -139,6 +139,7 @@ def test_a_step_split_by_model_runs_gets_clients_bound_to_the_task_s_run_and_the
 @pytest.mark.parametrize(
     "stage,loaded",
     [
+        ("binary.build_benchmark_metadata", []),
         ("binary.create_question_set", list(binary.required_question_types())),
         ("binary.resolve_forecasts", list(SOURCES)),
         ("binary.publish_question_set", []),

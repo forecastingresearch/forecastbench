@@ -48,6 +48,7 @@ class Resources:
 
 # By step name: a benchmark step's size for every benchmark that runs it, and a closing stage's.
 BY_STEP: dict[str, Resources] = {
+    "build_benchmark_metadata": Resources("2Gi", "30m"),
     "create_question_set": Resources("2Gi", "1h"),
     "publish_question_set": Resources("4Gi", "1h"),
     "run_llm_forecasts": Resources(

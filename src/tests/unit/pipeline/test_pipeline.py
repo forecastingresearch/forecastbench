@@ -88,8 +88,9 @@ def fake_deps(storage: FakeBenchmarkStorage | None = None) -> Deps:
 # Each step of a forecasting benchmark, in order: what it needs, when it runs, how it splits, and
 # what its failure means for the steps that need it.
 STEPS = {
+    "build_benchmark_metadata": (["shared_metadata"], None, None, OnFailure.BLOCK),
     "create_question_set": (
-        ["shared_metadata", "update_resolution_series"],
+        ["build_benchmark_metadata", "update_resolution_series"],
         is_curation_window,
         None,
         OnFailure.BLOCK,
@@ -107,7 +108,7 @@ STEPS = {
 }
 
 
-def test_binary_runs_the_six_forecasting_steps_each_on_its_schedule() -> None:
+def test_binary_runs_the_seven_forecasting_steps_each_on_its_schedule() -> None:
     pipeline = binary.pipeline
 
     assert list(pipeline) == list(STEPS)

@@ -14,7 +14,7 @@ import pandas as pd
 
 from benchmarks.binary import binary
 from core import constants
-from core.types import Audience, QuestionType, SourceType
+from core.types import Audience, Candidates, QuestionType, SourceType
 from helpers import question_curation
 from main import worker
 from main.registries import SOURCES
@@ -23,11 +23,8 @@ from metadata import _validate as validate
 from orchestration.func_metadata_tag import main as tag_job
 from orchestration.func_metadata_validate import main as validate_job
 from pipeline import forecasting
-from pipeline._candidates import (
-    drop_invalid_questions,
-    drop_missing_freeze_datetime,
-    drop_questions_not_in_english,
-)
+from pipeline._candidates import drop_invalid_questions, drop_missing_freeze_datetime
+from rules import question_filters
 from rules._sampling import human_sample_questions
 from tests._golden import check_golden
 from tests.factories import FakeJevClient, make_question_df
@@ -94,16 +91,18 @@ def _run_metadata_jobs(
 
 
 def _valid_questions(local_bucket, meta: pd.DataFrame) -> pd.DataFrame:
-    """Curate's intake: per source, drop invalid, non-English + freeze-less questions, then concat."""
-    kept = []
+    """Curate's intake: per source, drop invalid + freeze-less questions, then non-English ones."""
+    candidates: Candidates = {}
     for source in _SOURCES:
         dfq = local_bucket.read_questions(source)
         dfq["source"] = source
         dfq = drop_invalid_questions(dfq, meta)
-        dfq = drop_questions_not_in_english(dfq)
         dfq = drop_missing_freeze_datetime(dfq)
-        kept.append(dfq)
-    return pd.concat(kept, ignore_index=True)
+        candidates.setdefault(SOURCES[source].source_type, {})[source] = dfq
+    kept = question_filters.in_english(candidates, pd.DataFrame())
+    return pd.concat(
+        [dfq for by_source in kept.values() for dfq in by_source.values()], ignore_index=True
+    )
 
 
 def test_invalid_questions_never_reach_the_sampled_set(local_bucket):

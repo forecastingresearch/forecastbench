@@ -10,7 +10,7 @@ from core.benchmark import (
 )
 from core.types import Audience, Output, QuestionType, SourceType
 from pipeline.forecasting import ForecastingBenchmark
-from rules import adjustments, cadences, samplers, scoring
+from rules import adjustments, cadences, question_filters, samplers, scoring
 
 from ._forecasters import DUMMY_FORECASTERS
 from ._leaderboards import COMPARISON_FORECASTERS, HUMAN_BASELINES, PRELIMINARY, TOURNAMENT
@@ -84,6 +84,7 @@ binary = ForecastingBenchmark(
         },
         unknown_bin_weight=0.0,
         sampler=samplers.stratified,
+        filters=[question_filters.in_english, question_filters.not_in_category("Other")],
     ),
     publication=PublicationConfig(
         published_outputs={Output.QUESTION_SETS, Output.RESOLUTION_SETS},

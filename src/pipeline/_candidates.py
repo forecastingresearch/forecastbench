@@ -56,21 +56,6 @@ def drop_invalid_questions(dfq: pd.DataFrame, dfmeta: pd.DataFrame) -> pd.DataFr
     return dfq[dfq["valid_question"].eq(True)].drop(columns="valid_question")
 
 
-def drop_questions_not_in_english(dfq: pd.DataFrame) -> pd.DataFrame:
-    """Drop questions whose metadata does not mark them as English.
-
-    A question with no language classification yet is dropped too, the same way an
-    unvalidated question is dropped by `drop_invalid_questions`.
-
-    Args:
-        dfq (pd.DataFrame): Questions merged with metadata, with an `english` column
-
-    Returns
-        dfq (pd.DataFrame): Only questions marked English in metadata
-    """
-    return dfq[dfq["english"].eq(True)].drop(columns="english")
-
-
 def drop_nullified_questions(dfq: pd.DataFrame, source: Source) -> pd.DataFrame:
     """Drop questions that the source has nullified.
 
@@ -244,7 +229,8 @@ def prepare_source_questions(
     """Filter one source's question bank down to the questions eligible for sampling.
 
     Adds the `source`, `source_intro`, `resolution_criteria` and `freeze_datetime` columns the
-    question set needs and drops the columns it does not.
+    question set needs and drops `market_info_resolution_datetime` and `resolved`. The shared
+    metadata's `category` and `english` stay, for the benchmark's filters and its sampler.
 
     Args:
         source (Source): The source of the questions
@@ -262,9 +248,7 @@ def prepare_source_questions(
     dfq = dfq.copy()
     dfq["source"] = source.name
     dfq = drop_invalid_questions(dfq=dfq, dfmeta=dfmeta)
-    dfq = drop_questions_not_in_english(dfq)
     dfq = drop_missing_freeze_datetime(dfq)
-    dfq = dfq[dfq["category"] != "Other"]
     dfq = dfq[~dfq["resolved"]]
     if source.source_type is not SourceType.MARKET:
         dfq = keep_current_forecast_horizons(dfq, cfg)

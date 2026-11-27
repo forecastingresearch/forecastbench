@@ -23,6 +23,7 @@ from core.benchmark import (
     PublicationConfig,
     QuestionSamplingConfig,
 )
+from core.plugins import QuestionFilter
 from core.protocols import Deps
 from core.stage import Task
 from core.types import (
@@ -166,6 +167,7 @@ def test_a_forecasting_benchmark_is_a_benchmark_the_orchestrator_can_read() -> N
     assert benchmark.name == "example"
     assert benchmark.models == ["model-run-01"]
     assert list(benchmark.pipeline) == [
+        "build_benchmark_metadata",
         "create_question_set",
         "publish_question_set",
         "run_llm_forecasts",
@@ -176,6 +178,44 @@ def test_a_forecasting_benchmark_is_a_benchmark_the_orchestrator_can_read() -> N
 
 
 NIGHT = date(2026, 10, 25)
+
+
+class UntouchableStorage(FakeBenchmarkStorage):
+    """A storage whose every read and write fails the test."""
+
+    def __getattribute__(self, name: str) -> Any:
+        raise AssertionError(f"The step reached the storage's `{name}`.")
+
+
+def no_metadata(questions: Candidates, deps: Deps) -> Table:
+    return pd.DataFrame()
+
+
+def build_metadata_tonight(benchmark: ForecastingBenchmark, storage: FakeBenchmarkStorage) -> None:
+    task = Task(night=NIGHT, stage="example.build_benchmark_metadata", unit=benchmark, key=None)
+    benchmark.build_benchmark_metadata(
+        task,
+        Deps(storage, FakeDatasetsRepository(), FakeNotifier(), FakeForecasterIdentities(), {}),
+    )
+
+
+def test_build_benchmark_metadata_does_nothing_for_a_benchmark_without_a_builder() -> None:
+    build_metadata_tonight(forecasting_benchmark({("kalshi", BINARY): 1.0}), UntouchableStorage())
+
+
+def test_build_benchmark_metadata_fails_for_a_benchmark_with_a_builder_and_writes_nothing() -> None:
+    """No builder runs until the storage reads the questions it would be given."""
+    benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0})
+    benchmark = replace(
+        benchmark,
+        question_sampling=replace(benchmark.question_sampling, metadata_builder=no_metadata),
+    )
+    storage = FakeBenchmarkStorage()
+
+    with pytest.raises(NotImplementedError, match="`example` names a metadata builder"):
+        build_metadata_tonight(benchmark, storage)
+
+    assert storage.benchmark_metadata == {}
 
 
 def question_set_files(due: date, ids: list[str]) -> dict[str, bytes]:
@@ -335,6 +375,7 @@ class RecordingSampler:
             {
                 "candidates": candidates,
                 "cfg": cfg,
+                "meta": meta,
                 "random_state": random_state,
                 "forecast_datetime": forecast_datetime,
                 "show_plots": show_plots,
@@ -347,13 +388,16 @@ class RecordingSampler:
 
 
 def create_tonight(
-    storage: FakeBenchmarkStorage,
+    storage: FakeBenchmarkStorage, filters: list[QuestionFilter] | None = None
 ) -> tuple[ForecastingBenchmark, RecordingSampler]:
     """Run `create_question_set` of a benchmark sampling kalshi and fred on the curation night."""
     sampler = RecordingSampler()
     benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0, ("fred", BINARY): 1.0})
     benchmark = replace(
-        benchmark, question_sampling=replace(benchmark.question_sampling, sampler=sampler)
+        benchmark,
+        question_sampling=replace(
+            benchmark.question_sampling, sampler=sampler, filters=filters or []
+        ),
     )
     task = Task(night=CURATION_NIGHT, stage="example.create_question_set", unit=benchmark, key=None)
 
@@ -439,6 +483,73 @@ def test_create_question_set_samples_each_source_s_eligible_questions_by_source_
     assert call["forecast_datetime"] == datetime(2026, 10, 25, tzinfo=timezone.utc)
     assert call["random_state"] is None
     assert call["show_plots"] is False
+
+
+def candidate_ids(candidates: Candidates) -> dict[str, list[str]]:
+    return {
+        source: dfq["id"].tolist()
+        for by_source in candidates.values()
+        for source, dfq in by_source.items()
+    }
+
+
+class RecordingFilter:
+    """A filter that drops one source's questions and keeps what each call was given."""
+
+    def __init__(self, drops: str, calls: list[tuple[str, Candidates, Table]]) -> None:
+        self.drops = drops
+        self.calls = calls
+        self.returned: list[Candidates] = []
+
+    def __call__(self, candidates: Candidates, meta: Table) -> Candidates:
+        self.calls.append((self.drops, candidates, meta))
+        kept = {
+            source_type: {
+                source: dfq.iloc[0:0] if source == self.drops else dfq
+                for source, dfq in by_source.items()
+            }
+            for source_type, by_source in candidates.items()
+        }
+        self.returned.append(kept)
+        return kept
+
+
+def test_create_question_set_filters_the_candidates_in_order_before_the_sampler_draws(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each filter is given the one before's candidates; each, and the sampler, the metadata."""
+    monkeypatch.delenv("RANDOM_SEED", raising=False)
+    storage = bank_of_two_sources()
+    meta = pd.DataFrame({"source": ["kalshi"], "id": ["open"], "low_probability": [True]})
+    storage.write_benchmark_metadata("example", meta)
+    calls: list[tuple[str, Candidates, Table]] = []
+    drop_fred, drop_kalshi = RecordingFilter("fred", calls), RecordingFilter("kalshi", calls)
+
+    _benchmark, sampler = create_tonight(storage, filters=[drop_fred, drop_kalshi])
+
+    assert [(drops, candidate_ids(candidates)) for drops, candidates, _meta in calls] == [
+        ("fred", {"kalshi": ["open"], "fred": ["GDP"]}),
+        ("kalshi", {"kalshi": ["open"], "fred": []}),
+    ]
+    (call,) = sampler.calls
+    assert candidate_ids(call["candidates"]) == {"kalshi": [], "fred": []}
+    (last,) = drop_kalshi.returned
+    for source_type, by_source in last.items():
+        for source, dfq in by_source.items():
+            pd.testing.assert_frame_equal(call["candidates"][source_type][source], dfq)
+    for given in [filter_meta for _drops, _candidates, filter_meta in calls] + [call["meta"]]:
+        pd.testing.assert_frame_equal(given, meta)
+
+
+def test_create_question_set_gives_the_sampler_an_empty_table_for_a_benchmark_without_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("RANDOM_SEED", raising=False)
+
+    _benchmark, sampler = create_tonight(bank_of_two_sources())
+
+    (call,) = sampler.calls
+    assert call["meta"].empty
 
 
 def test_create_question_set_leaves_out_a_source_whose_bank_is_empty(

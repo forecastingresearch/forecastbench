@@ -1,7 +1,8 @@
 """The jobs launched on each night, against one rule written out here, not read from the code.
 
 A night launches three compressions, the fetch and the update of every source scheduled that night,
-the two metadata jobs, one resolve task per round, both leaderboards, the website and the push. On
+the two metadata jobs, `binary`'s own metadata step, one resolve task per round, both leaderboards,
+the website and the push. On
 a curation day it also creates the question set, and on a publication day it publishes the set and
 runs the LLM forecasts, one task per model run, and the baseline forecasts. A set is due every 14
 days from 2024-07-21 and is created ten days before it is due; ACLED is fetched and updated on
@@ -11,7 +12,8 @@ The orchestrator is held to the rule, every launch recorded and none made, over 
 nights across a year's end, 2024-07-21 and a leap day, as the nightly manager it replaced was. It
 launches today's source, metadata, compression and website jobs as the manager did, and each other
 job as its step's definition, whose launches are mapped back to the manager's jobs here: the task
-count, the definition's timeout and each task's key.
+count, the definition's timeout and each task's key. `binary`'s own metadata step is the one launch
+no job of today stands for, and stays its definition.
 """
 
 from collections import Counter
@@ -65,6 +67,9 @@ BUCKETS = {
 }
 HOUR = 3600
 
+# The definition of `binary`'s own metadata step, which no job of today runs.
+BENCHMARK_METADATA_JOB = "binary--build-benchmark-metadata"
+
 SUMMARY = "<the question bank summary>"
 CREATED = "Question set successfully created 😊"
 SUCCEEDED = "Nightly update succeeded 😊"
@@ -117,6 +122,7 @@ def expected(night: date) -> list[Leaf]:
         ),
         Leaf("func-metadata-tag-questions", 1, HOUR),
         Leaf("func-metadata-validate-questions", 1, HOUR),
+        Leaf(BENCHMARK_METADATA_JOB, 1, 30 * 60),
         Leaf("func-resolve-forecasts", len(ROUNDS), 3 * HOUR),
         Leaf("func-leaderboard-tournament", 1, 6 * HOUR),
         Leaf("func-leaderboard-preliminary", 1, 6 * HOUR),
@@ -195,7 +201,8 @@ def as_today_s(launch: Launch) -> list[Leaf]:
     A launch of today's job is that job. A launch of a step's definition carries no timeout and
     the task's night, step, units and keys: it is today's job of the step with the definition's
     timeout, one leaderboard job per leaderboard, and the LLM forecasts' due date the night, their
-    run mode the definition's, `TEST` for any build but production (`test_deploy.py`).
+    run mode the definition's, `TEST` for any build but production (`test_deploy.py`). A step
+    no job of today runs stands for its own definition, with its timeout.
     """
     if "STAGE" not in launch.env:
         return [Leaf(launch.job, launch.task_count, launch.timeout, frozenset(launch.env.items()))]
@@ -207,6 +214,8 @@ def as_today_s(launch: Launch) -> list[Leaf]:
     assert launch.env["UNITS"].split(",") == ["" if step == "push_datasets" else "binary"] * len(
         keys
     )
+    if step == "binary.build_benchmark_metadata":
+        return [Leaf(launch.job, launch.task_count, timeout)]
     if step == "binary.compute_leaderboards":
         return [Leaf(f"func-leaderboard-{key}", 1, timeout) for key in keys]
     if step == "binary.run_llm_forecasts":
