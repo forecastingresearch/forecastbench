@@ -7,7 +7,6 @@ round's question set is seeded in the bucket.
 """
 
 import contextlib
-from datetime import date
 from unittest.mock import patch
 
 import pytest
@@ -75,7 +74,6 @@ _HUMAN_QUESTIONS = _LLM_QUESTIONS[:1]
 def _drive(
     local_bucket,
     monkeypatch,
-    freeze_today,
     question_bank: dict,
     posts: list[str] | None = None,
 ) -> None:
@@ -93,7 +91,6 @@ def _drive(
         "CLOUD_RUN_TASK_INDEX": "0",
     }.items():
         monkeypatch.setenv(name, value)
-    freeze_today(date(2025, 2, 1))  # a market resolves to the clock's yesterday at most
     posts = [] if posts is None else posts
 
     with contextlib.ExitStack() as stack:
@@ -112,7 +109,6 @@ def _drive(
 def _run_driver(
     local_bucket,
     monkeypatch,
-    freeze_today,
     forecasts: list[dict],
     *,
     eligible: bool = True,
@@ -131,7 +127,7 @@ def _run_driver(
     )
     local_bucket.seed_forecast_set(_DUE, _FILENAME, raw)
 
-    _drive(local_bucket, monkeypatch, freeze_today, _question_bank())
+    _drive(local_bucket, monkeypatch, _question_bank())
 
     return local_bucket.read_processed_forecast_set(_DUE, _FILENAME)
 
@@ -149,8 +145,8 @@ def _full_forecasts() -> list[dict]:
     ]
 
 
-def test_resolves_and_writes_processed_file(local_bucket, monkeypatch, freeze_today):
-    processed = _run_driver(local_bucket, monkeypatch, freeze_today, _full_forecasts())
+def test_resolves_and_writes_processed_file(local_bucket, monkeypatch):
+    processed = _run_driver(local_bucket, monkeypatch, _full_forecasts())
 
     # The processed-file schema the leaderboard later reads.
     assert set(processed) >= {
@@ -181,7 +177,7 @@ def test_resolves_and_writes_processed_file(local_bucket, monkeypatch, freeze_to
     assert {r["id"] for r in published["resolutions"]} == {"metaculus1", "fred1"}
 
 
-def test_imputes_missing_forecast(local_bucket, monkeypatch, freeze_today):
+def test_imputes_missing_forecast(local_bucket, monkeypatch):
     partial = [
         {
             "id": "metaculus1",
@@ -191,14 +187,14 @@ def test_imputes_missing_forecast(local_bucket, monkeypatch, freeze_today):
         },
         {"id": "fred1", "source": "fred", "forecast": 0.7, "resolution_date": "2025-01-08"},
     ]
-    processed = _run_driver(local_bucket, monkeypatch, freeze_today, partial)
+    processed = _run_driver(local_bucket, monkeypatch, partial)
 
     fred = {r["resolution_date"][:10]: r for r in processed["forecasts"] if r["id"] == "fred1"}
     assert fred["2025-01-08"]["imputed"] is False and fred["2025-01-08"]["forecast"] == 0.7
     assert fred["2025-01-31"]["imputed"] is True and fred["2025-01-31"]["forecast"] == 0.5
 
 
-def test_imputed_forecaster_fills_market_value_not_default(local_bucket, monkeypatch, freeze_today):
+def test_imputed_forecaster_fills_market_value_not_default(local_bucket, monkeypatch):
     # The Imputed Forecaster's missing market forecast takes the market value on the due date
     # (0.6 here), not the 0.5 default.
     partial = [
@@ -207,7 +203,6 @@ def test_imputed_forecaster_fills_market_value_not_default(local_bucket, monkeyp
     processed = _run_driver(
         local_bucket,
         monkeypatch,
-        freeze_today,
         partial,
         organization="ForecastBench",
         model="Imputed Forecaster",
@@ -221,17 +216,15 @@ def test_imputed_forecaster_fills_market_value_not_default(local_bucket, monkeyp
     assert fred["2025-01-31"]["imputed"] is True and fred["2025-01-31"]["forecast"] == 0.5
 
 
-def test_leaderboard_eligible_false_is_preserved(local_bucket, monkeypatch, freeze_today):
+def test_leaderboard_eligible_false_is_preserved(local_bucket, monkeypatch):
     # Eligibility is consumed downstream (by the leaderboard), not here: the file still resolves.
-    processed = _run_driver(
-        local_bucket, monkeypatch, freeze_today, _full_forecasts(), eligible=False
-    )
+    processed = _run_driver(local_bucket, monkeypatch, _full_forecasts(), eligible=False)
     assert processed["leaderboard_eligible"] is False
     assert {r["id"] for r in processed["forecasts"]} == {"metaculus1", "fred1"}
 
 
 def test_a_question_set_that_cannot_be_resolved_fails_the_task_before_it_writes(
-    local_bucket, monkeypatch, freeze_today
+    local_bucket, monkeypatch
 ):
     local_bucket.seed_forecast_set(_DUE, _FILENAME, make_raw_forecast_set(_full_forecasts()))
     bank = {"metaculus": _question_bank()["metaculus"]}
@@ -239,7 +232,7 @@ def test_a_question_set_that_cannot_be_resolved_fails_the_task_before_it_writes(
     posts: list[str] = []
 
     with pytest.raises(QuestionSetNotResolvedError) as stopped:
-        _drive(local_bucket, monkeypatch, freeze_today, bank, posts)
+        _drive(local_bucket, monkeypatch, bank, posts)
 
     message = "Error in `resolve_all()`: fred: question bank not found."
     assert str(stopped.value) == message

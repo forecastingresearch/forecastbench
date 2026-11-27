@@ -171,9 +171,9 @@ else that moved*, so a wrong re-bless that flips behavior still trips an anchor.
 > `unit/leaderboard/test_two_way_fixed_effects.py` — `pyfixest` is degenerate on tiny input, so it
 > needs a real-data-shaped fixture rather than the e2e's small one.
 >
-> Goldens demand determinism (`freeze_today`, a seeded RNG, a stable sort key) and freeze only
-> scalar columns that round-trip through CSV. **Check** runs inside `make test`; **re-bless** is a
-> deliberate dev step, never CI:
+> Goldens demand determinism (`freeze_today` where the code reads the clock, a seeded RNG, a
+> stable sort key) and freeze only scalar columns that round-trip through CSV. **Check** runs
+> inside `make test`; **re-bless** is a deliberate dev step, never CI:
 >
 > ```bash
 > UPDATE_GOLDEN=1 make test ARGS="src/tests/e2e"   # rewrite the e2e goldens; the diff is the review

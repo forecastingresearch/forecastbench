@@ -3,7 +3,7 @@
 `seed_round` writes a question bank of every source, the round's question sets, its forecast files
 and the files of two other rounds to a `LocalBucket`.
 
-The round is due `DUE` and resolved on `TODAY`. Its question set holds market and dataset
+The round is due `DUE` and resolved on `NIGHT`. Its question set holds market and dataset
 questions, resolved and open, nullified ones, combination questions in the old format (`id` a
 list of two ids), a market that resolved to a value other than 0 or 1, and dataset dates that
 have no value yet. Its forecast files hold an external forecaster, one with missing forecasts, the
@@ -20,9 +20,9 @@ from tests._harness.buckets import LocalBucket
 from tests.factories import make_acled_fetch_df, make_question_df
 
 DUE = "2025-03-02"
-TODAY = date(2025, 4, 15)
+NIGHT = date(2025, 4, 15)
 EARLIER_ROUND = "2025-02-16"
-RECENT_ROUND = "2025-04-13"  # younger than ten days on `TODAY`
+RECENT_ROUND = "2025-04-13"  # younger than ten days on `NIGHT`
 
 MARKET_SOURCES_IN_SET = ["infer", "kalshi", "manifold", "metaculus", "polymarket"]
 DATASET_SOURCES_IN_SET = ["dbnomics", "fred"]
@@ -47,7 +47,7 @@ def _market_questions(source: str, n: int) -> tuple[list[dict], dict[str, list[d
     By `i % 6`: open; resolved Yes on 2025-03-20; resolved No on 2025-03-25; open; resolved
     before the due date, which the source nullifies; open with no value on the due date.
     """
-    yesterday = TODAY - timedelta(days=1)
+    yesterday = NIGHT - timedelta(days=1)
     rows, series = [], {}
     ids = [f"{source}-{i}" for i in range(n)]
     if source == "infer":
@@ -119,7 +119,7 @@ def _dataset_questions(source: str, n: int) -> tuple[list[dict], dict[str, list[
     for i, qid in enumerate(ids):
         kind = i % 3
         values = []
-        for k, d in enumerate(_dates(date(2025, 2, 20), TODAY - timedelta(days=1))):
+        for k, d in enumerate(_dates(date(2025, 2, 20), NIGHT - timedelta(days=1))):
             if kind == 2 and d == date(2025, 4, 1):
                 continue
             step = k if kind != 1 else -k

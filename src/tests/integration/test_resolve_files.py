@@ -7,8 +7,8 @@ resolution set. Each file is pinned by its SHA-256, so a change to a resolved va
 forecast, a key, its order, a date's format or the layout fails here. The retired Naive
 Forecaster's file is not resolved, and a processed file already stored for it stays as it was.
 
-What stands in for the outside world: the clock (`freeze_today`), the buckets (`local_bucket`),
-where the round's question sets are seeded, and the Slack client, which records the messages.
+What stands in for the outside world: the buckets (`local_bucket`), where the round's question
+sets are seeded, and the Slack client, which records the messages.
 Nothing the job calls is patched.
 
 Each case runs through the worker on the task the orchestrator sets for the round. The digests
@@ -21,7 +21,7 @@ import pytest
 
 from adapters import slack
 from main import worker
-from tests._resolve_round import DUE, TODAY, seed_round
+from tests._resolve_round import DUE, NIGHT, seed_round
 
 PROCESSED = {
     f"{DUE}/{DUE}.ForecastBench.gpt-5-mini-2025-08-07-zero-shot-with-freeze-values.json": (
@@ -61,13 +61,12 @@ NAIVE = f"{DUE}.ForecastBench.naive.json"
 
 
 @pytest.fixture()
-def run_round(local_bucket, monkeypatch, freeze_today):
+def run_round(local_bucket, monkeypatch):
     """Return a function that runs the worker on the round.
 
     It returns the files in the two buckets the job writes to and the job's Slack messages.
     """
     seed_round(local_bucket)
-    freeze_today(TODAY)
     sent = []
 
     class RecordingWebClient:
@@ -81,7 +80,7 @@ def run_round(local_bucket, monkeypatch, freeze_today):
 
     def run() -> tuple[dict[str, dict[str, str]], list[str]]:
         for name, value in {
-            "NIGHT": TODAY.isoformat(),
+            "NIGHT": NIGHT.isoformat(),
             "STAGE": "binary.resolve_forecasts",
             "UNITS": "binary",
             "KEYS": DUE,

@@ -76,8 +76,7 @@ class TestNullificationOrderIndependence:
         )
         return resolved
 
-    def test_nullified_dropped_regardless_of_position(self, freeze_today):
-        freeze_today(date(2025, 2, 1))
+    def test_nullified_dropped_regardless_of_position(self):
         nullified_id = sorted(PolymarketSource().get_nullified_ids())[0]
 
         first = self._resolve_with_order(["happy1", nullified_id], nullified_id)

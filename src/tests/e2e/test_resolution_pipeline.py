@@ -41,9 +41,9 @@ from tests.fakes import FakeNotifier
 _DUE = date(2025, 1, 1)
 COMPARISON_MODELS = [*binary.scoring.comparison_forecasters, *binary.scoring.human_baselines]
 _DUE_STR = "2025-01-01"
-# The tests freeze the clock on this day, so the resolution dates are before it.
-_TODAY = date(2025, 2, 1)
-# Daily polymarket price series spanning the window (yesterday == 2025-01-31 after freeze).
+# The night the round is resolved on; the resolution dates are before it.
+_NIGHT = date(2025, 2, 1)
+# Daily polymarket price series up to the day before the night.
 _PRICE_HISTORY = [{"date": f"2025-01-{d:02d}", "value": 0.4 + d * 0.01} for d in range(1, 32)]
 
 
@@ -152,8 +152,7 @@ def _leaderboard_entry(
 
 
 @pytest.mark.parametrize("nullified", [False, True])
-def test_full_pipeline(nullified, local_bucket, freeze_today):
-    freeze_today(date(2025, 2, 1))  # yesterday == 2025-01-31
+def test_full_pipeline(nullified, local_bucket):
     nullified_id = (
         sorted(PolymarketSource().get_nullified_ids(as_of=_DUE))[0] if nullified else None
     )
@@ -164,7 +163,7 @@ def test_full_pipeline(nullified, local_bucket, freeze_today):
         assert nullified_id in bank["polymarket"].dfq["id"].astype(str).tolist()
 
     question_set = _question_set(nullified_id)
-    exploded = explode_question_set(question_set, _DUE_STR, MARKET_SOURCE_NAMES, _TODAY)
+    exploded = explode_question_set(question_set, _DUE_STR, MARKET_SOURCE_NAMES, _NIGHT)
     valid_dates = get_resolution_dates(question_set)
     assert (exploded["source"] == "fred").sum() == 2  # two resolution dates
 
@@ -174,7 +173,7 @@ def test_full_pipeline(nullified, local_bucket, freeze_today):
         sources={name: SOURCES[name] for name in bank},
         forecast_due_date=_DUE,
         dataset_sources=DATASET_SOURCE_NAMES,
-        night=_TODAY,
+        night=_NIGHT,
     )
     # The nullified question is dropped; the real questions are present in every scenario.
     assert set(resolved["id"]) == {"polymarket1", "metaculus1", "fred1"}
@@ -255,12 +254,11 @@ def test_full_pipeline(nullified, local_bucket, freeze_today):
     check_golden(f"e2e_leaderboard_{scenario}", lb, key="model_pk", rtol=0)
 
 
-def test_full_pipeline_is_deterministic(local_bucket, freeze_today):
+def test_full_pipeline_is_deterministic(local_bucket):
     """Re-running scoring on the same resolved data yields the same leaderboard (no hidden RNG)."""
-    freeze_today(date(2025, 2, 1))
     bank = _build_bank(local_bucket, None)
     question_set = _question_set(None)
-    exploded = explode_question_set(question_set, _DUE_STR, MARKET_SOURCE_NAMES, _TODAY)
+    exploded = explode_question_set(question_set, _DUE_STR, MARKET_SOURCE_NAMES, _NIGHT)
     valid_dates = get_resolution_dates(question_set)
     resolved, _ = resolve_all(
         exploded,
@@ -268,7 +266,7 @@ def test_full_pipeline_is_deterministic(local_bucket, freeze_today):
         sources={name: SOURCES[name] for name in bank},
         forecast_due_date=_DUE,
         dataset_sources=DATASET_SOURCE_NAMES,
-        night=_TODAY,
+        night=_NIGHT,
     )
 
     def _leaderboard() -> pd.DataFrame:

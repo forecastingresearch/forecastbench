@@ -2,8 +2,8 @@
 
 ``check_golden`` canonicalises a frame (optional column subset, sorted by a unique key, numerics
 rounded) and compares it with the committed ``golden/<name>.csv``. ``UPDATE_GOLDEN=1`` rewrites
-the goldens, a dev step never run in CI. Freeze only frames produced under ``freeze_today``, a
-seeded RNG and a stable sort key.
+the goldens, a dev step never run in CI. Freeze only deterministic frames: ``freeze_today`` where
+the code reads the clock, a seeded RNG and a stable sort key.
 
 The CSV round-trip normalises object columns through ``read_csv`` inference (leading-zero string
 ids, empty string vs null), so prefer scalar columns; the literal ``"N/A"`` stays a string.

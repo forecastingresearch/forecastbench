@@ -20,7 +20,7 @@ from pandera.typing import DataFrame
 from termcolor import colored
 from utils import gcp
 
-from core import constants, dates
+from core import constants
 from core.run_mode import RunMode
 from core.types import (
     Audience,
@@ -138,15 +138,12 @@ def _read_acled_dfr(local_question_bank_dir: str) -> pd.DataFrame:
     return dfr
 
 
-def load_question_bank(
-    sources_to_get: list[str] | None = None, today: date | None = None
-) -> QuestionBank:
+def load_question_bank(night: date, sources_to_get: list[str] | None = None) -> QuestionBank:
     """Load the question bank from GCS/local.
 
     Args:
-        sources_to_get: List of source names. Defaults to ALL_SOURCE_NAMES.
-        today: The day each market question file must have been written on. Defaults to the
-            clock's.
+        night (date): The night each market question file must have been written on or after
+        sources_to_get (list[str] | None): Source names. Defaults to ALL_SOURCE_NAMES.
 
     Returns:
         QuestionBank: {source_name: SourceQuestionBank}.
@@ -155,8 +152,6 @@ def load_question_bank(
         sources_to_get = ALL_SOURCE_NAMES
 
     logger.info("Getting resolution values...")
-    if today is None:
-        today = dates.get_date_today()
 
     # Check market dfq files are up-to-date
     any_out_of_date_dfq = False
@@ -167,13 +162,13 @@ def load_question_bank(
             # every night, and a stale one means the update job stopped running.
             continue
         last_updated_dfq = data_utils.get_last_modified_time_of_dfq_from_cloud_storage(source)
-        any_out_of_date_dfq |= last_updated_dfq is None or last_updated_dfq.date() < today
-        if last_updated_dfq is None or last_updated_dfq.date() < today:
+        any_out_of_date_dfq |= last_updated_dfq is None or last_updated_dfq.date() < night
+        if last_updated_dfq is None or last_updated_dfq.date() < night:
             last_updated = last_updated_dfq.date() if last_updated_dfq else "(does not exist)"
             logger.error(
                 colored(
                     f"ERROR: dfq for `{source}` is out of date. "
-                    f"dfq was last updated {last_updated} but today is {today}. "
+                    f"dfq was last updated {last_updated} but the night is {night}. "
                     "Run fetch/update.",
                     "red",
                 )
@@ -183,12 +178,12 @@ def load_question_bank(
         bucket_name=env.QUESTION_BANK_BUCKET,
         filename=f"{env.QUESTION_BANK_BUCKET}.tar.gz",
     )
-    if last_updated_tarball is None or last_updated_tarball.date() < today:
+    if last_updated_tarball is None or last_updated_tarball.date() < night:
         last_updated = last_updated_tarball.date() if last_updated_tarball else "(does not exist)"
         logger.warning(
             colored(
                 f"WARNING: Question Bank tarball is out of date."
-                f"dfq was last updated {last_updated} but today is {today}. "
+                f"dfq was last updated {last_updated} but the night is {night}. "
                 "Run fetch/update.",
                 "yellow",
             )
@@ -672,7 +667,7 @@ class GcsStorage:
         Args:
           night (date): The night the bank must be current for
         """
-        return load_question_bank(today=night)
+        return load_question_bank(night)
 
     def read_forecast_rounds(self, name: str) -> list[str]:
         """Return the date-named folders of the forecast sets bucket that hold a forecast file.
