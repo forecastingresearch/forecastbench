@@ -1022,7 +1022,7 @@ def test_storage_stages_a_leaderboard_output_at_its_path_in_place_of_the_last(re
     assert read("binary", path) == f"{RELEASE_FILE}\n".encode()
 
 
-def test_storage_returns_the_staged_files_the_repository_publishes_by_kind_and_name(release):
+def test_storage_returns_the_staged_files_the_repository_publishes_by_kind_and_path(release):
     storage, _read = release
     resolutions = pd.DataFrame(
         [
@@ -1042,8 +1042,7 @@ def test_storage_returns_the_staged_files_the_repository_publishes_by_kind_and_n
     storage.write_leaderboard_csv("binary", "preliminary", "Rank\n1\n")
     storage.write_question_fixed_effects("binary", "[]")
     storage.write_parity_dates("binary", RELEASE_FILE)
-    # A leaderboard document is staged for the website and not for the repository.
-    storage.write_leaderboard("binary", "tournament", "{}")
+    storage.write_leaderboard("binary", "tournament", '{"rows": []}')
     # A released question set is staged and pushed by its own step.
     storage.write_published_question_set(
         QuestionSet("binary", DUE, question_set_rows(["q1"]), question_set_rows(["q1"]))
@@ -1066,9 +1065,11 @@ def test_storage_returns_the_staged_files_the_repository_publishes_by_kind_and_n
         "2025-03-02-llm.json",
         "2025-03-16-llm.json",
     ]
+    # Each leaderboard's CSV and document, by their paths under the leaderboards' folder.
     assert files[Output.LEADERBOARDS] == {
-        "leaderboard_preliminary.csv": b"Rank\n1\n",
-        "leaderboard_tournament.csv": RELEASE_FILE.encode(),
+        "csv/leaderboard_preliminary.csv": b"Rank\n1\n",
+        "csv/leaderboard_tournament.csv": RELEASE_FILE.encode(),
+        "json/leaderboard_tournament.json": b'{"rows": []}',
     }
     assert files[Output.QUESTION_FIXED_EFFECTS] == {
         "question_fixed_effects.tournament_leaderboard.json": b"[]"
@@ -1294,7 +1295,7 @@ def test_storage_keeps_the_last_outcome_recorded_of_a_step(step_outcomes):
 # Where the repository holds each kind of release.
 RELEASE_FOLDERS = {
     "datasets/resolution_sets": Output.RESOLUTION_SETS,
-    "leaderboards/csv": Output.LEADERBOARDS,
+    "leaderboards": Output.LEADERBOARDS,
     "datasets/question_fixed_effects": Output.QUESTION_FIXED_EFFECTS,
     "datasets/parity_dates": Output.PARITY_DATES,
 }
@@ -1304,7 +1305,7 @@ RELEASE_FOLDERS = {
 def release_repository(request):
     """Return a `DatasetsRepository` and a function that returns each commit it pushed.
 
-    A commit is its files by kind and name, each kind found by the repository folder it is in.
+    A commit is its files by kind and by their paths under the kind's folder in the repository.
     """
     if request.param == "fake":
         fake = FakeDatasetsRepository()
@@ -1316,7 +1317,10 @@ def release_repository(request):
     def push(repo_url, files, commit_message, mirrors=None):
         commit: dict[Output, dict[str, bytes]] = {}
         for local, destination in files.items():
-            folder, _, name = destination.rpartition("/")
+            (folder,) = [
+                folder for folder in RELEASE_FOLDERS if destination.startswith(f"{folder}/")
+            ]
+            name = destination.removeprefix(f"{folder}/")
             commit.setdefault(RELEASE_FOLDERS[folder], {})[name] = open(local, "rb").read()
         commits.append(commit)
         return True
@@ -1335,7 +1339,10 @@ def test_repository_publishes_a_release_in_one_commit_each_file_in_its_kind_s_fo
     repository, commits = release_repository
     release = {
         Output.RESOLUTION_SETS: {"2025-03-02_resolution_set.json": CONTENT},
-        Output.LEADERBOARDS: {"leaderboard_tournament.csv": b"Rank\r\n1"},
+        Output.LEADERBOARDS: {
+            "csv/leaderboard_tournament.csv": b"Rank\r\n1",
+            "json/leaderboard_tournament.json": CONTENT,
+        },
         Output.QUESTION_FIXED_EFFECTS: {
             "question_fixed_effects.tournament_leaderboard.json": b"[]"
         },

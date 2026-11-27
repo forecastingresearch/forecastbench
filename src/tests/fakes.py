@@ -219,7 +219,7 @@ class FakeBenchmarkStorage:
             name, "simulated_llm_parity/parity_dates.tournament_leaderboard.json", parity_dates
         )
 
-    # The kinds in the adapter's order, each kind's files by name, sorted as its listing is.
+    # The kinds in the adapter's order, each kind's files by key, sorted as its listing is.
     def read_release_files(self) -> dict[Output, dict[str, bytes]]:
         files: dict[Output, dict[str, bytes]] = {
             Output.RESOLUTION_SETS: {},
@@ -236,15 +236,17 @@ class FakeBenchmarkStorage:
             files[Output.RESOLUTION_SETS][f"{due_date.isoformat()}_resolution_set.json"] = (
                 json.dumps(content, default=str, indent=4).encode()
             )
+        # The folder each kind's files are staged in, and the folder its keys name them under.
         kinds = {
-            "leaderboards/csv/": Output.LEADERBOARDS,
-            "question-fixed-effects/": Output.QUESTION_FIXED_EFFECTS,
-            "simulated_llm_parity/": Output.PARITY_DATES,
+            "leaderboards/csv/": (Output.LEADERBOARDS, "csv/"),
+            "leaderboards/json/": (Output.LEADERBOARDS, "json/"),
+            "question-fixed-effects/": (Output.QUESTION_FIXED_EFFECTS, ""),
+            "simulated_llm_parity/": (Output.PARITY_DATES, ""),
         }
         for (_name, path), text in sorted(self.release_files.items(), key=lambda item: item[0][1]):
-            for folder, kind in kinds.items():
+            for folder, (kind, key_folder) in kinds.items():
                 if path.startswith(folder):
-                    files[kind][posixpath.basename(path)] = text.encode("utf-8")
+                    files[kind][f"{key_folder}{posixpath.basename(path)}"] = text.encode("utf-8")
         return files
 
     def read_step_outcome(self, night: date, step: str) -> StepOutcome | None:
@@ -337,7 +339,7 @@ class FakeDatasetsRepository:
         self.question_sets: dict[tuple[str, date], bytes] = {}
         # The due date of each benchmark's latest published question set.
         self.latest_question_sets: dict[str, date] = {}
-        # Each release pushed, one commit each: its files by kind and name.
+        # Each release pushed, one commit each: its files by kind and path under the kind's folder.
         self.releases: list[dict[Output, dict[str, bytes]]] = []
         # What a question set's push raises, as a push that cannot happen does; None: it succeeds.
         self.failure: BaseException | None = None

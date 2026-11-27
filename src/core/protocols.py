@@ -269,6 +269,8 @@ class BenchmarkStorage(Protocol):
     def write_leaderboard(self, name: str, leaderboard: str, document: str) -> None:
         """Stage one leaderboard's document in the benchmark's public release, in place of the last.
 
+        The website shows it, and the datasets repository publishes it beside the leaderboard's CSV.
+
         Args:
           name (str): The benchmark's name
           leaderboard (str): The leaderboard, as its spec names it, such as `tournament`
@@ -303,11 +305,12 @@ class BenchmarkStorage(Protocol):
     def read_release_files(self) -> dict[Output, dict[str, bytes]]:
         """Return every file staged for the datasets repository, by kind, as stored.
 
-        The kinds are the resolution sets, the leaderboard CSVs, the question fixed effects and
-        the parity dates, in that order; each kind holds its files by name, in the order they are
-        listed, with every kind's files of every benchmark. A leaderboard document is not staged
-        for the repository. A staged question set is not returned: `publish_question_set` pushes
-        each one itself.
+        The kinds are the resolution sets, the leaderboards, the question fixed effects and the
+        parity dates, in that order; each kind holds its files, in the order they are listed, with
+        every kind's files of every benchmark. A file's key is its path under its kind's folder:
+        its name, except for a leaderboard, which has two files, its CSV,
+        `csv/leaderboard_<name>.csv`, and its document, `json/leaderboard_<name>.json`. A staged
+        question set is not returned: `publish_question_set` pushes each one itself.
         """
 
     def read_step_outcome(self, night: date, step: str) -> StepOutcome | None:
@@ -425,8 +428,9 @@ class DatasetsRepository(Protocol):
         files are then not pushed and nothing fails.
 
         Args:
-          files (Mapping[Output, Mapping[str, bytes]]): Each kind's files by name, published as
-            given, in the order given
+          files (Mapping[Output, Mapping[str, bytes]]): Each kind's files by their paths under
+            its folder, as `BenchmarkStorage.read_release_files` returns them, published as given,
+            in the order given
         """
 
 

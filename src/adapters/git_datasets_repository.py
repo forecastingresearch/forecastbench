@@ -14,11 +14,12 @@ logger = logging.getLogger(__name__)
 
 DATASETS_QUESTION_SETS_GIT_FOLDER = "datasets/question_sets"
 
-# Where each kind of release goes in the repository. The resolution sets and the leaderboard CSVs
-# keep the folders they have always had.
+# Where each kind of release goes in the repository; a file's key is its path under the folder.
+# The resolution sets and the leaderboard CSVs keep the folders they have always had, and each
+# leaderboard's document goes beside its CSV, as `leaderboards/json/leaderboard_<name>.json`.
 RELEASE_GIT_FOLDERS = {
     Output.RESOLUTION_SETS: "datasets/resolution_sets",
-    Output.LEADERBOARDS: "leaderboards/csv",
+    Output.LEADERBOARDS: "leaderboards",
     Output.QUESTION_FIXED_EFFECTS: "datasets/question_fixed_effects",
     Output.PARITY_DATES: "datasets/parity_dates",
 }
@@ -97,7 +98,7 @@ class GitDatasetsRepository:
         )
 
     def write_release(self, files: Mapping[Output, Mapping[str, bytes]]) -> None:
-        """Push the night's release in one commit, each file in its kind's folder.
+        """Push the night's release in one commit, each file at its path under its kind's folder.
 
         The night's release files go out in one commit, from one job at the end of the run, so no
         two jobs push to the repository at once; a question set is pushed on its own by its
@@ -106,8 +107,9 @@ class GitDatasetsRepository:
         staged or pushed.
 
         Args:
-          files (Mapping[Output, Mapping[str, bytes]]): Each kind's files by name, published as
-            given, in the order given
+          files (Mapping[Output, Mapping[str, bytes]]): Each kind's files by their paths under
+            its folder, such as `json/leaderboard_tournament.json` for a leaderboard's document,
+            published as given, in the order given
 
         Raises:
           adapters.git.MissingSshKeyError: The SSH key is not set and a file is given; nothing is
@@ -128,8 +130,8 @@ class GitDatasetsRepository:
         for kind, named_files in files.items():
             folder = RELEASE_GIT_FOLDERS[kind]
             for filename, content in named_files.items():
-                os.makedirs(f"{self.local_dir}/{folder}", exist_ok=True)
                 local_filename = f"{self.local_dir}/{folder}/{filename}"
+                os.makedirs(os.path.dirname(local_filename), exist_ok=True)
                 Path(local_filename).write_bytes(content)
                 staged[local_filename] = f"{folder}/{filename}"
 

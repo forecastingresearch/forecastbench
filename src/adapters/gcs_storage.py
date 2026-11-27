@@ -62,17 +62,18 @@ STEP_OUTCOMES_FOLDER = "step_outcomes"
 PUBLISHED_QUESTION_SETS_FOLDER = "datasets/question_sets"
 
 # Where the public release holds each kind of file the datasets repository publishes, and the
-# pattern of their names. The patterns keep out the files of the same folder that are not
-# published, such as the dated question fixed effects files from before one file per leaderboard
-# (`question_fixed_effects.2026-08-27.tournament_leaderboard.json`).
+# patterns of their names. A pattern may start with a folder under the kind's folder, as each
+# leaderboard's CSV and document do. The patterns keep out the files of the same folder that are
+# not published, such as the dated question fixed effects files from before one file per
+# leaderboard (`question_fixed_effects.2026-08-27.tournament_leaderboard.json`).
 RELEASE_FOLDERS = {
-    Output.RESOLUTION_SETS: ("datasets/resolution_sets", "*_resolution_set.json"),
-    Output.LEADERBOARDS: ("leaderboards/csv", "leaderboard_*.csv"),
+    Output.RESOLUTION_SETS: ("datasets/resolution_sets", ("*_resolution_set.json",)),
+    Output.LEADERBOARDS: ("leaderboards", ("csv/leaderboard_*.csv", "json/leaderboard_*.json")),
     Output.QUESTION_FIXED_EFFECTS: (
         "question-fixed-effects",
-        "question_fixed_effects.[!0-9]*.json",
+        ("question_fixed_effects.[!0-9]*.json",),
     ),
-    Output.PARITY_DATES: ("simulated_llm_parity", "parity_dates.*.json"),
+    Output.PARITY_DATES: ("simulated_llm_parity", ("parity_dates.*.json",)),
 }
 
 
@@ -810,6 +811,8 @@ class GcsStorage:
     def write_leaderboard(self, name: str, leaderboard: str, document: str) -> None:
         """Write `leaderboards/json/leaderboard_<leaderboard>.json` in the public release.
 
+        The website reads it there, and the push sends it to the datasets repository.
+
         Args:
           name (str): The benchmark's name
           leaderboard (str): The leaderboard, as its spec names it
@@ -848,27 +851,33 @@ class GcsStorage:
     def read_release_files(self) -> dict[Output, dict[str, bytes]]:
         """Return the files of the public release bucket the datasets repository publishes.
 
-        Each kind's folder is listed, a file in a folder below it included, and the files whose
-        names fit the kind's pattern are downloaded, by name, in the order listed. Two files of one
-        name in a kind's folders are one file: the last one listed. The question sets in
+        For each of a kind's patterns, the folder it names is listed, a file in a folder below it
+        included, and the files whose names fit the pattern are downloaded, in the order listed.
+        Each is keyed by its name, under the folder its pattern starts with: the leaderboards are
+        `csv/leaderboard_<name>.csv` and `json/leaderboard_<name>.json`. Two files of one key in a
+        kind's folders are one file: the last one listed. The question sets in
         `PUBLISHED_QUESTION_SETS_FOLDER` are not read: `publish_question_set` pushes each one itself.
         """
         files: dict[Output, dict[str, bytes]] = {}
         with tempfile.TemporaryDirectory() as local_dir:
-            for kind, (folder, pattern) in RELEASE_FOLDERS.items():
+            for kind, (folder, patterns) in RELEASE_FOLDERS.items():
                 files[kind] = {}
-                for blob_name in gcp.storage.list_with_prefix(
-                    bucket_name=env.PUBLIC_RELEASE_BUCKET, prefix=f"{folder}/"
-                ):
-                    basename = posixpath.basename(blob_name)
-                    if not fnmatch.fnmatch(basename, pattern):
-                        continue
-                    local_filename = gcp.storage.download(
+                for pattern in patterns:
+                    subfolder, name_pattern = posixpath.split(pattern)
+                    for blob_name in gcp.storage.list_with_prefix(
                         bucket_name=env.PUBLIC_RELEASE_BUCKET,
-                        filename=blob_name,
-                        local_filename=f"{local_dir}/{basename}",
-                    )
-                    files[kind][basename] = Path(local_filename).read_bytes()
+                        prefix=posixpath.join(folder, subfolder, ""),
+                    ):
+                        basename = posixpath.basename(blob_name)
+                        if not fnmatch.fnmatch(basename, name_pattern):
+                            continue
+                        local_filename = gcp.storage.download(
+                            bucket_name=env.PUBLIC_RELEASE_BUCKET,
+                            filename=blob_name,
+                            local_filename=f"{local_dir}/{basename}",
+                        )
+                        key = posixpath.join(subfolder, basename)
+                        files[kind][key] = Path(local_filename).read_bytes()
         return files
 
     def read_step_outcome(self, night: date, step: str) -> StepOutcome | None:

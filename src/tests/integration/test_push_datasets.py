@@ -8,8 +8,9 @@ text. The git push is recorded in place of `adapters.git.clone_and_push_files`, 
 are stubbed; the bucket is the local bucket fixture.
 
 Each case runs twice: as the `push_datasets` stage on the adapters the worker builds, and through
-the worker on the task the orchestrator sets; both stage under a temporary folder. The pins are
-those the job's own entry point pushed before the worker replaced it.
+the worker on the task the orchestrator sets; both stage under a temporary folder. The pins of the
+resolution sets, the CSVs, the question fixed effects and the parity dates are those the job's own
+entry point pushed before the worker replaced it; the leaderboard documents are new to the push.
 """
 
 import hashlib
@@ -48,14 +49,20 @@ BUCKET = {
     "leaderboards/csv/leaderboard_preliminary.csv": CONTENT,
     # A CSV of the same folder that is not a leaderboard.
     "leaderboards/csv/sota_graph.csv": b"x,y\n",
-    # Leaderboard documents are staged and not pushed.
-    "leaderboards/json/leaderboard_tournament.json": b"{}",
+    "leaderboards/json/leaderboard_tournament.json": b'{"rows": []}',
+    "leaderboards/json/leaderboard_preliminary.json": CONTENT,
+    # A JSON file of the same folder that is not a leaderboard document.
+    "leaderboards/json/sota_graph.json": b"{}",
+    # An HTML leaderboard, which is not published.
+    "leaderboards/html/leaderboard_tournament.html": b"<table/>",
     "question-fixed-effects/question_fixed_effects.tournament_leaderboard.json": CONTENT,
     # A dated file from before one file per leaderboard.
     "question-fixed-effects/question_fixed_effects.2026-08-27.tournament_leaderboard.json": b"{}",
     "simulated_llm_parity/parity_dates.tournament_leaderboard.json": b'{"overall": "2027-01-01"}',
     "simulated_llm_parity/sota.csv": b"a\n",
     "anonymous_logos/anonymous_1.svg": b"<svg/>",
+    # A released question set, which its publish step pushes on its own.
+    "datasets/question_sets/2026-11-22-llm.json": b'{"questions": []}',
 }
 
 
@@ -172,6 +179,8 @@ PUSHED_FILES = [
     ("datasets/resolution_sets/2024-07-21_resolution_set.json", b"[]\n"),
     ("leaderboards/csv/leaderboard_preliminary.csv", CONTENT),
     ("leaderboards/csv/leaderboard_tournament.csv", b"Rank,Model\r\n1,A\r\n"),
+    ("leaderboards/json/leaderboard_preliminary.json", CONTENT),
+    ("leaderboards/json/leaderboard_tournament.json", b'{"rows": []}'),
     (
         "datasets/question_fixed_effects/question_fixed_effects.tournament_leaderboard.json",
         CONTENT,
@@ -199,7 +208,7 @@ def test_the_push_sends_every_file_of_the_four_kinds_in_one_commit_to_the_repo_a
             "mirrors": [MIRROR],
         }
     ]
-    assert records == [("INFO", "Pushed 7 dataset files to git in a single commit.")]
+    assert records == [("INFO", "Pushed 9 dataset files to git in a single commit.")]
 
 
 def test_without_a_mirror_the_push_goes_to_the_repo_alone(push, monkeypatch):
@@ -210,7 +219,7 @@ def test_without_a_mirror_the_push_goes_to_the_repo_alone(push, monkeypatch):
     (sent,) = pushes
     assert sent["mirrors"] == []
     assert sent["files"] == [(path, digest(content)) for path, content in PUSHED_FILES]
-    assert records == [("INFO", "Pushed 7 dataset files to git in a single commit.")]
+    assert records == [("INFO", "Pushed 9 dataset files to git in a single commit.")]
 
 
 def test_a_push_that_makes_no_commit_logs_nothing(push, monkeypatch):
@@ -229,9 +238,15 @@ def test_a_bucket_without_a_file_to_publish_pushes_nothing(push, monkeypatch):
     left_out = {
         name: content
         for name, content in BUCKET.items()
-        if name.startswith(("anonymous_logos/", "leaderboards/json/"))
+        if name.startswith(("anonymous_logos/", "leaderboards/html/", "datasets/question_sets/"))
         or name.endswith(
-            ("README.md", "sota_graph.csv", "sota.csv", "2026-08-27.tournament_leaderboard.json")
+            (
+                "README.md",
+                "sota_graph.csv",
+                "sota_graph.json",
+                "sota.csv",
+                "2026-08-27.tournament_leaderboard.json",
+            )
         )
     }
 
