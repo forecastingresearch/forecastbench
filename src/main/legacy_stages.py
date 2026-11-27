@@ -39,7 +39,7 @@ class LegacyStage[U: Source | None]:
     needs: list[str]  # global stages, or `EVERY_BENCHMARK`
     job: Callable[[U], LegacyJob]  # the job a unit's task launches
     runs_when: Callable[[U, date], bool] | None = None  # None: every night
-    # What to post when the stage has ended, however it ended, as today's manager posts it.
+    # What the orchestrator posts when the stage has ended, however it ended.
     report: Callable[[Deps], str] | None = None
 
 
@@ -108,7 +108,8 @@ def compression(bucket_variable: str, hours: int) -> Callable[[None], LegacyJob]
     return job
 
 
-# A source's fetch and update, as the nightly worker launches them today.
+# One task per source fetched or updated on the night. A source's update job is the only job
+# that writes its question file and its resolution series, so the metadata jobs wait for it.
 LEGACY_SOURCE_STAGES: Mapping[str, LegacyStage[Source]] = {
     "fetch": LegacyStage(
         needs=[],
@@ -122,8 +123,8 @@ LEGACY_SOURCE_STAGES: Mapping[str, LegacyStage[Source]] = {
     ),
 }
 
-# The stages that run once a night: the metadata jobs, the three bucket compressions where
-# today's manager launches them, and the website, which copies two of the compressed buckets.
+# The stages that run once a night: the metadata jobs, the three bucket compressions, and the
+# website, which copies two of the compressed buckets.
 LEGACY_ONCE_STAGES: Mapping[str, LegacyStage[None]] = {
     "compress_forecast_sets": LegacyStage(needs=[], job=compression("FORECAST_SETS_BUCKET", 1)),
     "tag_questions": LegacyStage(
