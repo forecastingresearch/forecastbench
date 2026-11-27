@@ -43,7 +43,7 @@ from core.types import (
     TaskStatus,
 )
 from main.registries import SOURCES
-from pipeline.forecasting import ForecastingBenchmark, StaleSources
+from pipeline.forecasting import ForecastingBenchmark, HumanSetNotSubsetError, StaleSources
 from tests.factories import make_question_df
 from tests.fakes import (
     FakeBenchmarkStorage,
@@ -356,10 +356,15 @@ def question_set_rows(ids: list[str]) -> pd.DataFrame:
 
 
 class RecordingSampler:
-    """A sampler that draws fixed sets and keeps what each call was given."""
+    """A sampler that draws fixed sets and keeps what each call was given.
 
-    def __init__(self) -> None:
+    Its LLM set is `q1` and `q2` and its human set `q2`, all from fred, unless it is given others.
+    """
+
+    def __init__(self, llm: pd.DataFrame | None = None, human: pd.DataFrame | None = None) -> None:
         self.calls: list[dict[str, Any]] = []
+        self.llm = question_set_rows(["q1", "q2"]) if llm is None else llm
+        self.human = question_set_rows(["q2"]) if human is None else human
 
     def __call__(
         self,
@@ -379,16 +384,18 @@ class RecordingSampler:
             }
         )
         return {
-            Audience.LLM: DataFrame[QuestionSetFrame](question_set_rows(["q1", "q2"])),
-            Audience.HUMAN: DataFrame[QuestionSetFrame](question_set_rows(["q2"])),
+            Audience.LLM: DataFrame[QuestionSetFrame](self.llm),
+            Audience.HUMAN: DataFrame[QuestionSetFrame](self.human),
         }
 
 
 def create_tonight(
-    storage: FakeBenchmarkStorage, filters: list[QuestionFilter] | None = None
+    storage: FakeBenchmarkStorage,
+    filters: list[QuestionFilter] | None = None,
+    sampler: RecordingSampler | None = None,
 ) -> tuple[ForecastingBenchmark, RecordingSampler]:
     """Run `create_question_set` of a benchmark sampling kalshi and fred on the curation night."""
-    sampler = RecordingSampler()
+    sampler = RecordingSampler() if sampler is None else sampler
     benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0, ("fred", BINARY): 1.0})
     benchmark = replace(
         benchmark,
@@ -460,6 +467,56 @@ def test_create_question_set_stores_the_drawn_sets_due_the_freeze_window_after_t
         ("example", Audience.LLM): due,
         ("example", Audience.HUMAN): due,
     }
+
+
+def test_create_question_set_stores_nothing_when_the_human_set_holds_questions_the_llm_set_lacks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A question is its source and its id: fred's `q1` is not kalshi's `q1`."""
+    monkeypatch.delenv("RANDOM_SEED", raising=False)
+    storage = bank_of_two_sources()
+    human = pd.concat(
+        [
+            question_set_rows(["q2", "q3"]),
+            question_set_rows(["q1"]).assign(source="kalshi"),
+            question_set_rows(["q4", "q5", "q6", "q7", "q8"]),
+        ],
+        ignore_index=True,
+    )
+
+    with pytest.raises(HumanSetNotSubsetError) as not_subset:
+        create_tonight(storage, sampler=RecordingSampler(human=human))
+
+    assert str(not_subset.value) == (
+        "The question set drawn on 2026-10-15 is not stored: 7 questions of the human set are not "
+        "in the LLM set: fred q3, kalshi q1, fred q4, fred q5, fred q6 and 2 more."
+    )
+    assert storage.question_set_files == {}
+
+
+def test_create_question_set_compares_a_combination_question_by_the_pair_of_its_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A combination question whose id is the pair of its two ids, a tuple or the file's list."""
+    monkeypatch.delenv("RANDOM_SEED", raising=False)
+    storage = bank_of_two_sources()
+    llm = question_set_rows(["q1", "q2"])
+    llm["id"] = pd.Series(["q1", ("q1", "q2")], dtype=object)
+    human = question_set_rows(["q1", "q2"])
+    human["id"] = pd.Series([["q1", "q2"], ("q2", "q1")], dtype=object)
+
+    with pytest.raises(HumanSetNotSubsetError) as not_subset:
+        create_tonight(storage, sampler=RecordingSampler(llm=llm, human=human.iloc[[1]]))
+
+    assert str(not_subset.value).endswith(
+        "1 question of the human set is not in the LLM set: fred ('q2', 'q1')."
+    )
+    assert storage.question_set_files == {}
+
+    create_tonight(storage, sampler=RecordingSampler(llm=llm, human=human.iloc[[0]]))
+
+    question_set = storage.read_question_set("example", date(2026, 10, 25))
+    assert question_set.human["id"].tolist() == [("q1", "q2")]
 
 
 def test_create_question_set_samples_each_source_s_eligible_questions_by_source_type(

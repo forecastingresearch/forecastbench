@@ -73,6 +73,13 @@ class StaleSources(Exception):
     """
 
 
+class HumanSetNotSubsetError(Exception):
+    """The sampler drew a human set with questions its LLM set lacks, so no question set is stored.
+
+    The message says how many such questions there are and names a few, by source and id.
+    """
+
+
 class QuestionSetNotResolvedError(Exception):
     """A round's LLM or human question set could not be resolved, or its resolutions released.
 
@@ -131,6 +138,9 @@ class ForecastingBenchmark(Benchmark):
         with no task of its fetch or its update failed on the night, as the step outcomes of those
         stages record them; with no outcome, as when the task runs alone, the files decide.
 
+        The human set must be a subset of the LLM set, whichever sampler drew them: every question
+        of it, by source and id, must be in the LLM set too, or neither set is stored.
+
         Args:
           task (Task): Its night is the freeze date of the set
           deps (Deps): The storage the bank is read from and the set written to, and the sources
@@ -138,6 +148,8 @@ class ForecastingBenchmark(Benchmark):
         Raises:
           StaleSources: A sampled source is stale, or the storage knows no night it is current
             through; nothing is drawn or written.
+          HumanSetNotSubsetError: The human set holds a question the LLM set lacks; nothing is
+            written.
         """
         cfg = self.question_sampling
         sampled = list(self.required_question_types())
@@ -178,14 +190,37 @@ class ForecastingBenchmark(Benchmark):
             for source_name, dfq in by_source.items():
                 logger.info(f"Kept {len(dfq):,} questions from {source_name} after the filters.")
         question_sets = cfg.sampler(candidates, cfg, meta, random_state, forecast_datetime)
-        deps.benchmark_storage.write_question_set(
-            QuestionSet(
-                benchmark=self.name,
-                forecast_due_date=forecast_datetime.date(),
-                llm=question_sets[Audience.LLM],
-                human=question_sets[Audience.HUMAN],
-            )
+        question_set = QuestionSet(
+            benchmark=self.name,
+            forecast_due_date=forecast_datetime.date(),
+            llm=question_sets[Audience.LLM],
+            human=question_sets[Audience.HUMAN],
         )
+
+        # A combination's pair of ids is compared whole, a list as the tuple it is read back as.
+        def identities(frame: pd.DataFrame) -> list[tuple[str, object]]:
+            return [
+                (source, tuple(question_id) if isinstance(question_id, list) else question_id)
+                for source, question_id in zip(frame["source"], frame["id"])
+            ]
+
+        in_llm_set = set(identities(question_set.llm))
+        not_in_llm_set = [
+            f"{source} {question_id}"
+            for source, question_id in identities(question_set.human)
+            if (source, question_id) not in in_llm_set
+        ]
+        if not_in_llm_set:
+            count, shown = len(not_in_llm_set), not_in_llm_set[:5]
+            raise HumanSetNotSubsetError(
+                f"The question set drawn on {task.night} is not stored: {count} "
+                f"question{'s' if count > 1 else ''} of the human set "
+                f"{'are' if count > 1 else 'is'} not in the LLM set: "
+                + ", ".join(shown)
+                + (f" and {count - len(shown)} more" if count > len(shown) else "")
+                + "."
+            )
+        deps.benchmark_storage.write_question_set(question_set)
 
     def publish_question_set(self, task: Task, deps: Deps) -> None:
         """Publish the LLM question set due `task.night`, then stage it as released.
