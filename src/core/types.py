@@ -661,24 +661,29 @@ class LeaderboardDocument:
     # One row per forecaster, in the order shown; every value an int, a float, a str or None.
     rows: list[dict[str, Any]]
 
-    def to_json(self, failed_rounds: list[str] | None = None) -> str:
-        """Return the document as JSON, in the key order of its fields.
+    def to_json(self, computed_for: date, failed_rounds: list[str]) -> str:
+        """Return the document as JSON: what it is, the night it records, then its table.
 
-        Each float is written as the shortest text that reads back as the same number, so the
-        rows read back exactly. The rounds whose resolution failed on the night the document was
-        computed come last, under `failed_rounds`, when there are any.
+        The document records its benchmark and leaderboard, the night it was computed for as
+        `computed_for` (`YYYY-MM-DD`), the rounds whose resolution failed that night as
+        `failed_rounds` (an empty list when none did), then its `columns` and its `rows`. Each
+        float is written as the shortest text that reads back as the same number, so the rows read
+        back exactly.
 
         Args:
-          failed_rounds (list[str] | None): The rounds, as their folders are named
+          computed_for (date): The night the document was computed for
+          failed_rounds (list[str]): The rounds whose resolution failed that night, as their
+            folders are named
 
         Raises:
           ValueError: A row holds a value that is not a number, such as NaN.
         """
-        failed = {"failed_rounds": failed_rounds} if failed_rounds else {}
         return json.dumps(
             {
                 "benchmark": self.benchmark,
                 "leaderboard": self.name,
+                "computed_for": computed_for.isoformat(),
+                "failed_rounds": failed_rounds,
                 "columns": [
                     {
                         "key": column.key,
@@ -692,7 +697,6 @@ class LeaderboardDocument:
                     for column in self.columns
                 ],
                 "rows": self.rows,
-                **failed,
             },
             ensure_ascii=False,
             indent=2,
@@ -707,7 +711,8 @@ class LeaderboardOutputs:
     leaderboards: dict[str, LeaderboardDocument]  # by leaderboard name
     question_fixed_effects: Table | None  # when the difficulty adjustment estimates them
     parity_dates: ParityDates | None
-    # The rounds whose resolution failed on the night the leaderboards are computed for.
+    computed_for: date  # the night the leaderboards are computed for
+    # The rounds whose resolution failed that night.
     failed_rounds: list[str] = field(default_factory=list)
 
 

@@ -1940,7 +1940,8 @@ def compute_leaderboard(
         spec (ForecastLeaderboardSpec): The leaderboard.
 
     Returns:
-        Tuple[LeaderboardOutputs, List[str]]: The outputs, and the forecast due dates scored.
+        Tuple[LeaderboardOutputs, List[str]]: The outputs, computed for the run's night, and the
+            forecast due dates scored.
     """
     logger.info(colored(f"Making {spec.name} leaderboard.", "red"))
     leaderboard_entries, valid_dates = download_and_compile_processed_forecast_files(
@@ -1969,7 +1970,7 @@ def compute_leaderboard(
     ]
     document = LeaderboardDocument(run.benchmark, spec.name, spec.ranking_column, columns, rows)
     return (
-        LeaderboardOutputs({spec.name: document}, question_fixed_effects, parity_dates),
+        LeaderboardOutputs({spec.name: document}, question_fixed_effects, parity_dates, run.night),
         valid_dates,
     )
 

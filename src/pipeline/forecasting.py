@@ -593,8 +593,9 @@ class ForecastingBenchmark(Benchmark):
         `RANDOM_SEED`, for testing only, seeds. A leaderboard of every question also yields the
         question fixed effects and the dates when LLMs are projected to match the
         superforecasters. `write_leaderboards` stages those and the leaderboard's document, which
-        names the rounds whose resolve task failed on the night, as the step outcome of the night's
-        `<benchmark>.resolve_forecasts` records them, when any did; the leaderboard's CSV follows.
+        records the task's night as the night it was computed for and the rounds whose resolve
+        task failed that night, as the step outcome of the night's `<benchmark>.resolve_forecasts`
+        records them, an empty list when none did; the leaderboard's CSV follows.
         A person is told of each file that cannot be read, which is skipped, of each round left
         out because its Always 0.5 file is missing or cannot be read, of each round left out
         because too few forecasts estimate the difficulty of some of its dataset questions, and of

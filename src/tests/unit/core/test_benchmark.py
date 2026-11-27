@@ -3,6 +3,7 @@
 import dataclasses
 import json
 import typing
+from datetime import date
 
 import pandas as pd
 import pytest
@@ -36,6 +37,7 @@ from tests.fakes import (
 BINARY = QuestionType.BINARY
 MARKET, DATASET = SourceType.MARKET, SourceType.DATASET
 LLM, HUMAN = Audience.LLM, Audience.HUMAN
+NIGHT = date(2026, 6, 1)  # the night the leaderboards are computed for
 
 
 def no_questions(candidates, cfg, meta, random_state, forecast_datetime):
@@ -190,7 +192,7 @@ class TestWriteLeaderboards:
         parity_dates = {"overall": {"tournament": {"lower": "May 2027", "upper": "June 2028"}}}
 
         benchmark.write_leaderboards(
-            deps, LeaderboardOutputs(documents, fixed_effects, parity_dates)
+            deps, LeaderboardOutputs(documents, fixed_effects, parity_dates, NIGHT)
         )
 
         storage = deps.benchmark_storage
@@ -203,7 +205,7 @@ class TestWriteLeaderboards:
         ]
         files = {path: content for (_name, path), content in storage.release_files.items()}
         assert json.loads(files["leaderboards/json/leaderboard_preliminary.json"]) == json.loads(
-            documents["preliminary"].to_json()
+            documents["preliminary"].to_json(NIGHT, [])
         )
         assert json.loads(files[storage.release_writes[0][1]]) == [
             {"id": "q1", "question_fixed_effect": 0.125}
@@ -215,13 +217,36 @@ class TestWriteLeaderboards:
         deps = self.deps()
 
         benchmark.write_leaderboards(
-            deps, LeaderboardOutputs({"preliminary": self.document(self.SPECS[1])}, None, None)
+            deps,
+            LeaderboardOutputs({"preliminary": self.document(self.SPECS[1])}, None, None, NIGHT),
         )
 
         assert isinstance(deps.benchmark_storage, FakeBenchmarkStorage)
         assert deps.benchmark_storage.release_writes == [
             ("ranked", "leaderboards/json/leaderboard_preliminary.json")
         ]
+
+    @pytest.mark.parametrize("failed_rounds", [[], ["2026-10-11", "2026-11-08"]])
+    def test_each_document_records_the_night_and_the_rounds_whose_resolution_failed(
+        self, failed_rounds
+    ):
+        benchmark = self.Ranked("ranked", [], self.SPECS)
+        deps = self.deps()
+        documents = {spec.name: self.document(spec) for spec in self.SPECS}
+
+        benchmark.write_leaderboards(
+            deps, LeaderboardOutputs(documents, None, None, NIGHT, failed_rounds)
+        )
+
+        assert isinstance(deps.benchmark_storage, FakeBenchmarkStorage)
+        for name in documents:
+            document = json.loads(
+                deps.benchmark_storage.release_files[
+                    ("ranked", f"leaderboards/json/leaderboard_{name}.json")
+                ]
+            )
+            assert document["computed_for"] == "2026-06-01"
+            assert document["failed_rounds"] == failed_rounds
 
     @pytest.mark.parametrize(
         "name, overrides",
@@ -240,7 +265,7 @@ class TestWriteLeaderboards:
             "preliminary": self.document(self.SPECS[1]),
             name: self.document(self.SPECS[0], **overrides),
         }
-        outputs = LeaderboardOutputs(documents, pd.DataFrame({"id": ["q1"]}), {})
+        outputs = LeaderboardOutputs(documents, pd.DataFrame({"id": ["q1"]}), {}, NIGHT)
 
         with pytest.raises(ValueError, match="not one of `ranked`'s leaderboards"):
             benchmark.write_leaderboards(deps, outputs)

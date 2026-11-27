@@ -163,17 +163,19 @@ def test_each_document_names_the_rounds_whose_resolution_failed_that_night(key: 
 
     files = deps.benchmark_storage.release_files
     document = json.loads(files[("binary", f"leaderboards/json/leaderboard_{key}.json")])
-    assert list(document)[-1] == "failed_rounds"
     assert document["failed_rounds"] == [ROUNDS[0], ROUNDS[2]]
     # The rest of the document, and every other file, is as on a night when no round failed.
     clean = fake_deps()
     BENCHMARK.compute_leaderboards(task(key), clean)
     assert isinstance(clean.benchmark_storage, FakeBenchmarkStorage)
     clean_files = clean.benchmark_storage.release_files
-    del document["failed_rounds"]
-    assert document == json.loads(
+    clean_document = json.loads(
         clean_files[("binary", f"leaderboards/json/leaderboard_{key}.json")]
     )
+    assert clean_document["computed_for"] == NIGHT.isoformat()
+    assert clean_document["failed_rounds"] == []
+    del document["failed_rounds"], clean_document["failed_rounds"]
+    assert document == clean_document
     assert {path: text for path, text in files.items() if "json/leaderboard_" not in path[1]} == {
         path: text for path, text in clean_files.items() if "json/leaderboard_" not in path[1]
     }

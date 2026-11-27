@@ -20,7 +20,9 @@ sides of its boundary. The JSON document of each leaderboard holds the numbers o
 run wrote, and the website's stand-in documents are the ones the two runs write. The digests,
 messages and records are those the two leaderboard jobs wrote, sent and logged before the worker
 replaced them, but for their entry point's runtime record and the message of each round left out
-for its Always 0.5 file, which the step words anew and also posts to Slack.
+for its Always 0.5 file, which the step words anew and also posts to Slack. A run of a past
+night, with the clock a month later, writes the same bytes, and each document records the task's
+night.
 
 What stands in for the outside world: the clock (`freeze_today` and `datetime.datetime.now`), the
 buckets (`local_bucket`), the Slack client, which records each message, and the number of bootstrap
@@ -218,7 +220,7 @@ TOURNAMENT_FILES = {
         "67fd7c1c03286d7eba34ff16b9e2948ba098c6605a06347220f91e74a3e63eef"
     ),
     "leaderboards/json/leaderboard_tournament.json": (
-        "6311d407e53bd029698584c71479a5e5f7ae7de38b4a254f42e1ed149bf37873"
+        "b4d63225a42ab562d6dcc1b0890fd8fd3d1904edab0b85731444ffd6a77dd80a"
     ),
     "leaderboards/csv/leaderboard_tournament.csv": (
         "4c8f466f2f1019ab1b1f99c700f05935ff5550b13e98df4b86859c2fe2603b03"
@@ -227,7 +229,7 @@ TOURNAMENT_FILES = {
 
 PRELIMINARY_FILES = {
     "leaderboards/json/leaderboard_preliminary.json": (
-        "1f33892af5e7376faec19a1e7f165783a59789c3900c60da01280a05f52fa7c9"
+        "9965714401b7528f54e73c9a782c3ed464c5fa58ae605f14645afc93a0a256c9"
     ),
     "leaderboards/csv/leaderboard_preliminary.csv": (
         "b2b7713cc51cb82fac796b47c07a7766cb71c5f59bddc9fbd1b0d2d618be915e"
@@ -242,7 +244,7 @@ LOCAL_TOURNAMENT_FILES = {
         "0fcbb9ce26fe3e397b854d6e138ebe7d0751fa57773b2902038c2619917990b3"
     ),
     "leaderboards/json/leaderboard_tournament.json": (
-        "c0ed526af48fe147ec6474279181f0dec8bdc015b9703d93600a8dfcb6698f04"
+        "9e46d34ec73149ab4dde532a2809207c413f72a6a2aedf14521f708bbef2d4fa"
     ),
     "leaderboards/csv/leaderboard_tournament.csv": (
         "1196ef987df7b83469af55b7de2b46380c77e1b495b94a37adc74695fadd00bc"
@@ -461,6 +463,27 @@ def test_the_preliminary_job_writes_its_files_byte_for_byte_in_order(run_job):
     assert job.records == preliminary_records(cpus=1)
 
 
+@pytest.mark.parametrize(
+    "leaderboard_type,files", [("tournament", TOURNAMENT_FILES), ("preliminary", PRELIMINARY_FILES)]
+)
+def test_a_rerun_of_a_past_night_records_that_night_not_the_clock_s_day(
+    run_job, local_bucket, freeze_today, monkeypatch, leaderboard_type, files
+):
+    later = NIGHT + datetime_module.timedelta(days=30)
+    freeze_today(later)
+    monkeypatch.setattr(sys.modules[__name__], "NOW", NOW + datetime_module.timedelta(days=30))
+
+    job = run_job(leaderboard_type)
+
+    assert job.error is None
+    release = local_bucket.root / local_bucket.bucket_names["PUBLIC_RELEASE_BUCKET"]
+    document = json.loads(
+        (release / f"leaderboards/json/leaderboard_{leaderboard_type}.json").read_text()
+    )
+    assert document["computed_for"] == NIGHT.isoformat()
+    assert list(job.files.items()) == in_release(files)
+
+
 @pytest.mark.parametrize("leaderboard_type", ["tournament", "preliminary"])
 def test_a_round_without_its_always_0_5_file_is_left_out_with_a_slack_message(
     run_job, local_bucket, leaderboard_type
@@ -478,7 +501,8 @@ def test_a_round_without_its_always_0_5_file_is_left_out_with_a_slack_message(
 
 
 # The stand-in documents a local build of the website draws its tables from. To refresh them, run
-# the two tests above with `--basetemp=<dir>` and copy each job's
+# the tournament and the preliminary job tests above, the ones that pin each job's files, with
+# `--basetemp=<dir>` and copy each job's
 # `buckets/public-release/leaderboards/json/leaderboard_<type>.json` here.
 SITE_DATA = Path(__file__).resolve().parents[2] / "www.forecastbench.org" / "assets" / "data"
 
@@ -612,7 +636,7 @@ def test_an_ordinary_file_that_cannot_be_read_is_skipped_with_a_slack_message(
                 "67fd7c1c03286d7eba34ff16b9e2948ba098c6605a06347220f91e74a3e63eef"
             ),
             "leaderboards/json/leaderboard_tournament.json": (
-                "0fdac7170e3eae8504f55ad75edab3a5e77f789404a28004384565025c714712"
+                "cbb7b10f746aafaca52ae55449956085d7bf02fed160fc190c336e26aeaca2ca"
             ),
             "leaderboards/csv/leaderboard_tournament.csv": (
                 "e2b9d731aa3879ce02ea8f2f89aa6439bc4286019951020a62c74bdc6ccc5084"
@@ -650,7 +674,7 @@ def test_a_question_type_without_a_parity_date_posts_to_slack(run_job, local_buc
                 "7242afe6675ee7e3f3bd98fa9208a8f6bec90de40b5cd0add6c90ed18823057f"
             ),
             "leaderboards/json/leaderboard_tournament.json": (
-                "3a17bd7ec4be11e89ee81051cbf5dde733e662e7d310162cbd67d13d51f8dbe7"
+                "1f8784c6d5ad220b388c8b68cd44aa8a6f50c15223644febf35659e034ead360"
             ),
             "leaderboards/csv/leaderboard_tournament.csv": (
                 "3e5674edc80a5d4969ca07e121f3cf538bcf2d93673c4d843d947945e22715c1"
@@ -854,7 +878,7 @@ BOUNDARY_CASES = {
                 "ea3f7d9c62aa0a7545ef8d3e9284247299a6c93366ab26fedb4b56a22a73ced0"
             ),
             "leaderboards/json/leaderboard_tournament.json": (
-                "b5ccf48b917d61b9701b1a5e0781ddde16e72339a1cf2c3e5f33fe05b53a60a6"
+                "d4f6a54591c8ae6bef00b6ca92a603c0025c3c32fc3e781186ee7b13a2a3c086"
             ),
             "leaderboards/csv/leaderboard_tournament.csv": (
                 "bad9c30c8db1439f482fb0b72ea14088002c1a3b2dc030b4be4e35e7f6bf2361"
@@ -872,7 +896,7 @@ BOUNDARY_CASES = {
     ("round age", "preliminary"): {
         "files": {
             "leaderboards/json/leaderboard_preliminary.json": (
-                "e270cfb983c264ac0ed54f24f84f6a9e453ca63f24df6165f183f14a163d00a1"
+                "58161423899ffef946476424141fb33286edd0a3f85d29e0379d51e15c844a99"
             ),
             "leaderboards/csv/leaderboard_preliminary.csv": (
                 "704a9ed634d782aacedbd7ad9f1d2887e20435e82821240b3eb0658d69197640"
@@ -906,7 +930,7 @@ BOUNDARY_CASES = {
                 "b78e8a6ae3b2adc558ce01b46ba6c5bd39147797823de1dc38f594accceff27d"
             ),
             "leaderboards/json/leaderboard_tournament.json": (
-                "9f98257fdab5f32ddff1ee227f2b8d02e53f390ab786d45b89429e840d104c67"
+                "5b0144e6aed9387a586d277c86602b513567528c3e404f796b65947889af9560"
             ),
             "leaderboards/csv/leaderboard_tournament.csv": (
                 "a2d1ce59a5be0a99798dceecb08bc2f0f04b6ef3e129a2893593ac306f7f5b1d"
@@ -932,7 +956,7 @@ BOUNDARY_CASES = {
     ("resolved dataset questions", "preliminary"): {
         "files": {
             "leaderboards/json/leaderboard_preliminary.json": (
-                "c10dea97440033d85d83434cb69d91f44aeeadb9106f99f6083cc25244fb9cae"
+                "b3a9c12239fe64db96135b50eec4c77698fee1e11c318253be7db45021b6648a"
             ),
             "leaderboards/csv/leaderboard_preliminary.csv": (
                 "e5af5cc532076674539dcaff4af97bd7f5bfa9ab5ed1f17979e11495cb6a0fb0"
@@ -966,7 +990,7 @@ BOUNDARY_CASES = {
                 "4426f9dfa53fbdf70ae01c3c0e3574ca9f4670c8955be61dd1fe001c497b46a7"
             ),
             "leaderboards/json/leaderboard_tournament.json": (
-                "806de4847801588830a64920d977323310ee6142b92c9e29438cfad46ea8bd9b"
+                "131ba3c4dfa3f0c1a8b39fcbbbaff102a41c48227e184e2cc116a0a2aa0a16f8"
             ),
             "leaderboards/csv/leaderboard_tournament.csv": (
                 "e8cd7c3dc50d272cf04fa91bfb093fb58ca25aab88830c84bc5655335db53b5d"
@@ -992,7 +1016,7 @@ BOUNDARY_CASES = {
     ("resolved market questions", "preliminary"): {
         "files": {
             "leaderboards/json/leaderboard_preliminary.json": (
-                "ccdb03565d76b4838a6bfe0058d3de629d21c8538a9f72b4a0867e9bad1b6344"
+                "8cc7b87d9ae205d0773a69bc6adde7c5bf9b716ce1d674a42229b20f5ecdeaa5"
             ),
             "leaderboards/csv/leaderboard_preliminary.csv": (
                 "56e10867fd341a3ba4f0a5a30242b7bcd7ea3fcd9f3a854518f2301dc131c16b"
@@ -1026,7 +1050,7 @@ BOUNDARY_CASES = {
                 "9d7eaaa02216ebf7afd02014d99e8e16c7da724387ca3038a32ea2f4ce1ff568"
             ),
             "leaderboards/json/leaderboard_tournament.json": (
-                "f604c62c2b88ddcad58138f1dea5fe4189cb5e68a55525c83cfd327ef7adba1a"
+                "0587cfec2571643006f16b4852422cf71c56331073bf385c6a734cfeee66fc6e"
             ),
             "leaderboards/csv/leaderboard_tournament.csv": (
                 "6449277cd732df3a8f42300fa43cb50004bccc856f4be8259311ba602e1b93fa"
@@ -1045,7 +1069,7 @@ BOUNDARY_CASES = {
     ("imputed forecasts", "preliminary"): {
         "files": {
             "leaderboards/json/leaderboard_preliminary.json": (
-                "a3e198a7b0bcc7d7b617b9f40b40d882defdcfaa0e4d1de2494a90e5df19097d"
+                "f41155db6caf560e9eba7fa497db65344be37a4c098bfbfe0f0053e98e2129e1"
             ),
             "leaderboards/csv/leaderboard_preliminary.csv": (
                 "7b445f359cffc7743bcd82bd1d5d20a6276f1632ef7c2aef99fb854afbf7fc70"
@@ -1078,7 +1102,7 @@ BOUNDARY_CASES = {
                 "f83972ab8ee601664b8e6077c6b2696fd21a2796f4d7e07ab6e9f1dd0fd2352c"
             ),
             "leaderboards/json/leaderboard_tournament.json": (
-                "d234704b16a806741c366c62d9c94d9b6fde5d420361707b3a7e06275e10ad2e"
+                "1d51c0e73ee8e4589eef9a86d70b66bf63308d68bec3b71173d551e950253871"
             ),
             "leaderboards/csv/leaderboard_tournament.csv": (
                 "2ed7ca5253e9a73fb3a09aea3a8e19f1d3ae0fa35c144faac322e75ec5e43c88"
@@ -1102,7 +1126,7 @@ BOUNDARY_CASES = {
     ("model age", "preliminary"): {
         "files": {
             "leaderboards/json/leaderboard_preliminary.json": (
-                "1ae5c89ef1bfe9d870e01e9ca2748224027e7447010ae5d14749287c7e250caa"
+                "07da84ec8aa61e73aaf9632b2182d8c85cebee34e921d5afa81a5ed38ea43961"
             ),
             "leaderboards/csv/leaderboard_preliminary.csv": (
                 "1d641d38c362244cd7dcaee36d88cdb3d67875ae41ff358d4a9d00af4f033d26"

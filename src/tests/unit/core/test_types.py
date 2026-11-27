@@ -21,6 +21,7 @@ from core.types import (
 )
 
 DUE_DATE = date(2026, 11, 29)
+NIGHT = date(2026, 6, 1)  # the night a leaderboard is computed for
 
 
 def question_set_rows(ids: list[str | list[str]]) -> pd.DataFrame:
@@ -144,12 +145,19 @@ class TestLeaderboardDocument:
             rows=rows,
         )
 
-    def test_names_the_benchmark_the_leaderboard_its_columns_and_its_rows_in_order(self):
+    def test_names_the_benchmark_the_leaderboard_its_night_its_columns_and_its_rows_in_order(self):
         rows = [{"rank": 1, "score": 62.345678901234567, "n": 3, "team": "Südmo", "p": None}]
 
-        text = self.document(rows).to_json()
+        text = self.document(rows).to_json(NIGHT, [])
 
-        assert list(json.loads(text)) == ["benchmark", "leaderboard", "columns", "rows"]
+        assert list(json.loads(text)) == [
+            "benchmark",
+            "leaderboard",
+            "computed_for",
+            "failed_rounds",
+            "columns",
+            "rows",
+        ]
         assert json.loads(text)["leaderboard"] == "tournament"
         assert json.loads(text)["columns"] == [
             {
@@ -179,21 +187,27 @@ class TestLeaderboardDocument:
             {"rank": 2, "score": 2 / 3, "n": 12345, "p": None},
         ]
 
-        assert json.loads(self.document(rows).to_json())["rows"] == rows
+        assert json.loads(self.document(rows).to_json(NIGHT, []))["rows"] == rows
 
     def test_a_value_that_is_not_a_number_is_refused(self):
         with pytest.raises(ValueError):
-            self.document([{"rank": 1, "score": float("nan")}]).to_json()
+            self.document([{"rank": 1, "score": float("nan")}]).to_json(NIGHT, [])
 
-    def test_the_rounds_whose_resolution_failed_come_last_and_only_when_there_are_any(self):
-        rows = [{"rank": 1, "score": 0.5, "n": 3}]
-        document = self.document(rows)
+    def test_records_the_night_it_was_computed_for_as_an_iso_date(self):
+        document = json.loads(self.document([]).to_json(date(2026, 3, 2), []))
 
-        failed = json.loads(document.to_json(["2026-10-11", "2026-3-02"]))
+        assert document["computed_for"] == "2026-03-02"
 
-        assert list(failed) == ["benchmark", "leaderboard", "columns", "rows", "failed_rounds"]
+    def test_records_the_rounds_whose_resolution_failed_and_an_empty_list_when_none_did(self):
+        document = self.document([{"rank": 1, "score": 0.5, "n": 3}])
+
+        failed = json.loads(document.to_json(NIGHT, ["2026-10-11", "2026-3-02"]))
+        none_failed = json.loads(document.to_json(NIGHT, []))
+
         assert failed["failed_rounds"] == ["2026-10-11", "2026-3-02"]
-        assert document.to_json([]) == document.to_json(None) == document.to_json()
+        assert none_failed["failed_rounds"] == []
+        del failed["failed_rounds"], none_failed["failed_rounds"]
+        assert failed == none_failed
 
 
 def test_a_step_outcome_names_the_tasks_that_succeeded_and_the_keys_of_those_that_did_not():

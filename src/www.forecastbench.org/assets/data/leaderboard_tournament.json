@@ -1,6 +1,8 @@
 {
   "benchmark": "binary",
   "leaderboard": "tournament",
+  "computed_for": "2026-06-01",
+  "failed_rounds": [],
   "columns": [
     {
       "key": "rank",

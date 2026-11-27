@@ -65,9 +65,9 @@ class Benchmark(ABC):
         """Stage the benchmark's leaderboard outputs in its public release.
 
         The question fixed effects and the parity dates go first, when the outputs hold them,
-        then one document per leaderboard, each in the standard shape, with the outputs' failed
-        rounds. Nothing is staged when a
-        document does not fit its spec.
+        then one document per leaderboard, each in the standard shape. Each document records the
+        night the outputs were computed for and the rounds whose resolution failed that night, an
+        empty list when none did. Nothing is staged when a document does not fit its spec.
 
         Args:
           deps (Deps): The storage the outputs are staged in
@@ -105,7 +105,9 @@ class Benchmark(ABC):
                 ),
             )
         for name, document in outputs.leaderboards.items():
-            storage.write_leaderboard(self.name, name, document.to_json(outputs.failed_rounds))
+            storage.write_leaderboard(
+                self.name, name, document.to_json(outputs.computed_for, outputs.failed_rounds)
+            )
 
 
 @dataclass(frozen=True)
