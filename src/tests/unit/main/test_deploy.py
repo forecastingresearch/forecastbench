@@ -8,6 +8,8 @@ out.
 import argparse
 import dataclasses
 import json
+import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -37,7 +39,8 @@ ENVIRONMENT = {
     "DEFAULT_CLOUD_FUNCTION_ENV_VARS": "CLOUD_PROJECT=project,RUNNING_LOCALLY=0",
     "BUILD_ENV": "prod",
 }
-CONFIG = DeployConfig.from_env(ENVIRONMENT)
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+CONFIG = DeployConfig.from_env(ENVIRONMENT, tag=COMMIT[:12])
 
 STEPS = [
     "binary.build_benchmark_metadata",
@@ -103,9 +106,38 @@ def test_a_deployment_without_a_variable_it_needs_names_it(missing):
     environ = {name: value for name, value in ENVIRONMENT.items() if name != missing}
 
     with pytest.raises(ValueError, match=f"^{missing} must be set"):
-        DeployConfig.from_env(environ)
+        DeployConfig.from_env(environ, tag=CONFIG.tag)
     with pytest.raises(ValueError, match=f"^{missing} must be set"):
-        DeployConfig.from_env({**environ, missing: ""})
+        DeployConfig.from_env({**environ, missing: ""}, tag=CONFIG.tag)
+
+
+def test_the_image_is_tagged_with_the_commit_it_is_built_from():
+    assert CONFIG.image == (
+        "region-docker.pkg.dev/project/cloud-run-source-deploy/forecastbench:0123456789ab"
+    )
+
+
+def flag(command: list[str], name: str) -> list[str]:
+    """Return every value a command gives a flag."""
+    return [value for word, value in zip(command, command[1:]) if word == name]
+
+
+def test_the_build_pushes_one_tag_and_every_definition_runs_that_image():
+    (pushed,) = flag(deploy.build_command(CONFIG, "staging"), "--tag")
+
+    assert pushed == CONFIG.image
+    for definition in job_definitions(CONFIG):
+        assert definition.image == pushed
+        assert flag(deploy.deploy_command(CONFIG, definition), "--image") == [pushed]
+
+
+def test_two_commits_build_and_deploy_two_images():
+    other = DeployConfig.from_env(ENVIRONMENT, tag="fedcba987654")
+
+    assert other.image != CONFIG.image
+    assert flag(deploy.build_command(other, "staging"), "--tag") == [other.image]
+    for definition in job_definitions(other):
+        assert flag(deploy.deploy_command(other, definition), "--image") == [other.image]
 
 
 @pytest.mark.parametrize("build_env,test_or_prod", [("prod", "PROD"), ("dev", "TEST")])
@@ -438,9 +470,18 @@ def test_the_benchmark_metadata_step_no_job_ran_deploys_at_its_size_mounting_not
     }
 
 
-def test_print_writes_every_definition_as_json_and_runs_nothing(monkeypatch, capsys):
+def at_commit(monkeypatch, changed: list[str] | None = None) -> None:
+    """Make the deploy read a checkout at `COMMIT`, with the image's files that differ from it."""
+    checkout = deploy.Checkout(commit=COMMIT, changed=changed or [])
+    monkeypatch.setattr(deploy, "read_checkout", lambda root: checkout)
+
+
+@pytest.fixture()
+def printing(monkeypatch) -> None:
+    """Let `deploy.main` read `ENVIRONMENT` and a checkout at `COMMIT`, and run nothing."""
     for name, value in ENVIRONMENT.items():
         monkeypatch.setenv(name, value)
+    at_commit(monkeypatch)
 
     def refuse(*args, **kwargs):
         raise AssertionError("The print mode ran a command or staged a file.")
@@ -449,6 +490,35 @@ def test_print_writes_every_definition_as_json_and_runs_nothing(monkeypatch, cap
     monkeypatch.setattr(deploy, "stage_image", refuse)
     monkeypatch.setattr(deploy.tempfile, "TemporaryDirectory", refuse)
 
+
+def test_print_shows_the_tag_the_deploy_would_push_the_same_on_every_run(printing, capsys):
+    deploy.main(["--print"])
+    first = capsys.readouterr()
+    deploy.main(["--print"])
+
+    assert capsys.readouterr() == first
+    printed = json.loads(first.out)
+    assert printed["image"].endswith("/forecastbench:0123456789ab")
+    assert flag(printed["build"], "--tag") == [printed["image"]]
+    for definition in printed["definitions"]:
+        assert flag(definition["deploy"], "--image") == [printed["image"]]
+    assert first.err == ""
+
+
+def test_print_from_a_checkout_with_changes_says_the_deploy_would_refuse(
+    printing, monkeypatch, capsys
+):
+    at_commit(monkeypatch, changed=["Dockerfile", "src/main/worker.py"])
+
+    deploy.main(["--print"])
+
+    printed = capsys.readouterr()
+    assert json.loads(printed.out)["image"] == CONFIG.image
+    assert "A deploy from this checkout would refuse" in printed.err
+    assert "Dockerfile" in printed.err and "src/main/worker.py" in printed.err
+
+
+def test_print_writes_every_definition_as_json_and_runs_nothing(printing, capsys):
     deploy.main(["--print"])
 
     printed = json.loads(capsys.readouterr().out)
@@ -511,6 +581,7 @@ def deploys(monkeypatch) -> DeployRun:
     """Record the staging and the commands of `deploy.main`, which runs nothing."""
     for name, value in ENVIRONMENT.items():
         monkeypatch.setenv(name, value)
+    at_commit(monkeypatch)
     record = DeployRun()
 
     def stage(staging: Path) -> None:
@@ -564,6 +635,157 @@ def test_a_failed_build_stops_the_deploy_and_its_staging_folder_is_removed(deplo
         deploy.build_command(CONFIG, staging)
     ]
     assert not staging.exists()
+
+
+def test_a_checkout_whose_image_files_differ_from_its_commit_deploys_nothing(deploys, monkeypatch):
+    at_commit(monkeypatch, changed=["src/main/worker.py"])
+
+    with pytest.raises(ValueError, match="src/main/worker.py") as refused:
+        deploy.main([])
+
+    assert COMMIT[:12] in str(refused.value)
+    assert deploys.staged == []
+    assert deploys.commands == []
+
+
+@pytest.fixture(autouse=True)
+def git_of_its_own(monkeypatch) -> None:
+    """Keep git in every test off the caller's repository and config.
+
+    A git hook or `git rebase -x` that runs the tests exports `GIT_DIR`, which would point a test's
+    `git init` at the caller's repository.
+    """
+    for name in [name for name in os.environ if name.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+def git(root: Path, *args: str) -> str:
+    """Run git in a folder, as a committer of its own, and return what it printed."""
+    return subprocess.run(
+        ["git", "-C", str(root), "-c", "user.name=test", "-c", "user.email=test@example.com"]
+        + ["-c", "init.defaultBranch=main", *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+@pytest.fixture()
+def checkout(tmp_path) -> Path:
+    """A git checkout of the repository's shape and `.gitignore`, at one commit, unchanged."""
+    root = tmp_path / "checkout"
+    for name in (
+        "src/main/worker.py",
+        "src/helpers/.gcloudignore",
+        "src/tests/test_worker.py",
+        "src/www.forecastbench.org/index.md",
+        "requirements.txt",
+        "requirements.runtime.txt",
+        "requirements-dev.txt",
+        "Dockerfile",
+        "README.md",
+    ):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(f"{name}\n")
+    shutil.copy(ROOT / ".gitignore", root / ".gitignore")
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "add", "--force", "src/helpers/.gcloudignore")  # tracked, as in the repository
+    git(root, "commit", "-q", "-m", "first")
+    return root
+
+
+def test_a_checkout_is_read_at_its_commit_with_nothing_changed(checkout):
+    read = deploy.read_checkout(checkout)
+
+    assert read == deploy.Checkout(commit=git(checkout, "rev-parse", "HEAD").strip(), changed=[])
+    assert read.tag == read.commit[:12]
+
+
+def test_two_commits_of_a_checkout_give_two_tags(checkout):
+    first = deploy.read_checkout(checkout).tag
+    (checkout / "src/main/worker.py").write_text("changed\n")
+    git(checkout, "commit", "-q", "-am", "second")
+
+    assert deploy.read_checkout(checkout).tag != first
+
+
+@pytest.mark.parametrize(
+    "path,change",
+    [
+        ("src/main/worker.py", "edit"),
+        ("src/main/worker.py", "delete"),
+        ("src/main/new.py", "add"),
+        ("src/main/stand_in.json", "add"),  # ignored by git, staged into the image all the same
+        ("src/helpers/.gcloudignore", "edit"),
+        ("requirements.txt", "edit"),
+        ("requirements.runtime.txt", "edit"),
+        ("Dockerfile", "edit"),
+    ],
+)
+def test_a_file_the_image_holds_that_differs_from_the_commit_is_a_change(checkout, path, change):
+    if change == "delete":
+        (checkout / path).unlink()
+    else:
+        (checkout / path).write_text("changed\n")
+
+    assert deploy.read_checkout(checkout).changed == [path]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/tests/test_worker.py",
+        "src/tests/test_new.py",
+        "src/www.forecastbench.org/index.md",
+        "src/main/__pycache__/worker.cpython-314.pyc",
+        "src/upload/main/worker.py",
+        "requirements-dev.txt",
+        "README.md",
+        "variables.mk",
+    ],
+)
+def test_a_file_the_image_never_holds_is_no_change(checkout, path):
+    (checkout / path).parent.mkdir(parents=True, exist_ok=True)
+    (checkout / path).write_text("changed\n")
+
+    assert deploy.read_checkout(checkout).changed == []
+
+
+def test_what_the_legacy_deploys_render_into_their_folders_is_no_change(checkout):
+    """`make deploy` runs every legacy job's deploy, which leaves these, before the image's."""
+    for job in ("src/orchestration/func_metaculus_fetch", "src/nightly_update_workflow/x"):
+        (checkout / job).mkdir(parents=True)
+        (checkout / job / "Dockerfile").write_text("FROM rendered\n")
+        (checkout / job / ".gcloudignore").write_text("rendered\n")
+
+    assert deploy.read_checkout(checkout).changed == []
+
+
+def test_a_git_that_cannot_read_the_checkout_says_why(checkout):
+    (checkout / ".git" / "index").write_bytes(b"not an index")
+
+    with pytest.raises(ValueError, match="git could not read the files of .*index"):
+        deploy.read_checkout(checkout)
+
+
+def test_a_folder_that_is_not_a_git_checkout_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="is not the root of a git checkout"):
+        deploy.read_checkout(tmp_path)
+
+
+def test_a_folder_inside_a_checkout_is_refused(checkout):
+    with pytest.raises(ValueError, match="is not the root of a git checkout"):
+        deploy.read_checkout(checkout / "src")
+
+
+def test_a_checkout_without_a_commit_is_refused(tmp_path):
+    git(tmp_path, "init", "-q")
+
+    with pytest.raises(ValueError, match="has no commit"):
+        deploy.read_checkout(tmp_path)
 
 
 def test_the_image_holds_the_code_of_every_step_and_none_of_the_tests_or_the_site():
