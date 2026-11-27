@@ -321,8 +321,8 @@ GOOGLE_MODULES_INSTALLED_WITH = {"utils": ("google.cloud.secretmanager", "google
 # shows.
 LOCAL_ONLY_PACKAGES = {"plotly"}
 # Imports inside functions that no job deployed from a Makefile calls, which the walk leaves out.
-# The jobs that reach the Slack module or `adapters.git` only through them install neither
-# `slack_sdk` nor GitPython.
+# The jobs that reach the Slack module, `adapters.git` or the leaderboard computation only through
+# them install none of `slack_sdk`, GitPython, SciPy and joblib.
 UNCALLED_IMPORTS = frozenset(
     {
         # The pushes of `GitDatasetsRepository`, which only the image's worker builds.
@@ -336,14 +336,23 @@ UNCALLED_IMPORTS = frozenset(
             "GitDatasetsRepository.write_release",
             "adapters.git",
         ),
+        # The leaderboard step, which only the image's worker runs.
+        (
+            "pipeline/forecasting.py",
+            "ForecastingBenchmark.compute_leaderboards",
+            "pipeline._leaderboard",
+        ),
     }
 )
-# The leaderboard computation, which `compute_leaderboards` imports when it runs, and the
-# difficulty adjustment, which imports its regression library only when it fits: a bundle that
-# stages `pipeline` or `rules` holds them, and no job deployed from a Makefile runs them.
-LEADERBOARD_STEP_MODULES = (
-    "pipeline/_leaderboard.py",
-    "rules/adjustments.py",
+# Outside packages imported inside functions that no job deployed from a Makefile calls, each as
+# the importer's path in the bundle, the function the import sits in, and the package. A package
+# counts when the file imports it anywhere else.
+CALL_TIME_IMPORTS = frozenset(
+    {
+        # The adjustment's fit of the dataset question effects; the factory around it runs when
+        # `benchmarks.binary` is imported.
+        ("rules/adjustments.py", "two_way_fixed_effects.two_way_fixed_effects", "pyfixest"),
+    }
 )
 
 
@@ -365,6 +374,22 @@ def google_modules_imported_by(source: Path) -> set[str]:
         if level == 0 and module and module.split(".")[0] == "google":
             modules.update({f"{module}.{name}" for name in names} if names else {module})
     return modules
+
+
+def imported_only_at_call_time(staged: str, source: Path, package: str) -> bool:
+    """Return whether every import of an outside package by a file is one of `CALL_TIME_IMPORTS`.
+
+    Args:
+      staged (str): The file's path inside the bundle
+      source (Path): The file it is copied from
+      package (str): The top-level name of the package
+    """
+    scopes = [
+        scope
+        for level, module, _names, scope in imports_of(source)
+        if level == 0 and module and module.split(".")[0] == package
+    ]
+    return bool(scopes) and all((staged, scope, package) in CALL_TIME_IMPORTS for scope in scopes)
 
 
 def requires_pandas_below_3(requirements_text: str) -> bool:
@@ -411,7 +436,7 @@ def test_deploy_requirements_cover_what_the_registry_components_import(makefile_
         for module in GOOGLE_MODULES_INSTALLED_WITH.get(requirement, ())
     )
 
-    for bundle in staged_bundles(makefile_path).values():
+    for upload_dir, bundle in staged_bundles(makefile_path).items():
         _missing, third_party = imports_from(
             bundle, ["main.py"], bundle["main.py"].parent, UNCALLED_IMPORTS
         )
@@ -419,7 +444,11 @@ def test_deploy_requirements_cover_what_the_registry_components_import(makefile_
             entry.rpartition(":")[2]
             for entry in third_party
             if entry.split("/")[0] in REGISTRY_COMPONENTS
-            and entry.rpartition(":")[0] not in LEADERBOARD_STEP_MODULES
+            and not imported_only_at_call_time(
+                entry.rpartition(":")[0],
+                bundle[entry.rpartition(":")[0]],
+                entry.rpartition(":")[2],
+            )
             and not (
                 entry.rpartition(":")[2] == "google"
                 and all(
@@ -431,7 +460,11 @@ def test_deploy_requirements_cover_what_the_registry_components_import(makefile_
                 )
             )
         }
-        assert needed - LOCAL_ONLY_PACKAGES <= installed
+        uninstalled = needed - LOCAL_ONLY_PACKAGES - installed
+        assert not uninstalled, (
+            f"{makefile_path.parent.relative_to(SRC)} ({upload_dir}) imports "
+            f"{sorted(uninstalled)} and does not install them"
+        )
 
 
 def image_bundle() -> dict[str, Path]:

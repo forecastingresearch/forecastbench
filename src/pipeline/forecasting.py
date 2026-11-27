@@ -614,7 +614,8 @@ class ForecastingBenchmark(Benchmark):
             because no bootstrap replicate holds it; nothing is staged.
         """
         # Imported when the step runs: the computation imports SciPy, which is slow to import, and
-        # every task of every step imports this module.
+        # every task of every step imports this module. The metadata jobs, deployed from their own
+        # Makefiles, import it through `benchmarks.binary` and install neither SciPy nor joblib.
         from ._leaderboard import (
             LeaderboardRun,
             compute_leaderboard,
