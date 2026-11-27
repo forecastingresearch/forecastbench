@@ -2,8 +2,10 @@
 
 The fake storage holds the processed forecast files of `tests._leaderboard_run`, the fake
 identities know its forecasters as the model run registry does, and `binary` bootstraps few
-replicates, seeded. The step stages the same files, byte for byte and in the same order, as the
-leaderboard jobs write on the same files, which `tests/integration/test_leaderboard_files.py` pins.
+replicates, seeded. Unless a test says otherwise, the night is a deployed one whose resolve
+tasks all succeeded, as the stored outcome of `binary.resolve_forecasts` records. The step stages
+the same files, byte for byte and in the same order, as the leaderboard jobs write on the same
+files, which `tests/integration/test_leaderboard_files.py` pins.
 """
 
 import dataclasses
@@ -59,9 +61,34 @@ def task(key: str | None) -> Task:
     return Task(night=NIGHT, stage="binary.compute_leaderboards", unit=BENCHMARK, key=key)
 
 
-def fake_deps() -> Deps:
-    """Return `Deps` on the fakes, filled with the fixture's files and forecasters."""
+# The rounds of a night's resolve tasks; which rounds they are does not change what is scored.
+ROUNDS = ["2026-01-04", "2026-02-01", "2026-03-01"]
+
+
+def resolve_outcome(*statuses: TaskStatus) -> StepOutcome:
+    """Return the night's outcome of `binary.resolve_forecasts`, one round per status."""
+    return StepOutcome(
+        night=NIGHT,
+        step="binary.resolve_forecasts",
+        tasks=[
+            TaskOutcome("binary", round_name, status, f"https://logs/{n}")
+            for n, (round_name, status) in enumerate(zip(ROUNDS, statuses, strict=True))
+        ],
+    )
+
+
+ALL_RESOLVED = resolve_outcome(TaskStatus.SUCCEEDED, TaskStatus.SUCCEEDED, TaskStatus.SUCCEEDED)
+
+
+def fake_deps(resolved: StepOutcome | None = ALL_RESOLVED) -> Deps:
+    """Return `Deps` on the fakes, filled with the fixture's files and forecasters.
+
+    Args:
+      resolved (StepOutcome | None): The stored outcome of the night's resolve; None stores none
+    """
     storage = FakeBenchmarkStorage()
+    if resolved is not None:
+        storage.write_step_outcome(resolved)
     for name, content in processed_forecast_sets():
         storage.processed_forecast_files[("binary", name)] = (
             content if isinstance(content, dict) else None
@@ -132,22 +159,6 @@ def test_the_step_stages_the_files_the_job_writes_byte_for_byte_in_order(
     assert deps.notifier.warnings == [SKIPPED, LEFT_OUT]
 
 
-# The rounds of a night's resolve tasks; which rounds they are does not change what is scored.
-ROUNDS = ["2026-01-04", "2026-02-01", "2026-03-01"]
-
-
-def resolve_outcome(*statuses: TaskStatus) -> StepOutcome:
-    """Return the night's outcome of `binary.resolve_forecasts`, one round per status."""
-    return StepOutcome(
-        night=NIGHT,
-        step="binary.resolve_forecasts",
-        tasks=[
-            TaskOutcome("binary", round_name, status, f"https://logs/{n}")
-            for n, (round_name, status) in enumerate(zip(ROUNDS, statuses, strict=True))
-        ],
-    )
-
-
 @pytest.mark.parametrize("key", ["tournament", "preliminary"])
 def test_each_document_names_the_rounds_whose_resolution_failed_that_night(key: str) -> None:
     deps = fake_deps()
@@ -181,22 +192,57 @@ def test_each_document_names_the_rounds_whose_resolution_failed_that_night(key: 
     }
 
 
-@pytest.mark.parametrize(
-    "key, files",
-    [("tournament", TOURNAMENT_FILES), ("preliminary", PRELIMINARY_FILES)],
-)
-def test_a_night_whose_rounds_all_resolved_stages_the_files_the_job_writes(
-    key: str, files: dict[str, str]
+@pytest.mark.parametrize("running_locally", [None, "0"])
+@pytest.mark.parametrize("key", ["tournament", "preliminary"])
+def test_a_deployed_night_without_the_outcome_of_resolve_fails_and_stages_nothing(
+    key: str, running_locally: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    deps = fake_deps()
-    assert isinstance(deps.benchmark_storage, FakeBenchmarkStorage)
-    deps.benchmark_storage.write_step_outcome(
-        resolve_outcome(TaskStatus.SUCCEEDED, TaskStatus.SUCCEEDED, TaskStatus.SUCCEEDED)
+    if running_locally is not None:
+        monkeypatch.setenv("RUNNING_LOCALLY", running_locally)  # as every deployed job sets it
+    # Another night's outcome is not this night's.
+    deps = fake_deps(
+        resolved=dataclasses.replace(ALL_RESOLVED, night=NIGHT - datetime.timedelta(1))
     )
+    assert isinstance(deps.benchmark_storage, FakeBenchmarkStorage)
 
-    BENCHMARK.compute_leaderboards(task(key), deps)
+    with pytest.raises(ValueError) as raised:
+        BENCHMARK.compute_leaderboards(task(key), deps)
 
-    assert staged(deps) == list(files.items())
+    message = str(raised.value)
+    for named in ("binary.compute_leaderboards", NIGHT.isoformat(), "binary.resolve_forecasts"):
+        assert named in message
+    assert deps.benchmark_storage.release_writes == []
+    assert deps.benchmark_storage.release_files == {}
+    assert isinstance(deps.notifier, FakeNotifier)
+    assert deps.notifier.warnings == []
+
+
+@pytest.mark.parametrize("key", ["tournament", "preliminary"])
+def test_a_local_run_without_the_outcome_of_resolve_says_so_and_lists_no_failed_round(
+    key: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("RUNNING_LOCALLY", "1")
+    deps = fake_deps(resolved=None)
+    assert isinstance(deps.benchmark_storage, FakeBenchmarkStorage)
+
+    with caplog.at_level(logging.WARNING):
+        BENCHMARK.compute_leaderboards(task(key), deps)
+
+    told = [
+        record
+        for record in caplog.records
+        if "binary.resolve_forecasts" in record.getMessage()
+        and NIGHT.isoformat() in record.getMessage()
+    ]
+    assert [record.levelname for record in told] == ["WARNING"]
+    files = deps.benchmark_storage.release_files
+    document = json.loads(files[("binary", f"leaderboards/json/leaderboard_{key}.json")])
+    assert document["failed_rounds"] == []
+    # Every file is as on a local run of a night whose rounds all resolved.
+    resolved = fake_deps()
+    BENCHMARK.compute_leaderboards(task(key), resolved)
+    assert isinstance(resolved.benchmark_storage, FakeBenchmarkStorage)
+    assert files == resolved.benchmark_storage.release_files
 
 
 def test_a_local_run_bootstraps_five_replicates_whatever_the_benchmark_asks(

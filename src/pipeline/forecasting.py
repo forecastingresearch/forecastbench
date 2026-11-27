@@ -595,7 +595,9 @@ class ForecastingBenchmark(Benchmark):
         superforecasters. `write_leaderboards` stages those and the leaderboard's document, which
         records the task's night as the night it was computed for and the rounds whose resolve
         task failed that night, as the step outcome of the night's `<benchmark>.resolve_forecasts`
-        records them, an empty list when none did; the leaderboard's CSV follows.
+        records them, an empty list when none did; the leaderboard's CSV follows. That outcome is
+        read before anything is computed. Without it the step fails, unless the run is local:
+        then the missing outcome is logged and the document lists no round as failed.
         A person is told of each file that cannot be read, which is skipped, of each round left
         out because its Always 0.5 file is missing or cannot be read, of each round left out
         because too few forecasts estimate the difficulty of some of its dataset questions, and of
@@ -609,9 +611,10 @@ class ForecastingBenchmark(Benchmark):
             files written to, the notifier, the forecaster identities, and each source's type
 
         Raises:
-          ValueError: `task.key` names no leaderboard of the benchmark, or a ForecastBench model
-            is neither an external submission, a comparison model nor an LLM run with prompt
-            context, which the notifier is told first.
+          ValueError: `task.key` names no leaderboard of the benchmark; no outcome of the night's
+            resolve is stored and the run is not local, and nothing is staged; or a ForecastBench
+            model is neither an external submission, a comparison model nor an LLM run with
+            prompt context, which the notifier is told first.
           TypeError: A forecaster has no score of the ranking column, or no interval of a subset
             because no bootstrap replicate holds it; nothing is staged.
         """
@@ -655,10 +658,23 @@ class ForecastingBenchmark(Benchmark):
             scoring=self.scoring,
         )
         spec = specs[task.key]
-        # No outcome, as when the task runs alone, means no round failed.
-        resolved = deps.benchmark_storage.read_step_outcome(
-            task.night, f"{self.name}.resolve_forecasts"
-        )
+        # Read before the computation, which takes hours, so a night without it fails at once.
+        resolve = f"{self.name}.resolve_forecasts"
+        resolved = deps.benchmark_storage.read_step_outcome(task.night, resolve)
+        if resolved is None and not running_locally:
+            raise ValueError(
+                f"`{self.name}.compute_leaderboards` computes no leaderboard for {task.night}: "
+                f"no outcome of `{resolve}` is stored for that night, so which of its rounds "
+                "failed to resolve is not known. The published leaderboards stay as they are "
+                "until a night whose outcome is stored computes them again, as the next night "
+                "does; a rerun of this night through the orchestrator stores it. A local run "
+                "(`RUNNING_LOCALLY=1`), which publishes nothing, goes on without it."
+            )
+        if resolved is None:
+            logger.warning(
+                f"No outcome of `{resolve}` is stored for {task.night}; on a local run the "
+                "documents list no round as failed."
+            )
         outputs, rounds = compute_leaderboard(run, spec)
         failed_rounds = [] if resolved is None else resolved.failed_keys
         self.write_leaderboards(deps, replace(outputs, failed_rounds=failed_rounds))

@@ -19,10 +19,14 @@ read for whether their questions resolved. Each threshold the leaderboards apply
 sides of its boundary. The JSON document of each leaderboard holds the numbers of the CSV the same
 run wrote, and the website's stand-in documents are the ones the two runs write. The digests,
 messages and records are those the two leaderboard jobs wrote, sent and logged before the worker
-replaced them, but for their entry point's runtime record and the message of each round left out
-for its Always 0.5 file, which the step words anew and also posts to Slack. A run of a past
-night, with the clock a month later, writes the same bytes, and each document records the task's
-night.
+replaced them, but for their entry point's runtime record, the message of each round left out
+for its Always 0.5 file, which the step words anew and also posts to Slack, and the warning of a
+local run with no outcome of resolve, below. A run of a past night, with the clock a month later,
+writes the same bytes, and each document records the task's night. Each run but a local one finds
+the night's outcome of `binary.resolve_forecasts` stored, as the orchestrator stores it; without
+it, with `RUNNING_LOCALLY` unset or `0` as in a deployed job, the step fails before it reads a
+forecast file or writes one, and the local run, run by hand with no outcome, logs that and goes
+on.
 
 What stands in for the outside world: the clock (`freeze_today` and `datetime.datetime.now`), the
 buckets (`local_bucket`), the Slack client, which records each message, and the number of bootstrap
@@ -48,6 +52,8 @@ import pytest
 
 import benchmarks.binary
 import pipeline
+from adapters.gcs_storage import GcsStorage
+from core.types import StepOutcome, TaskOutcome, TaskStatus
 from main import worker
 from tests._leaderboard_run import (
     DATASET_SOURCES,
@@ -122,8 +128,11 @@ class _FrozenDatetime(datetime_module.datetime):
 def run_job(local_bucket, monkeypatch, freeze_today, caplog, tmp_path):
     """Return a function that runs one leaderboard job and reports what it did.
 
-    The function takes the leaderboard type and the number of CPUs, and returns a `JobRun`. The
-    working directory is an empty folder, where a local run writes its files.
+    The function takes the leaderboard type, the number of CPUs, the night and whether to store
+    first, as the orchestrator does, the night's outcome of `binary.resolve_forecasts` with every
+    round resolved; without it, it stores none and leaves any stored before. It returns a
+    `JobRun`. The working directory is an empty folder, where a local run writes its
+    files.
     """
     global _audit_installed
     import slack_sdk
@@ -163,8 +172,19 @@ def run_job(local_bucket, monkeypatch, freeze_today, caplog, tmp_path):
             text = text.replace(root, name)
         return re.sub(r"^(Runtime of \w+): \S+$", r"\1: <runtime>", text)
 
-    def run(leaderboard_type: str, cpus: int = 1, night: datetime_module.date = NIGHT) -> JobRun:
+    def run(
+        leaderboard_type: str,
+        cpus: int = 1,
+        night: datetime_module.date = NIGHT,
+        resolved: bool = True,
+    ) -> JobRun:
         global _writes
+        if resolved:
+            tasks = [
+                TaskOutcome("binary", round_name, TaskStatus.SUCCEEDED, "") for round_name in ROUNDS
+            ]
+            outcome = StepOutcome(night, "binary.resolve_forecasts", tasks)
+            GcsStorage(local_dir=tmp_path / "outcome").write_step_outcome(outcome)
         # The orchestrator names the leaderboard in the task's key.
         for name, value in {
             "NIGHT": night.isoformat(),
@@ -565,7 +585,8 @@ def test_a_local_run_bootstraps_five_replicates_and_writes_under_the_working_dir
 ):
     monkeypatch.setenv("RUNNING_LOCALLY", "1")
 
-    job = run_job("tournament")
+    # Run by hand, as no orchestrator stored the night's outcome of resolve.
+    job = run_job("tournament", resolved=False)
 
     assert job.error is None
     assert list(job.files.items()) == [
@@ -573,7 +594,37 @@ def test_a_local_run_bootstraps_five_replicates_and_writes_under_the_working_dir
     ]
     assert job.writes == list(job.files)
     assert job.slack == SLACK
-    assert job.records == tournament_records(cpus=1, n=5)
+    assert job.records == [("WARNING", NO_OUTCOME_LOCALLY), *tournament_records(cpus=1, n=5)]
+
+
+NO_OUTCOME = (
+    f"`binary.compute_leaderboards` computes no leaderboard for {NIGHT}: no outcome of "
+    "`binary.resolve_forecasts` is stored for that night, so which of its rounds failed to "
+    "resolve is not known. The published leaderboards stay as they are until a night whose "
+    "outcome is stored computes them again, as the next night does; a rerun of this night "
+    "through the orchestrator stores it. A local run (`RUNNING_LOCALLY=1`), which publishes "
+    "nothing, goes on without it."
+)
+NO_OUTCOME_LOCALLY = (
+    f"No outcome of `binary.resolve_forecasts` is stored for {NIGHT}; on a local run the "
+    "documents list no round as failed."
+)
+
+
+@pytest.mark.parametrize("running_locally", [None, "0"])
+@pytest.mark.parametrize("leaderboard_type", ["tournament", "preliminary"])
+def test_a_night_without_the_outcome_of_resolve_fails_before_it_reads_a_forecast_file(
+    run_job, monkeypatch, leaderboard_type, running_locally
+):
+    if running_locally is not None:
+        monkeypatch.setenv("RUNNING_LOCALLY", running_locally)  # as every deployed job sets it
+
+    job = without_the_failure_post(run_job(leaderboard_type, resolved=False), leaderboard_type)
+
+    assert job.error == ("ValueError", NO_OUTCOME)
+    assert job.files == {}
+    assert job.slack == []
+    assert job.records == []
 
 
 def test_an_unclassified_forecastbench_model_posts_to_slack_and_stops_the_job(
