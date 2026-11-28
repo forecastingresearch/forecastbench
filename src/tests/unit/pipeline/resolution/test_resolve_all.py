@@ -5,6 +5,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 import pytest
+from pandera.errors import SchemaError, SchemaErrors
 
 from core.types import SourceQuestionBank
 from pipeline._resolution.resolve_all import resolve_all
@@ -260,3 +261,54 @@ class TestResolveAll:
         assert "warn A" in warnings
         assert "warn B1" in warnings
         assert "warn B2" in warnings
+
+
+def _exploded_row(**dates: object) -> pd.DataFrame:
+    """One exploded row of a test source, with the dates given and the rest as resolve takes it."""
+    row = {
+        "id": "q1",
+        "source": "test",
+        "direction": (),
+        "forecast_due_date": "2025-01-01",
+        "resolution_date": "2025-01-31",
+        **dates,
+    }
+    return pd.DataFrame([row])
+
+
+def _resolve_test_source(df: pd.DataFrame) -> pd.DataFrame:
+    """Resolve `df` through a mock source that resolves every row; return the resolved rows."""
+    qb = {
+        "test": SourceQuestionBank(
+            dfq=make_question_df([{"id": "q1"}]),
+            dfr=make_resolution_df([{"id": "q1", "date": "2025-01-01", "value": 1}]),
+        )
+    }
+    result, _ = resolve_all(
+        df,
+        question_bank=qb,
+        sources={"test": _MockSource("test")},
+        forecast_due_date=date(2025, 1, 1),
+        dataset_sources=DATASET_SOURCE_NAMES,
+        night=date(2025, 2, 1),
+    )
+    return result
+
+
+class TestResolveAllDates:
+    """The two date columns of the rows `resolve_all` takes and returns."""
+
+    @pytest.mark.parametrize("column", ["forecast_due_date", "resolution_date"])
+    def test_refuses_a_date_that_cannot_be_read(self, column):
+        with pytest.raises((SchemaError, SchemaErrors)):
+            _resolve_test_source(_exploded_row(**{column: "not a date"}))
+
+    def test_returns_dates_given_as_text_or_dates_as_timestamps(self):
+        df = _exploded_row(forecast_due_date="2025-01-01", resolution_date=date(2025, 1, 31))
+
+        result = _resolve_test_source(df)
+
+        assert result["forecast_due_date"].tolist() == [pd.Timestamp("2025-01-01")]
+        assert result["resolution_date"].tolist() == [pd.Timestamp("2025-01-31")]
+        assert result["forecast_due_date"].dtype == "datetime64[ns]"
+        assert result["resolution_date"].dtype == "datetime64[ns]"

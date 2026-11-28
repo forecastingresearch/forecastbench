@@ -181,8 +181,8 @@ class ExplodedQuestionSetFrame(pa.DataFrameModel):
     id: Series[object]
     source: Series[str]
     direction: Series[object]
-    forecast_due_date: Series[object]  # datetime64
-    resolution_date: Series[object]  # datetime64
+    forecast_due_date: Series[pd.Timestamp]
+    resolution_date: Series[pd.Timestamp]
 
     class Config:
         """Schema configuration."""

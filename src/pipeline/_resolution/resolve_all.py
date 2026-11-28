@@ -38,7 +38,7 @@ def resolve_all(
     Returns:
         (resolved_df, warnings_for_slack)
     """
-    ExplodedQuestionSetFrame.validate(df)
+    df = ExplodedQuestionSetFrame.validate(df)
     df = df.assign(
         resolved=False,
         resolved_to=np.nan,

@@ -2,6 +2,9 @@
 
 from datetime import date
 
+import pandas as pd
+
+from core.types import ExplodedQuestionSetFrame
 from pipeline._resolution.explode_question_set import explode_question_set, get_resolution_dates
 from sources import MARKET_SOURCE_NAMES
 from tests.factories import make_question_set_df
@@ -155,3 +158,16 @@ class TestExplodeQuestionSet:
 
         expected_cols = {"id", "source", "direction", "forecast_due_date", "resolution_date"}
         assert set(result.columns) == expected_cols
+
+    def test_output_holds_the_types_its_schema_declares(self):
+        """Validating the output as `ExplodedQuestionSetFrame` changes nothing in it."""
+        df = make_question_set_df(
+            [
+                {"id": "q1", "source": "fred", "resolution_dates": ["2025-01-08", "2025-01-31"]},
+                {"id": ("q2", "q3"), "source": "fred", "resolution_dates": ["2025-01-08"]},
+                {"id": "m1", "source": "polymarket", "resolution_dates": "N/A"},
+            ]
+        )
+        result = explode_question_set(df, "2025-01-01", MARKET_SOURCE_NAMES, date(2025, 3, 1))
+
+        pd.testing.assert_frame_equal(ExplodedQuestionSetFrame.validate(result), result)
