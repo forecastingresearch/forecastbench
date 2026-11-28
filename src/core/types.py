@@ -21,6 +21,7 @@ import pandera.pandas as pa
 from pandera.typing import DataFrame, Series
 
 from core.constants import RETIRED_FORECASTERS
+from core.run_mode import RunMode
 
 
 class QuestionType(Enum):
@@ -756,3 +757,21 @@ class StepOutcome:
             for task in self.tasks
             if task.status is not TaskStatus.SUCCEEDED and task.key is not None
         ]
+
+
+@dataclass(frozen=True)
+class RunSettings:
+    """How a run is set up, read from the environment once per task by the worker.
+
+    Attributes:
+      random_seed (int | None): `RANDOM_SEED`, for testing only: seeds the draws of a question set
+        and the leaderboard's bootstrap. None, as in deployment, leaves them unseeded.
+      running_locally (bool): `RUNNING_LOCALLY`: a run on a developer's machine.
+      run_mode (RunMode): `TEST_OR_PROD`: a test run forecasts a few questions only.
+      num_cpus (int): `NUM_CPUS`: the worker processes of the leaderboard's bootstrap.
+    """
+
+    random_seed: int | None
+    running_locally: bool
+    run_mode: RunMode
+    num_cpus: int

@@ -15,6 +15,7 @@ import os
 from collections.abc import Mapping
 from datetime import date
 
+from adapters import env
 from adapters.gcs_storage import GcsStorage, load_hash_mapping
 from adapters.git_datasets_repository import GitDatasetsRepository
 from adapters.llm_identities import LlmIdentities
@@ -22,7 +23,7 @@ from adapters.slack_notifier import SlackNotifier
 from core.benchmark import Benchmark
 from core.protocols import Deps
 from core.stage import Stage, Task
-from core.types import SourceType
+from core.types import RunSettings, SourceType
 from main.registries import BENCHMARKS, SOURCES
 from pipeline.forecasting import ForecastingBenchmark, is_too_young_to_resolve
 from pipeline.global_stages import CLOSING_STAGES
@@ -119,6 +120,21 @@ def read_task(environ: Mapping[str, str]) -> tuple[Task, AnyStage]:
     return Task(night=night, stage=stage_name, unit=unit, key=key), stage
 
 
+def read_run_settings() -> RunSettings:
+    """Return the run settings the environment names.
+
+    Raises:
+      ValueError: `RUNNING_LOCALLY` or `NUM_CPUS` is set and not an integer, or `RANDOM_SEED` is
+        neither empty nor an integer. Every task and the orchestrator read them as they start.
+    """
+    return RunSettings(
+        random_seed=env.RANDOM_SEED,
+        running_locally=env.RUNNING_LOCALLY,
+        run_mode=env.TEST_OR_PROD,
+        num_cpus=env.NUM_CPUS,
+    )
+
+
 def deps_without_model_runs() -> Deps:
     """Return the adapters of a step that calls no model: every step's but the LLM forecasts'."""
     return Deps(
@@ -127,6 +143,7 @@ def deps_without_model_runs() -> Deps:
         notifier=SlackNotifier(),
         forecaster_identities=LlmIdentities(),
         sources=SOURCES,
+        run_settings=read_run_settings(),
         source_types=SOURCE_TYPES,
     )
 
@@ -156,6 +173,7 @@ def build_deps(task: Task, stage: AnyStage) -> Deps:
         notifier=SlackNotifier(),
         forecaster_identities=LlmIdentities(),
         sources=SOURCES,
+        run_settings=read_run_settings(),
         llm=FriUtilsLLMClient(model_run),
         extraction_llm=FriUtilsLLMClient(FORECAST_EXTRACTION_MODEL),
         source_types=SOURCE_TYPES,

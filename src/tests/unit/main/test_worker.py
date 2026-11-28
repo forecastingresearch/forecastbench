@@ -15,8 +15,9 @@ from adapters import slack
 from adapters.fri_utils_llm import FORECAST_EXTRACTION_MODEL
 from adapters.gcs_storage import GcsStorage
 from benchmarks.binary import binary
+from core.run_mode import RunMode
 from core.stage import Task
-from core.types import SourceType
+from core.types import RunSettings, SourceType
 from main import worker
 from main.registries import SOURCES
 from pipeline.global_stages import CLOSING_STAGES
@@ -134,6 +135,39 @@ def test_a_step_split_by_model_runs_gets_clients_bound_to_the_task_s_run_and_the
     assert deps.llm.model_run == MODEL_RUN
     assert deps.extraction_llm.model_run == FORECAST_EXTRACTION_MODEL.model_run_key
     assert deps.benchmark_storage.local_dir == "/tmp/forecasts/llm_forecaster"
+
+
+RUN_SETTINGS_VARIABLES = ("RANDOM_SEED", "RUNNING_LOCALLY", "TEST_OR_PROD", "NUM_CPUS")
+
+
+@pytest.mark.parametrize(
+    "environment,settings",
+    [
+        (
+            {},
+            RunSettings(random_seed=None, running_locally=False, run_mode=RunMode.TEST, num_cpus=1),
+        ),
+        (
+            {"RANDOM_SEED": "7", "RUNNING_LOCALLY": "1", "TEST_OR_PROD": "prod", "NUM_CPUS": "3"},
+            RunSettings(random_seed=7, running_locally=True, run_mode=RunMode.PROD, num_cpus=3),
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "task_environment",
+    [PUBLISH, {**PUBLISH, "STAGE": "binary.run_llm_forecasts", "KEYS": MODEL_RUN}],
+    ids=["no model run", "split by model runs"],
+)
+def test_every_step_gets_the_run_settings_the_environment_names(
+    monkeypatch, environment, settings, task_environment
+):
+    for name in RUN_SETTINGS_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    task, step = worker.read_task(task_environment)
+
+    assert worker.build_deps(task, step).run_settings == settings
 
 
 @pytest.mark.parametrize(

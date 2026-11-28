@@ -21,6 +21,7 @@ from main.legacy_stages import LEGACY_ONCE_STAGES, LEGACY_SOURCE_STAGES, LegacyJ
 from main.orchestrator import NIGHT_SUCCEEDED, ConfigError, build_graph, run_night
 from main.registries import BENCHMARKS, SOURCES
 from pipeline.global_stages import CLOSING_STAGES
+from tests.factories import make_run_settings
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -54,7 +55,14 @@ def fake_deps() -> Deps:
     storage = FakeBenchmarkStorage()
     for round_name in ROUNDS:
         storage.forecast_files[f"{round_name}/{round_name}.ForecastBench.always-0.5.json"] = {}
-    return Deps(storage, FakeDatasetsRepository(), FakeNotifier(), FakeForecasterIdentities(), {})
+    return Deps(
+        storage,
+        FakeDatasetsRepository(),
+        FakeNotifier(),
+        FakeForecasterIdentities(),
+        {},
+        run_settings=make_run_settings(),
+    )
 
 
 def graph(**once_changes: LegacyStage[None]):

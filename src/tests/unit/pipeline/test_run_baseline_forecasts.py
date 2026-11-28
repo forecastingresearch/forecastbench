@@ -18,7 +18,7 @@ from core.stage import Task
 from core.types import SourceType
 from pipeline.forecasting import ForecastingBenchmark
 from rules.dummy_forecasters import always, imputed, random
-from tests.factories import make_question_set_file, make_question_set_row
+from tests.factories import make_question_set_file, make_question_set_row, make_run_settings
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -97,6 +97,7 @@ def run(
         forecaster_identities=FakeForecasterIdentities(),
         sources={},
         source_types=source_types,
+        run_settings=make_run_settings(),
     )
     benchmark.run_baseline_forecasts(TASK, deps)
     return storage
@@ -196,6 +197,7 @@ def test_a_benchmark_with_no_dummy_forecaster_reads_logs_and_writes_nothing(capl
         notifier=FakeNotifier(),
         forecaster_identities=FakeForecasterIdentities(),
         sources={},
+        run_settings=make_run_settings(),
     )
 
     with caplog.at_level(logging.INFO):
@@ -230,6 +232,7 @@ def test_a_set_published_and_missing_from_storage_fails_and_writes_nothing():
         forecaster_identities=FakeForecasterIdentities(),
         sources={},
         source_types=SOURCE_TYPES,
+        run_settings=make_run_settings(),
     )
 
     with pytest.raises(FileNotFoundError, match=f"{DUE}-llm.json"):
@@ -294,6 +297,7 @@ def test_a_set_not_published_on_the_night_gets_no_baseline_forecast(caplog, publ
         forecaster_identities=FakeForecasterIdentities(),
         sources={},
         source_types=SOURCE_TYPES,
+        run_settings=make_run_settings(),
     )
 
     with caplog.at_level(logging.INFO):
@@ -320,6 +324,7 @@ def test_a_set_not_published_is_not_read():
         forecaster_identities=FakeForecasterIdentities(),
         sources={},
         source_types=SOURCE_TYPES,
+        run_settings=make_run_settings(),
     )
 
     binary.run_baseline_forecasts(TASK, deps)

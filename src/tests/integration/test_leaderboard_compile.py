@@ -54,6 +54,8 @@ def _run(tmp_path) -> lb.LeaderboardRun:
         identities=LlmIdentities(),
         night=date(2025, 6, 1),
         n_replicates=5,
+        random_seed=None,
+        num_cpus=1,
         **leaderboard_run_values(),
     )
 

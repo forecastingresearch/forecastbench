@@ -30,6 +30,7 @@ from main.legacy_stages import LEGACY_ONCE_STAGES, LEGACY_SOURCE_STAGES
 from main.orchestrator import build_graph, run_night
 from main.sizing import size_of
 from pipeline.global_stages import CLOSING_STAGES
+from tests.factories import make_run_settings
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -236,7 +237,14 @@ def run_orchestrator(night: date) -> tuple[list[Leaf], list[str]]:
     for round_name in ROUNDS:
         storage.forecast_files[f"{round_name}/{round_name}.ForecastBench.always-0.5.json"] = {}
     notifier = FakeNotifier()
-    deps = Deps(storage, FakeDatasetsRepository(), notifier, FakeForecasterIdentities(), {})
+    deps = Deps(
+        storage,
+        FakeDatasetsRepository(),
+        notifier,
+        FakeForecasterIdentities(),
+        {},
+        run_settings=make_run_settings(),
+    )
     once = {
         **LEGACY_ONCE_STAGES,
         "shared_metadata": replace(LEGACY_ONCE_STAGES["shared_metadata"], report=lambda d: SUMMARY),

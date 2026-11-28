@@ -15,6 +15,7 @@ from .types import (
     QuestionFrame,
     QuestionSet,
     ResolveReadyFrame,
+    RunSettings,
     SourceType,
     StepOutcome,
     Table,
@@ -545,6 +546,7 @@ class Deps:
     notifier: Notifier
     forecaster_identities: ForecasterIdentities
     sources: Mapping[str, Source]  # the registered sources by name
+    run_settings: RunSettings  # read from the environment once, by the worker
     llm: LLMClient | None = None  # bound to the task's model run
     # Bound to the model run that reads the probabilities out of an answer that does not parse.
     extraction_llm: LLMClient | None = None

@@ -9,6 +9,20 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
+from core.run_mode import RunMode
+from core.types import RunSettings
+
+
+def make_run_settings(**overrides: object) -> RunSettings:
+    """Build the run settings the worker reads from an unset environment, with `overrides`."""
+    values: dict = {
+        "random_seed": None,
+        "running_locally": False,
+        "run_mode": RunMode.TEST,
+        "num_cpus": 1,
+    }
+    return RunSettings(**(values | overrides))
+
 
 def make_forecast_df(rows: list[dict]) -> pd.DataFrame:
     """Build a DataFrame for resolution input.

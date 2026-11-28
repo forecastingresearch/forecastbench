@@ -26,6 +26,7 @@ from tests.factories import (
     make_question_set_file,
     make_question_set_row,
     make_resolution_df,
+    make_run_settings,
 )
 from tests.fakes import (
     FakeBenchmarkStorage,
@@ -166,7 +167,14 @@ def round_deps():
     store_question_set(storage, LLM_SET, HUMAN_SET)
     identities = FakeForecasterIdentities()
     identities.without_prompt_context[("ForecastBench", "gpt-zero-shot", "OpenAI")] = True
-    return Deps(storage, FakeDatasetsRepository(), FakeNotifier(), identities, SOURCES)
+    return Deps(
+        storage,
+        FakeDatasetsRepository(),
+        FakeNotifier(),
+        identities,
+        SOURCES,
+        run_settings=make_run_settings(),
+    )
 
 
 def store_question_set(storage: FakeBenchmarkStorage, llm: list[dict], human: list[dict]) -> None:
@@ -592,6 +600,7 @@ def test_resolve_forecasts_logs_the_sources_of_each_type_in_name_order(caplog):
         FakeNotifier(),
         FakeForecasterIdentities(),
         reversed_catalog,
+        run_settings=make_run_settings(),
     )
 
     with caplog.at_level(logging.INFO, logger="pipeline"):

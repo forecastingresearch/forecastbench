@@ -27,6 +27,7 @@ from core.types import (
     QuestionType,
     SourceType,
 )
+from tests.factories import make_run_settings
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -172,6 +173,7 @@ class TestWriteLeaderboards:
             notifier=FakeNotifier(),
             forecaster_identities=FakeForecasterIdentities(),
             sources={},
+            run_settings=make_run_settings(),
         )
 
     def document(self, spec: LeaderboardSpec, **overrides) -> LeaderboardDocument:

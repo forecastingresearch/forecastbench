@@ -1,7 +1,6 @@
 """`ForecastingBenchmark`: the forecasting benchmarks, which differ only in their config values."""
 
 import logging
-import os
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
@@ -21,7 +20,6 @@ from core.benchmark import (
 from core.constants import BENCHMARK_NAME
 from core.forecast_variants import active_forecast_variants
 from core.protocols import Deps
-from core.run_mode import RunMode
 from core.stage import Pipeline, Stage, Task
 from core.types import (
     Audience,
@@ -130,8 +128,8 @@ class ForecastingBenchmark(Benchmark):
         candidates are the eligible questions of each source the shares name, which
         `question_sampling.filters` narrow in order, each given the benchmark's own metadata, and
         `question_sampling.sampler` draws both sets from what they keep, given that metadata too.
-        `RANDOM_SEED`, for testing only, seeds one generator for every draw; unset, as in
-        deployment, the draws come from numpy's global generator.
+        The run settings' seed (`RANDOM_SEED`), for testing only, seeds one generator for every
+        draw; with none, as in deployment, the draws come from numpy's global generator.
 
         Before anything else is read, every source the shares name must be current on the night:
         current through its last scheduled night, by its cadence (`pipeline.shared.is_stale`), and
@@ -177,8 +175,8 @@ class ForecastingBenchmark(Benchmark):
         forecast_datetime = freeze_datetime + timedelta(days=cfg.freeze_window_days)
         dfmeta = deps.benchmark_storage.read_shared_metadata()
         questions = deps.benchmark_storage.read_questions(sampled)
-        seed = os.environ.get("RANDOM_SEED")
-        random_state = None if not seed else np.random.RandomState(int(seed))
+        seed = deps.run_settings.random_seed
+        random_state = None if seed is None else np.random.RandomState(seed)
 
         candidates = prepare_candidates(
             questions, dfmeta, deps.sources, cfg, freeze_datetime, forecast_datetime
@@ -410,21 +408,21 @@ class ForecastingBenchmark(Benchmark):
 
         A no-op, which logs a warning, when `publish_question_set` did not release the set due the
         night (`is_published`): nothing is read, set up or written. The set is read from the
-        benchmark's storage. A test run, any run whose `TEST_OR_PROD` is not `PROD`, forecasts the
-        set's first dataset and market questions only and names its files for the test mode. When
-        every final forecast file of the run is stored already, nothing more is done. Otherwise the
-        provider keys are set up, and for each of `forecasters.forecast_variants` the dataset
-        questions and then the market questions are forecast on as many threads as `deps.llm`
-        allows, each answer that does not parse handed to `deps.extraction_llm`, and one final
-        forecast file is stored. A question whose call or parse fails is logged and left out. Every
-        call is recorded in the run's transcript, which is stored when the run ends, however it
-        ends.
+        benchmark's storage. A test run, any run whose run mode (`TEST_OR_PROD`) is not `PROD`,
+        forecasts the set's first dataset and market questions only and names its files for the
+        test mode. When every final forecast file of the run is stored already, nothing more is
+        done. Otherwise the provider keys are set up, and for each of
+        `forecasters.forecast_variants` the dataset questions and then the market questions are
+        forecast on as many threads as `deps.llm` allows, each answer that does not parse handed
+        to `deps.extraction_llm`, and one final forecast file is stored. A question whose call or
+        parse fails is logged and left out. Every call is recorded in the run's transcript, which
+        is stored when the run ends, however it ends.
 
         Args:
           task (Task): Its night is the due date of the set and the date the prompts give as
             today; its key is the model run `deps.llm` is bound to
           deps (Deps): The storage the set is read from and the files go to, the clients bound to
-            the task's model run and to the extraction model, and each source's type
+            the task's model run and to the extraction model, each source's type, and the run mode
 
         Raises:
           FileNotFoundError: The benchmark has no LLM or no human set due the night.
@@ -445,7 +443,7 @@ class ForecastingBenchmark(Benchmark):
         assert deps.source_types is not None
         variants = active_forecast_variants(self.forecasters.forecast_variants)
         forecast_due_date = task.night.isoformat()
-        is_test = RunMode.from_string(os.environ.get("TEST_OR_PROD")).is_test
+        is_test = deps.run_settings.run_mode.is_test
         dataset_sources = [
             name for name, kind in deps.source_types.items() if kind is SourceType.DATASET
         ]
@@ -589,10 +587,11 @@ class ForecastingBenchmark(Benchmark):
         and its resolved questions counted, and about each file of a round kept as it is read.
         The files kept are scored with `scoring.scoring_rules`, `scoring.difficulty_adjustment`
         and the peer score, and bootstrapped `scoring.n_bootstrap_replicates` times, five on a
-        local run (`RUNNING_LOCALLY`); `NUM_CPUS` worker processes compute the replicates, which
-        `RANDOM_SEED`, for testing only, seeds. A leaderboard of every question also yields the
-        question fixed effects and the dates when LLMs are projected to match the
-        superforecasters. `write_leaderboards` stages those and the leaderboard's document, which
+        local run (`RUNNING_LOCALLY`); as many worker processes as the run settings name
+        (`NUM_CPUS`) compute the replicates, which the run settings' seed (`RANDOM_SEED`), for
+        testing only, seeds. A leaderboard of every question also yields the question fixed
+        effects and the dates when LLMs are projected to match the superforecasters.
+        `write_leaderboards` stages those and the leaderboard's document, which
         records the task's night as the night it was computed for and the rounds whose resolve
         task failed that night, as the step outcome of the night's `<benchmark>.resolve_forecasts`
         records them, an empty list when none did; the leaderboard's CSV follows. That outcome is
@@ -608,7 +607,8 @@ class ForecastingBenchmark(Benchmark):
           task (Task): Its key names the leaderboard; its night dates the files and is the day the
             rounds' age is counted from
           deps (Deps): The storage the processed forecast files are read from and the release
-            files written to, the notifier, the forecaster identities, and each source's type
+            files written to, the notifier, the forecaster identities, each source's type, and
+            the run settings
 
         Raises:
           ValueError: `task.key` names no leaderboard of the benchmark; no outcome of the night's
@@ -639,7 +639,8 @@ class ForecastingBenchmark(Benchmark):
             )
         # Only the jobs whose step reads the source types build them.
         assert deps.source_types is not None
-        running_locally = bool(int(os.environ.get("RUNNING_LOCALLY", False)))
+        settings = deps.run_settings
+        running_locally = settings.running_locally
         run = LeaderboardRun(
             benchmark=self.name,
             storage=deps.benchmark_storage,
@@ -648,6 +649,8 @@ class ForecastingBenchmark(Benchmark):
             night=task.night,
             # A local run bootstraps few replicates, to finish quickly.
             n_replicates=5 if running_locally else self.scoring.n_bootstrap_replicates,
+            random_seed=settings.random_seed,
+            num_cpus=settings.num_cpus,
             market_sources=[
                 name for name, kind in deps.source_types.items() if kind is SourceType.MARKET
             ],

@@ -216,6 +216,28 @@ def test_env_is_read_at_call_time(monkeypatch):
     assert env.NUM_CPUS == 7
 
 
+@pytest.mark.parametrize(
+    "value,mode",
+    [
+        *[
+            (value, "TEST")
+            for value in (None, "", "TEST", "test", "DEV", "prod-ish", " PROD", "PROD\n")
+        ],
+        *[(value, "PROD") for value in ("PROD", "prod", "Prod", "PrOd")],
+    ],
+)
+def test_env_reads_the_run_mode_a_test_run_unless_it_names_prod(monkeypatch, value, mode):
+    """``env.TEST_OR_PROD`` is a production run only when the variable is `PROD`, in any case."""
+    from adapters import env
+    from core.run_mode import RunMode
+
+    if value is None:
+        monkeypatch.delenv("TEST_OR_PROD", raising=False)
+    else:
+        monkeypatch.setenv("TEST_OR_PROD", value)
+    assert env.TEST_OR_PROD is RunMode(mode)
+
+
 def test_storage_local_root_is_read_at_call_time(monkeypatch, tmp_path):
     """``storage`` reads GCP_STORAGE_LOCAL_ROOT at call time, not at import.
 

@@ -27,7 +27,7 @@ from main.registries import SOURCES
 from pipeline._candidates import prepare_candidates
 from rules.samplers import stratified
 from sources import SOURCE_METADATA
-from tests.factories import make_question_df
+from tests.factories import make_question_df, make_run_settings
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -144,12 +144,10 @@ def _ids(questions: pd.DataFrame) -> set[tuple[str, str]]:
 
 
 @pytest.fixture()
-def create(monkeypatch):
+def create():
     """Return a function that runs the step on a bank and returns the question set it stores."""
-    monkeypatch.delenv("RUNNING_LOCALLY", raising=False)
 
     def _create(questions, dfmeta, seed=0, llm=(6, 4), human=(2, 2)) -> QuestionSet:
-        monkeypatch.setenv("RANDOM_SEED", str(seed))
         benchmark = _benchmark(questions, llm, human)
         storage = FakeBenchmarkStorage()
         storage.questions = dict(questions)
@@ -165,6 +163,7 @@ def create(monkeypatch):
                 FakeNotifier(),
                 FakeForecasterIdentities(),
                 SOURCES,
+                run_settings=make_run_settings(random_seed=seed),
             ),
         )
         return storage.read_question_set("binary", FORECAST_DATETIME.date())

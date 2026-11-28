@@ -30,6 +30,7 @@ from core.protocols import Deps
 from core.stage import Task
 from main import worker
 from pipeline.global_stages import push_datasets
+from tests.factories import make_run_settings
 
 REPO_URL = "git@github.com:org/datasets.git"
 MIRROR = "git@hf.co:datasets/org/forecastbench.git"
@@ -99,6 +100,7 @@ def run_the_stage(local_dir: Path) -> None:
         notifier=SlackNotifier(),
         forecaster_identities=LlmIdentities(),
         sources={},
+        run_settings=make_run_settings(),
     )
     push_datasets(task, deps)
 

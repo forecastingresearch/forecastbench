@@ -2,7 +2,6 @@
 
 import dataclasses
 import logging
-import os
 import traceback
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -85,22 +84,6 @@ def human_baselines(names: Collection[str]) -> List[dict]:
     return [by_name[name] for name in names]
 
 
-def _running_locally() -> bool:
-    """Whether `RUNNING_LOCALLY` is set, read as `adapters.env` reads it."""
-    return bool(int(os.environ.get("RUNNING_LOCALLY", False)))
-
-
-def _random_seed() -> int | None:
-    """`RANDOM_SEED`, read as `adapters.env` reads it: for testing only, unset in deployment."""
-    value = os.environ.get("RANDOM_SEED")
-    return int(value) if value else None
-
-
-def _num_cpus() -> int:
-    """`NUM_CPUS`, read as `adapters.env` reads it: the bootstrap's worker processes."""
-    return int(os.environ.get("NUM_CPUS", 1))
-
-
 @dataclass(frozen=True)
 class LeaderboardRun:
     """What one run of a leaderboard reads through, and the values it is computed with.
@@ -113,6 +96,8 @@ class LeaderboardRun:
         identities (ForecasterIdentities): Who made each file, and the release dates of the models.
         night (date): The night the leaderboard is computed for, which the rounds' ages count to.
         n_replicates (int): The number of bootstrap replicates.
+        random_seed (int | None): Seeds the bootstrap, for testing only; None leaves it unseeded.
+        num_cpus (int): The worker processes that compute the bootstrap replicates.
         market_sources (List[str]): The names of the market sources.
         dataset_sources (List[str]): The names of the dataset sources.
         source_types (Mapping[str, SourceType]): Each source's type by name.
@@ -125,6 +110,8 @@ class LeaderboardRun:
     identities: ForecasterIdentities
     night: date
     n_replicates: int
+    random_seed: int | None
+    num_cpus: int
     market_sources: List[str]
     dataset_sources: List[str]
     source_types: Mapping[str, SourceType]
@@ -822,11 +809,10 @@ def generate_simulated_leaderboards(
     scoring_rules: List[ScoringRule],
     market_sources: Collection[str],
     dataset_sources: Collection[str],
+    random_seed: int | None,
+    num_cpus: int,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Generate simulated leaderboards by bootstrap sampling.
-
-    `NUM_CPUS` worker processes compute the replicates, and `RANDOM_SEED`, for testing only, seeds
-    them.
 
     Args:
         df (pd.DataFrame): Combined forecast set to sample from.
@@ -836,6 +822,9 @@ def generate_simulated_leaderboards(
         scoring_rules (List[ScoringRule]): The benchmark's scoring rules.
         market_sources (Collection[str]): The names of the market sources.
         dataset_sources (Collection[str]): The names of the dataset sources.
+        random_seed (int | None): Seeds the replicates, for testing only; None leaves them
+                     unseeded, as in deployment.
+        num_cpus (int): The worker processes that compute the replicates.
 
     Returns:
         pd.DataFrame: Simulated scores with each column representing a replicate.
@@ -846,14 +835,12 @@ def generate_simulated_leaderboards(
 
     df = df.copy()
 
-    # For testing/reproducibility only: when `RANDOM_SEED` is set, replicate ``i`` uses
-    # ``seed + i`` so each loky child process is deterministic independent of process RNG state.
-    # It is unset in deployment, which preserves the historical non-deterministic behaviour.
-    seed = _random_seed()
-
+    # For testing/reproducibility only: with a seed, replicate ``i`` uses ``seed + i`` so each
+    # loky child process is deterministic independent of process RNG state. There is none in
+    # deployment, which preserves the historical non-deterministic behaviour.
     def bootstrap_and_score(idx):
         logger.info(f"[replicate {idx + 1}/{N}] starting...")
-        random_state = None if seed is None else np.random.RandomState(seed + idx)
+        random_state = None if random_seed is None else np.random.RandomState(random_seed + idx)
         df_bs = (
             df.groupby(["forecast_due_date", "source"])
             .apply(_question_level_bootstrap, include_groups=False, random_state=random_state)
@@ -885,10 +872,9 @@ def generate_simulated_leaderboards(
             ),
         )
 
-    n_jobs = _num_cpus()
-    logger.info(f"Simulating using {n_jobs} CPU(s).")
+    logger.info(f"Simulating using {num_cpus} CPU(s).")
     results = Parallel(
-        n_jobs=n_jobs,
+        n_jobs=num_cpus,
         backend="loky",
         verbose=0,
         batch_size="auto",
@@ -933,7 +919,7 @@ def get_confidence_interval(
     if source_type not in ["dataset", "market", "overall"]:
         raise ValueError(f"source type {source_type} not valid.")
 
-    if _running_locally() and show_histograms:
+    if show_histograms:
         models: list[str] = [
             # list model_pk's to plot
         ]
@@ -1587,6 +1573,8 @@ def make_leaderboard(
             scoring_rules=run.scoring.scoring_rules,
             market_sources=run.market_sources,
             dataset_sources=run.dataset_sources,
+            random_seed=run.random_seed,
+            num_cpus=run.num_cpus,
         )
     )
 
@@ -1690,6 +1678,8 @@ def make_preliminary_leaderboard(
         scoring_rules=run.scoring.scoring_rules,
         market_sources=run.market_sources,
         dataset_sources=run.dataset_sources,
+        random_seed=run.random_seed,
+        num_cpus=run.num_cpus,
     )
 
     kept_model_pks = set(df_leaderboard["model_pk"])

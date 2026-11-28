@@ -32,6 +32,7 @@ from tests._leaderboard_run import (
     processed_forecast_sets,
     questions,
 )
+from tests.factories import make_run_settings
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -80,11 +81,14 @@ def resolve_outcome(*statuses: TaskStatus) -> StepOutcome:
 ALL_RESOLVED = resolve_outcome(TaskStatus.SUCCEEDED, TaskStatus.SUCCEEDED, TaskStatus.SUCCEEDED)
 
 
-def fake_deps(resolved: StepOutcome | None = ALL_RESOLVED) -> Deps:
+def fake_deps(resolved: StepOutcome | None = ALL_RESOLVED, running_locally: bool = False) -> Deps:
     """Return `Deps` on the fakes, filled with the fixture's files and forecasters.
+
+    The bootstrap is seeded with `SEED` and computed in this process.
 
     Args:
       resolved (StepOutcome | None): The stored outcome of the night's resolve; None stores none
+      running_locally (bool): Whether the run is local
     """
     storage = FakeBenchmarkStorage()
     if resolved is not None:
@@ -122,6 +126,9 @@ def fake_deps(resolved: StepOutcome | None = ALL_RESOLVED) -> Deps:
             **dict.fromkeys(DATASET_SOURCE_NAMES, SourceType.DATASET),
             **dict.fromkeys(MARKET_SOURCE_NAMES, SourceType.MARKET),
         },
+        run_settings=make_run_settings(
+            random_seed=SEED, running_locally=running_locally, num_cpus=1
+        ),
     )
 
 
@@ -134,13 +141,6 @@ def staged(deps: Deps) -> list[tuple[str, str]]:
         (path, hashlib.sha256(files[("binary", path)].encode("utf-8")).hexdigest())
         for path in paths
     ]
-
-
-@pytest.fixture(autouse=True)
-def environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("RANDOM_SEED", str(SEED))
-    monkeypatch.setenv("NUM_CPUS", "1")
-    monkeypatch.delenv("RUNNING_LOCALLY", raising=False)
 
 
 @pytest.mark.parametrize(
@@ -192,13 +192,8 @@ def test_each_document_names_the_rounds_whose_resolution_failed_that_night(key: 
     }
 
 
-@pytest.mark.parametrize("running_locally", [None, "0"])
 @pytest.mark.parametrize("key", ["tournament", "preliminary"])
-def test_a_deployed_night_without_the_outcome_of_resolve_fails_and_stages_nothing(
-    key: str, running_locally: str | None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    if running_locally is not None:
-        monkeypatch.setenv("RUNNING_LOCALLY", running_locally)  # as every deployed job sets it
+def test_a_deployed_night_without_the_outcome_of_resolve_fails_and_stages_nothing(key: str) -> None:
     # Another night's outcome is not this night's.
     deps = fake_deps(
         resolved=dataclasses.replace(ALL_RESOLVED, night=NIGHT - datetime.timedelta(1))
@@ -219,10 +214,9 @@ def test_a_deployed_night_without_the_outcome_of_resolve_fails_and_stages_nothin
 
 @pytest.mark.parametrize("key", ["tournament", "preliminary"])
 def test_a_local_run_without_the_outcome_of_resolve_says_so_and_lists_no_failed_round(
-    key: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    key: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setenv("RUNNING_LOCALLY", "1")
-    deps = fake_deps(resolved=None)
+    deps = fake_deps(resolved=None, running_locally=True)
     assert isinstance(deps.benchmark_storage, FakeBenchmarkStorage)
 
     with caplog.at_level(logging.WARNING):
@@ -239,17 +233,16 @@ def test_a_local_run_without_the_outcome_of_resolve_says_so_and_lists_no_failed_
     document = json.loads(files[("binary", f"leaderboards/json/leaderboard_{key}.json")])
     assert document["failed_rounds"] == []
     # Every file is as on a local run of a night whose rounds all resolved.
-    resolved = fake_deps()
+    resolved = fake_deps(running_locally=True)
     BENCHMARK.compute_leaderboards(task(key), resolved)
     assert isinstance(resolved.benchmark_storage, FakeBenchmarkStorage)
     assert files == resolved.benchmark_storage.release_files
 
 
 def test_a_local_run_bootstraps_five_replicates_whatever_the_benchmark_asks(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    monkeypatch.setenv("RUNNING_LOCALLY", "1")
-    deps = fake_deps()
+    deps = fake_deps(running_locally=True)
 
     with caplog.at_level(logging.INFO):
         BENCHMARK.compute_leaderboards(task("preliminary"), deps)

@@ -44,7 +44,7 @@ from core.types import (
 )
 from main.registries import SOURCES
 from pipeline.forecasting import ForecastingBenchmark, HumanSetNotSubsetError, StaleSources
-from tests.factories import make_question_df
+from tests.factories import make_question_df, make_run_settings
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -194,7 +194,14 @@ def build_metadata_tonight(benchmark: ForecastingBenchmark, storage: FakeBenchma
     task = Task(night=NIGHT, stage="example.build_benchmark_metadata", unit=benchmark, key=None)
     benchmark.build_benchmark_metadata(
         task,
-        Deps(storage, FakeDatasetsRepository(), FakeNotifier(), FakeForecasterIdentities(), {}),
+        Deps(
+            storage,
+            FakeDatasetsRepository(),
+            FakeNotifier(),
+            FakeForecasterIdentities(),
+            {},
+            run_settings=make_run_settings(),
+        ),
     )
 
 
@@ -248,7 +255,15 @@ def publish_tonight(
     task = Task(night=NIGHT, stage="example.publish_question_set", unit=benchmark, key=None)
 
     benchmark.publish_question_set(
-        task, Deps(storage, repository, FakeNotifier(), FakeForecasterIdentities(), sources={})
+        task,
+        Deps(
+            storage,
+            repository,
+            FakeNotifier(),
+            FakeForecasterIdentities(),
+            sources={},
+            run_settings=make_run_settings(),
+        ),
     )
 
     return repository
@@ -393,6 +408,7 @@ def create_tonight(
     storage: FakeBenchmarkStorage,
     filters: list[QuestionFilter] | None = None,
     sampler: RecordingSampler | None = None,
+    random_seed: int | None = None,
 ) -> tuple[ForecastingBenchmark, RecordingSampler]:
     """Run `create_question_set` of a benchmark sampling kalshi and fred on the curation night."""
     sampler = RecordingSampler() if sampler is None else sampler
@@ -413,6 +429,7 @@ def create_tonight(
             FakeNotifier(),
             FakeForecasterIdentities(),
             sources=SOURCES,
+            run_settings=make_run_settings(random_seed=random_seed),
         ),
     )
 
@@ -450,10 +467,7 @@ def bank_of_two_sources() -> FakeBenchmarkStorage:
     return storage
 
 
-def test_create_question_set_stores_the_drawn_sets_due_the_freeze_window_after_the_night(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("RANDOM_SEED", raising=False)
+def test_create_question_set_stores_the_drawn_sets_due_the_freeze_window_after_the_night() -> None:
     storage = bank_of_two_sources()
 
     benchmark, _sampler = create_tonight(storage)
@@ -469,11 +483,10 @@ def test_create_question_set_stores_the_drawn_sets_due_the_freeze_window_after_t
     }
 
 
-def test_create_question_set_stores_nothing_when_the_human_set_holds_questions_the_llm_set_lacks(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_create_question_set_stores_nothing_when_the_human_set_holds_questions_the_llm_set_lacks() -> (
+    None
+):
     """A question is its source and its id: fred's `q1` is not kalshi's `q1`."""
-    monkeypatch.delenv("RANDOM_SEED", raising=False)
     storage = bank_of_two_sources()
     human = pd.concat(
         [
@@ -494,11 +507,8 @@ def test_create_question_set_stores_nothing_when_the_human_set_holds_questions_t
     assert storage.question_set_files == {}
 
 
-def test_create_question_set_compares_a_combination_question_by_the_pair_of_its_ids(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_create_question_set_compares_a_combination_question_by_the_pair_of_its_ids() -> None:
     """A combination question whose id is the pair of its two ids, a tuple or the file's list."""
-    monkeypatch.delenv("RANDOM_SEED", raising=False)
     storage = bank_of_two_sources()
     llm = question_set_rows(["q1", "q2"])
     llm["id"] = pd.Series(["q1", ("q1", "q2")], dtype=object)
@@ -519,11 +529,7 @@ def test_create_question_set_compares_a_combination_question_by_the_pair_of_its_
     assert question_set.human["id"].tolist() == [("q1", "q2")]
 
 
-def test_create_question_set_samples_each_source_s_eligible_questions_by_source_type(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("RANDOM_SEED", raising=False)
-
+def test_create_question_set_samples_each_source_s_eligible_questions_by_source_type() -> None:
     benchmark, sampler = create_tonight(bank_of_two_sources())
 
     (call,) = sampler.calls
@@ -566,11 +572,8 @@ class RecordingFilter:
         return kept
 
 
-def test_create_question_set_filters_the_candidates_in_order_before_the_sampler_draws(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_create_question_set_filters_the_candidates_in_order_before_the_sampler_draws() -> None:
     """Each filter is given the one before's candidates; each, and the sampler, the metadata."""
-    monkeypatch.delenv("RANDOM_SEED", raising=False)
     storage = bank_of_two_sources()
     meta = pd.DataFrame({"source": ["kalshi"], "id": ["open"], "low_probability": [True]})
     storage.write_benchmark_metadata("example", meta)
@@ -593,22 +596,17 @@ def test_create_question_set_filters_the_candidates_in_order_before_the_sampler_
         pd.testing.assert_frame_equal(given, meta)
 
 
-def test_create_question_set_gives_the_sampler_an_empty_table_for_a_benchmark_without_metadata(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("RANDOM_SEED", raising=False)
-
+def test_create_question_set_gives_the_sampler_an_empty_table_for_a_benchmark_without_metadata() -> (
+    None
+):
     _benchmark, sampler = create_tonight(bank_of_two_sources())
 
     (call,) = sampler.calls
     assert call["meta"].empty
 
 
-def test_create_question_set_leaves_out_a_source_whose_bank_is_empty(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_create_question_set_leaves_out_a_source_whose_bank_is_empty() -> None:
     """A source with questions none of which is eligible keeps its empty frame instead."""
-    monkeypatch.delenv("RANDOM_SEED", raising=False)
     storage = bank_of_two_sources()
     storage.questions["kalshi"] = pd.DataFrame(columns=constants.QUESTION_FILE_COLUMNS)
     storage.questions["fred"]["forecast_horizons"] = [[]]
@@ -620,15 +618,12 @@ def test_create_question_set_leaves_out_a_source_whose_bank_is_empty(
     assert call["candidates"][DATASET]["fred"].empty
 
 
-def test_create_question_set_draws_from_one_generator_seeded_by_random_seed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("RANDOM_SEED", "7")
-
-    _benchmark, sampler = create_tonight(bank_of_two_sources())
+@pytest.mark.parametrize("seed", [7, 0])
+def test_create_question_set_draws_from_one_generator_seeded_by_random_seed(seed: int) -> None:
+    _benchmark, sampler = create_tonight(bank_of_two_sources(), random_seed=seed)
 
     (call,) = sampler.calls
-    assert call["random_state"].randint(1_000_000) == RandomState(7).randint(1_000_000)
+    assert call["random_state"].randint(1_000_000) == RandomState(seed).randint(1_000_000)
 
 
 @pytest.mark.parametrize(
@@ -703,10 +698,7 @@ def test_create_question_set_draws_nothing_when_a_sampled_source_s_task_failed_t
     assert storage.question_set_files == {}
 
 
-def test_create_question_set_draws_when_every_sampled_source_s_tasks_succeeded_tonight(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("RANDOM_SEED", raising=False)
+def test_create_question_set_draws_when_every_sampled_source_s_tasks_succeeded_tonight() -> None:
     storage = bank_of_two_sources()
     succeeded = {"kalshi": TaskStatus.SUCCEEDED, "fred": TaskStatus.SUCCEEDED}
     for stage in ("fetch", "update_resolution_series"):
@@ -724,10 +716,9 @@ def test_create_question_set_draws_when_every_sampled_source_s_tasks_succeeded_t
     assert len(sampler.calls) == 1
 
 
-def test_create_question_set_draws_on_a_thursday_from_acled_s_files_of_the_wednesday_before(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("RANDOM_SEED", raising=False)
+def test_create_question_set_draws_on_a_thursday_from_acled_s_files_of_the_wednesday_before() -> (
+    None
+):
     storage = bank_of_two_sources()
     storage.questions["acled"] = pd.DataFrame(columns=constants.QUESTION_FILE_COLUMNS)
     storage.current_through["acled"] = CURATION_NIGHT - timedelta(days=1)
@@ -749,24 +740,30 @@ def test_create_question_set_draws_on_a_thursday_from_acled_s_files_of_the_wedne
             FakeNotifier(),
             FakeForecasterIdentities(),
             sources=SOURCES,
+            run_settings=make_run_settings(),
         ),
     )
 
     assert len(sampler.calls) == 1
 
 
-def test_the_set_created_on_the_curation_night_is_published_on_its_due_date(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_the_set_created_on_the_curation_night_is_published_on_its_due_date() -> None:
     """One storage across both steps, as a night and the publication day ten days on share it."""
-    monkeypatch.delenv("RANDOM_SEED", raising=False)
     storage, repository = bank_of_two_sources(), FakeDatasetsRepository()
     benchmark, _sampler = create_tonight(storage)
     due = CURATION_NIGHT + timedelta(days=benchmark.question_sampling.freeze_window_days)
     task = Task(night=due, stage="example.publish_question_set", unit=benchmark, key=None)
 
     benchmark.publish_question_set(
-        task, Deps(storage, repository, FakeNotifier(), FakeForecasterIdentities(), sources={})
+        task,
+        Deps(
+            storage,
+            repository,
+            FakeNotifier(),
+            FakeForecasterIdentities(),
+            sources={},
+            run_settings=make_run_settings(),
+        ),
     )
 
     published = repository.question_sets[("example", due)]

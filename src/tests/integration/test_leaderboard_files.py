@@ -196,7 +196,7 @@ def run_job(local_bucket, monkeypatch, freeze_today, caplog, tmp_path):
             monkeypatch.setenv(name, value)
         monkeypatch.setattr(worker, "BENCHMARKS", {"binary": benchmarks.binary.binary})
         monkeypatch.setenv("NUM_CPUS", str(cpus))
-        # A task's process imports the leaderboard code afresh, with the clock and the environment.
+        # A task's process imports the leaderboard code afresh, with the clock.
         monkeypatch.delitem(sys.modules, "pipeline._leaderboard", raising=False)
         monkeypatch.delattr(pipeline, "_leaderboard", raising=False)
         caplog.clear()

@@ -6,6 +6,8 @@ Values are read from ``os.environ`` lazily on each attribute access (PEP 562 mod
 
 import os
 
+from core.run_mode import RunMode
+
 # Names read as plain strings (``None`` if unset); the attribute name is the variable name.
 _STR_VARS = {
     "CLOUD_PROJECT",
@@ -48,6 +50,9 @@ def __getattr__(name):
         return value == "1"
     if name == "BUCKET_MOUNT_POINT":
         return os.environ.get("BUCKET_MOUNT_POINT", "")
+    if name == "TEST_OR_PROD":
+        # Unset or unknown: a test run.
+        return RunMode.from_string(os.environ.get("TEST_OR_PROD"))
     if name == "RANDOM_SEED":
         # Seed for sources of non-determinism for testing/reproducibility; must be unset/None in prod
         value = os.environ.get("RANDOM_SEED")
@@ -63,5 +68,6 @@ def __dir__():
         "SKIP_DATASETS_PUSH",
         "BUCKET_MOUNT_POINT",
         "RANDOM_SEED",
+        "TEST_OR_PROD",
     }
     return sorted(set(globals()) | set(_STR_VARS) | extra)

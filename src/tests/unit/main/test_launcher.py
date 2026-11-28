@@ -18,6 +18,7 @@ from main import cloud_run
 from main import launcher as launcher_module
 from main.launcher import CloudRunLauncher, Launch, TaskResult
 from main.orchestrator import GraphStep, Planned, run_night
+from tests.factories import make_run_settings
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -170,7 +171,14 @@ def night_of_one_step(launcher: CloudRunLauncher, on_wait) -> tuple[bool, FakeNo
         "after": GraphStep(["first"], [], None, None, False, lambda night, deps: []),
     }
     storage, notifier = FakeBenchmarkStorage(), FakeNotifier()
-    deps = Deps(storage, FakeDatasetsRepository(), notifier, FakeForecasterIdentities(), {})
+    deps = Deps(
+        storage,
+        FakeDatasetsRepository(),
+        notifier,
+        FakeForecasterIdentities(),
+        {},
+        run_settings=make_run_settings(),
+    )
     clean = run_night(date(2026, 11, 22), graph, launcher, deps, sleep=sleep, poll_seconds=60)
     outcomes = [storage.read_step_outcome(date(2026, 11, 22), name) for name in ("first", "after")]
     return clean, notifier, outcomes

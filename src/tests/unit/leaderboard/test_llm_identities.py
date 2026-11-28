@@ -520,12 +520,8 @@ def test_tournament_filter_requires_selection_flag_column():
         main.filter_to_tournament_leaderboard_models(df)
 
 
-def test_the_preliminary_leaderboard_leaves_out_a_forecaster_not_selected_for_the_tournament(
-    monkeypatch,
-):
+def test_the_preliminary_leaderboard_leaves_out_a_forecaster_not_selected_for_the_tournament():
     main = _import_leaderboard_main()
-    monkeypatch.setenv("RANDOM_SEED", "1")
-    monkeypatch.setenv("NUM_CPUS", "1")
     # As `get_df_info` gives them; the step adds each model's age.
     entries = make_leaderboard_entries(n_dataset=60, n_market=20).drop(
         columns="model_age_at_due_date"
@@ -558,6 +554,8 @@ def test_the_preliminary_leaderboard_leaves_out_a_forecaster_not_selected_for_th
             identities=FakeForecasterIdentities(),
             night=date(2026, 6, 1),
             n_replicates=5,
+            random_seed=1,
+            num_cpus=1,
             **leaderboard_run_values(),
         ),
     )

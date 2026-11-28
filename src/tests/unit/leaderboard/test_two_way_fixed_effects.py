@@ -20,6 +20,8 @@ from tests.factories import leaderboard_scoring, leaderboard_sources, make_leade
 
 _ADJUSTMENT = binary.scoring.difficulty_adjustment
 _RULES = binary.scoring.scoring_rules
+# Seeds every bootstrap replicate; one process, so joblib runs them in this one.
+_SEEDED = {"random_seed": 0, "num_cpus": 1}
 _SCORERS = [_ADJUSTMENT, peer_score]
 _GOLDEN_COLS = [
     "model_pk",
@@ -72,15 +74,13 @@ def test_better_brier_ranks_higher(scored):
     )
 
 
-def test_simulated_leaderboards_are_deterministic_with_seed(monkeypatch):
-    monkeypatch.setenv("NUM_CPUS", "1")  # joblib runs sequentially in-process
-    monkeypatch.setenv("RANDOM_SEED", "0")  # env.RANDOM_SEED seeds every bootstrap replicate
+def test_simulated_leaderboards_are_deterministic_with_seed():
     combined = combine_forecasting_rounds([make_leaderboard_entries()])
     a = generate_simulated_leaderboards(
-        combined, _ADJUSTMENT, N=2, scoring_rules=_RULES, **leaderboard_sources()
+        combined, _ADJUSTMENT, N=2, scoring_rules=_RULES, **leaderboard_sources(), **_SEEDED
     )
     b = generate_simulated_leaderboards(
-        combined, _ADJUSTMENT, N=2, scoring_rules=_RULES, **leaderboard_sources()
+        combined, _ADJUSTMENT, N=2, scoring_rules=_RULES, **leaderboard_sources(), **_SEEDED
     )
     for left, right in zip(a, b):
         pd.testing.assert_frame_equal(left, right)
@@ -91,12 +91,10 @@ def test_scored_leaderboard_golden(scored):
     check_golden("leaderboard_2fe", lb, key="model_pk", cols=_GOLDEN_COLS)
 
 
-def test_bootstrap_overall_scores_golden(monkeypatch):
+def test_bootstrap_overall_scores_golden():
     # Pin the actual bootstrap replicate draws (not just run-to-run equality): seeded + sequential.
-    monkeypatch.setenv("NUM_CPUS", "1")
-    monkeypatch.setenv("RANDOM_SEED", "0")
     combined = combine_forecasting_rounds([make_leaderboard_entries()])
     _, _, overall = generate_simulated_leaderboards(
-        combined, _ADJUSTMENT, N=2, scoring_rules=_RULES, **leaderboard_sources()
+        combined, _ADJUSTMENT, N=2, scoring_rules=_RULES, **leaderboard_sources(), **_SEEDED
     )
     check_golden("leaderboard_2fe_bootstrap", overall.reset_index(), key="model_pk")

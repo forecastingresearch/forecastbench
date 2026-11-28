@@ -17,7 +17,7 @@ from core.protocols import Deps
 from core.run_mode import RunMode
 from core.stage import Task
 from core.types import SourceType
-from tests.factories import make_question_set_file
+from tests.factories import make_question_set_file, make_run_settings
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -92,14 +92,14 @@ def extraction_answer(prompt: str) -> str:
 
 
 @pytest.fixture()
-def run(monkeypatch):
+def run():
     """Return a function that runs the step on a fresh set of fakes, and returns them."""
-    monkeypatch.setenv("TEST_OR_PROD", "PROD")
 
     def _run(
         questions: list[dict] = QUESTIONS,
         night: date = NIGHT,
         published: date | None = NIGHT,
+        run_mode: RunMode = RunMode.PROD,
         **llm_options: Any,
     ) -> tuple[Deps, Callable[[], None]]:
         storage = FakeBenchmarkStorage()
@@ -123,6 +123,7 @@ def run(monkeypatch):
                 extraction_answer, model_run="extract-run-variant-01", slug="extract"
             ),
             source_types=SOURCE_TYPES,
+            run_settings=make_run_settings(run_mode=run_mode),
         )
         task = Task(night=night, stage="binary.run_llm_forecasts", unit=binary, key="fake")
         return deps, lambda: binary.run_llm_forecasts(task, deps)
@@ -258,15 +259,8 @@ def test_the_keys_are_set_up_once_and_a_missing_key_stops_the_run_before_any_cal
     assert deps.benchmark_storage.llm_call_transcripts == {}
 
 
-@pytest.mark.parametrize("test_or_prod", ["TEST", "prod-ish", None])
-def test_a_test_run_forecasts_two_questions_of_each_type_and_names_its_files_so(
-    run, monkeypatch, test_or_prod
-):
-    if test_or_prod is None:
-        monkeypatch.delenv("TEST_OR_PROD")
-    else:
-        monkeypatch.setenv("TEST_OR_PROD", test_or_prod)
-    deps, step = run()
+def test_a_test_run_forecasts_two_questions_of_each_type_and_names_its_files_so(run):
+    deps, step = run(run_mode=RunMode.TEST)
 
     step()
 
@@ -274,15 +268,6 @@ def test_a_test_run_forecasts_two_questions_of_each_type_and_names_its_files_so(
     assert list(deps.benchmark_storage.forecast_files) == [test_final]
     assert sorted(_question_id(p) for p in deps.llm.prompts) == ["f1", "f2", "m1", "m2"]
     assert list(deps.benchmark_storage.stored_llm_call_transcripts) == [f"{DUE}/test/TEST.{STEM}"]
-
-
-def test_a_prod_run_is_named_in_any_case(run, monkeypatch):
-    monkeypatch.setenv("TEST_OR_PROD", "Prod")
-    deps, step = run()
-
-    step()
-
-    assert list(deps.benchmark_storage.forecast_files) == [FINAL]
 
 
 def test_a_variant_without_a_market_forecast_fails_and_its_transcript_is_stored(run):
@@ -315,25 +300,6 @@ def test_a_question_set_published_and_missing_from_storage_on_the_night_fails_th
 
     assert deps.llm.prepared == 0
     assert deps.benchmark_storage.forecast_files == {}
-
-
-@pytest.mark.parametrize(
-    "test_or_prod",
-    [None, "", "TEST", "test", "DEV", "PROD", "prod", "Prod", "PrOd", " PROD", "PROD\n"],
-)
-def test_the_step_reads_the_run_mode_as_the_entry_point_logs_it(run, monkeypatch, test_or_prod):
-    """The entry point logs the run mode `core.run_mode` reads; the step names its files by it."""
-    if test_or_prod is None:
-        monkeypatch.delenv("TEST_OR_PROD")
-    else:
-        monkeypatch.setenv("TEST_OR_PROD", test_or_prod)
-    deps, step = run()
-
-    step()
-
-    test_final = f"{DUE}/TEST.{STEM}-zero-shot-with-freeze-values.json"
-    expected = test_final if RunMode.from_string(test_or_prod).is_test else FINAL
-    assert list(deps.benchmark_storage.forecast_files) == [expected]
 
 
 @pytest.mark.parametrize(

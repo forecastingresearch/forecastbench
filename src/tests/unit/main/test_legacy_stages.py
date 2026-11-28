@@ -22,6 +22,7 @@ from main.legacy_stages import (
 )
 from main.registries import SOURCES
 from sources import ALL_SOURCE_NAMES
+from tests.factories import make_run_settings
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -105,7 +106,14 @@ def summarize(metadata: pd.DataFrame, questions: dict[str, pd.DataFrame]) -> str
     storage.shared_metadata = metadata
     storage.questions = {source: dfq.copy() for source, dfq in questions.items()}
     return question_bank_summary(
-        Deps(storage, FakeDatasetsRepository(), FakeNotifier(), FakeForecasterIdentities(), {})
+        Deps(
+            storage,
+            FakeDatasetsRepository(),
+            FakeNotifier(),
+            FakeForecasterIdentities(),
+            {},
+            run_settings=make_run_settings(),
+        )
     )
 
 

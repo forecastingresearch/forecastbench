@@ -11,6 +11,7 @@ from adapters.gcs_storage import GcsStorage
 from benchmarks.binary import binary
 from core.forecast_variants import ZERO_SHOT, active_forecast_variants
 from pipeline._llm_forecasting import output, runner
+from tests.factories import make_run_settings
 
 
 class FakeRun:
@@ -205,6 +206,7 @@ def test_a_final_file_whose_upload_fails_is_logged_as_written_and_the_transcript
 
     from adapters import gcs_storage
     from core.protocols import Deps
+    from core.run_mode import RunMode
     from core.stage import Task
     from core.types import SourceType
     from tests.factories import make_question_set_file, make_question_set_row
@@ -218,7 +220,6 @@ def test_a_final_file_whose_upload_fails_is_logged_as_written_and_the_transcript
     transcripts = local_bucket.root / "forecast-sets-transcripts"
     transcripts.mkdir()
     monkeypatch.setenv("FORECAST_SETS_TRANSCRIPTS_BUCKET", transcripts.name)
-    monkeypatch.setenv("TEST_OR_PROD", "PROD")
     real_upload = gcs_storage.gcp.storage.upload
 
     def upload(bucket_name, local_filename, destination_folder="", *, filename=None):
@@ -246,6 +247,7 @@ def test_a_final_file_whose_upload_fails_is_logged_as_written_and_the_transcript
         llm=FakeLLMClient(lambda prompt: "*0.4*"),
         extraction_llm=FakeLLMClient(lambda prompt: "[0.4]"),
         source_types={"fred": SourceType.DATASET, "metaculus": SourceType.MARKET},
+        run_settings=make_run_settings(run_mode=RunMode.PROD),
     )
     task = Task(night=date(2026, 5, 10), stage="binary.run_llm_forecasts", unit=binary, key="k")
     stem = "2026-05-10.ForecastBench.FakeProvider.FakeLab.fake-model-run-variant-01"

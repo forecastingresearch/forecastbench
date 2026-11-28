@@ -16,11 +16,13 @@ import pytest
 from benchmarks.binary import binary
 from core.forecast_variants import ZERO_SHOT, ZERO_SHOT_WITH_FREEZE_VALUES
 from core.protocols import Deps
+from core.run_mode import RunMode
 from core.stage import Task
 from core.types import Audience
 from pipeline._llm_forecasting import output
 from sources import DATASET_SOURCE_NAMES, SOURCE_METADATA
 from tests._golden import check_golden
+from tests.factories import make_run_settings
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -62,10 +64,9 @@ def _no_extraction(prompt: str) -> str:
     raise AssertionError("the forecasts parse, so nothing is extracted")
 
 
-def _run_step(question_set: dict, monkeypatch) -> tuple[FakeBenchmarkStorage, FixedRun]:
+def _run_step(question_set: dict) -> tuple[FakeBenchmarkStorage, FixedRun]:
     """Run binary's step in test mode on the question set, stored as its LLM and human set."""
     due = question_set["forecast_due_date"]
-    monkeypatch.setenv("TEST_OR_PROD", "TEST")
     storage = FakeBenchmarkStorage()
     for audience in ("llm", "human"):
         storage.question_set_files[("binary", f"{due}-{audience}.json")] = json.dumps(
@@ -84,6 +85,7 @@ def _run_step(question_set: dict, monkeypatch) -> tuple[FakeBenchmarkStorage, Fi
         llm=model_run,
         extraction_llm=FakeLLMClient(_no_extraction),
         source_types={name: meta["source_type"] for name, meta in SOURCE_METADATA.items()},
+        run_settings=make_run_settings(run_mode=RunMode.TEST),
     )
     task = Task(
         night=date.fromisoformat(due), stage="binary.run_llm_forecasts", unit=binary, key="test"
@@ -162,10 +164,10 @@ def _combined_forecast_frame(written_files: list[dict]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def test_llm_forecaster_pipeline_offline_writes_forecast_set(monkeypatch):
+def test_llm_forecaster_pipeline_offline_writes_forecast_set():
     FixedRun.calls.clear()
 
-    storage, model_run = _run_step(_question_set(), monkeypatch)
+    storage, model_run = _run_step(_question_set())
     written_files = list(storage.forecast_files.values())
 
     assert [data["forecast_variant_key"] for data in written_files] == [
@@ -237,14 +239,14 @@ def test_llm_forecaster_pipeline_offline_writes_forecast_set(monkeypatch):
 
 
 @pytest.mark.live  # reads a question set from the question sets bucket
-def test_llm_forecaster_pipeline_accepts_real_published_question_set(monkeypatch, tmp_path):
+def test_llm_forecaster_pipeline_accepts_real_published_question_set(tmp_path):
     from adapters.gcs_storage import GcsStorage
 
     stored = GcsStorage(local_dir=tmp_path).read_question_set(binary.name, date(2026, 5, 24))
     published = json.loads(stored.serialize(Audience.LLM))
     FixedRun.calls.clear()
 
-    storage, model_run = _run_step(published, monkeypatch)
+    storage, model_run = _run_step(published)
     written_files = list(storage.forecast_files.items())
 
     assert [data["forecast_variant_key"] for _name, data in written_files] == [

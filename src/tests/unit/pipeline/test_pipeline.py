@@ -17,6 +17,7 @@ from pipeline.splits import leaderboards, models, rounds
 from rules import cadences
 from tests._harness.buckets import LocalBucket
 from tests._resolve_round import EARLIER_ROUND, RECENT_ROUND, seed_round
+from tests.factories import make_run_settings
 from tests.fakes import (
     FakeBenchmarkStorage,
     FakeDatasetsRepository,
@@ -82,6 +83,7 @@ def fake_deps(storage: FakeBenchmarkStorage | None = None) -> Deps:
         notifier=FakeNotifier(),
         forecaster_identities=FakeForecasterIdentities(),
         sources={},
+        run_settings=make_run_settings(),
     )
 
 
