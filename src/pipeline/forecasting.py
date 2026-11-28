@@ -596,7 +596,10 @@ class ForecastingBenchmark(Benchmark):
         task failed that night, as the step outcome of the night's `<benchmark>.resolve_forecasts`
         records them, an empty list when none did; the leaderboard's CSV follows. That outcome is
         read before anything is computed. Without it the step fails, unless the run is local:
-        then the missing outcome is logged and the document lists no round as failed.
+        then the missing outcome is logged and the document lists no round as failed. The fixed
+        effects, the parity dates and the document are each staged only when
+        `publication.published_outputs` holds them, the CSV with the document. The website
+        build reads the documents and the parity dates from the public release.
         A person is told of each file that cannot be read, which is skipped, of each round left
         out because its Always 0.5 file is missing or cannot be read, of each round left out
         because too few forecasts estimate the difficulty of some of its dataset questions, and of
@@ -680,10 +683,26 @@ class ForecastingBenchmark(Benchmark):
             )
         outputs, rounds = compute_leaderboard(run, spec)
         failed_rounds = [] if resolved is None else resolved.failed_keys
-        self.write_leaderboards(deps, replace(outputs, failed_rounds=failed_rounds))
-        document = outputs.leaderboards[spec.name]
-        storage = deps.benchmark_storage
-        storage.write_leaderboard_csv(self.name, spec.name, leaderboard_csv(document))
+        published = self.publication.published_outputs
+        publishes_leaderboards = Output.LEADERBOARDS in published
+        self.write_leaderboards(
+            deps,
+            replace(
+                outputs,
+                leaderboards=outputs.leaderboards if publishes_leaderboards else {},
+                question_fixed_effects=(
+                    outputs.question_fixed_effects
+                    if Output.QUESTION_FIXED_EFFECTS in published
+                    else None
+                ),
+                parity_dates=outputs.parity_dates if Output.PARITY_DATES in published else None,
+                failed_rounds=failed_rounds,
+            ),
+        )
+        if publishes_leaderboards:
+            document = outputs.leaderboards[spec.name]
+            storage = deps.benchmark_storage
+            storage.write_leaderboard_csv(self.name, spec.name, leaderboard_csv(document))
         log_leaderboard_made(spec.name, rounds)
 
     @property

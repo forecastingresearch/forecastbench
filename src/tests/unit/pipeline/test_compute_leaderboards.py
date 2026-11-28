@@ -21,7 +21,7 @@ from adapters.llm_identities import LlmIdentities
 from benchmarks.binary import binary
 from core.protocols import Deps
 from core.stage import Task
-from core.types import SourceType, StepOutcome, TaskOutcome, TaskStatus
+from core.types import Output, SourceType, StepOutcome, TaskOutcome, TaskStatus
 from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
 from tests._leaderboard_run import (
     DATASET_SOURCES,
@@ -155,6 +155,44 @@ def test_the_step_stages_the_files_the_job_writes_byte_for_byte_in_order(
     BENCHMARK.compute_leaderboards(task(key), deps)
 
     assert staged(deps) == list(files.items())
+    assert isinstance(deps.notifier, FakeNotifier)
+    assert deps.notifier.warnings == [SKIPPED, LEFT_OUT]
+
+
+# Where the step stages each output a benchmark may leave out of its release.
+STAGED_UNDER = {
+    Output.LEADERBOARDS: "leaderboards/",
+    Output.QUESTION_FIXED_EFFECTS: "question-fixed-effects/",
+    Output.PARITY_DATES: "simulated_llm_parity/",
+}
+
+
+@pytest.mark.parametrize("withheld", list(STAGED_UNDER), ids=lambda output: output.name)
+@pytest.mark.parametrize(
+    "key, files",
+    [("tournament", TOURNAMENT_FILES), ("preliminary", PRELIMINARY_FILES)],
+)
+def test_an_output_the_benchmark_does_not_publish_is_not_staged_and_the_rest_are_as_before(
+    withheld: Output, key: str, files: dict[str, str]
+) -> None:
+    publication = BENCHMARK.publication
+    benchmark = dataclasses.replace(
+        BENCHMARK,
+        publication=dataclasses.replace(
+            publication, published_outputs=publication.published_outputs - {withheld}
+        ),
+    )
+    deps = fake_deps()
+
+    benchmark.compute_leaderboards(
+        Task(night=NIGHT, stage="binary.compute_leaderboards", unit=benchmark, key=key), deps
+    )
+
+    assert staged(deps) == [
+        (path, digest)
+        for path, digest in files.items()
+        if not path.startswith(STAGED_UNDER[withheld])
+    ]
     assert isinstance(deps.notifier, FakeNotifier)
     assert deps.notifier.warnings == [SKIPPED, LEFT_OUT]
 
