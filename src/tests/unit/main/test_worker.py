@@ -377,7 +377,15 @@ def posts(monkeypatch):
 
 
 def set_environment(monkeypatch, environ: dict[str, str]) -> None:
-    for name in ["NIGHT", "STAGE", "UNITS", "KEYS", "CLOUD_RUN_TASK_INDEX", "CLOUD_RUN_EXECUTION"]:
+    for name in [
+        "NIGHT",
+        "STAGE",
+        "UNITS",
+        "KEYS",
+        "CLOUD_RUN_TASK_INDEX",
+        "CLOUD_RUN_EXECUTION",
+        worker.ORCHESTRATOR_POSTS_FAILURES,
+    ]:
         monkeypatch.delenv(name, raising=False)
     for name, value in environ.items():
         monkeypatch.setenv(name, value)
@@ -478,3 +486,54 @@ def test_a_task_that_exits_with_success_posts_nothing(monkeypatch, posts, code):
         worker.main()
 
     assert posts == []
+
+
+ROUND = {
+    **PUBLISH,
+    "STAGE": "binary.resolve_forecasts",
+    "KEYS": "2026-09-27",
+    "CLOUD_RUN_EXECUTION": "binary--resolve-forecasts-x1",
+}
+ROUND_FAILED = (
+    "Task failed: `binary.resolve_forecasts` for binary, key 2026-09-27, on the night of "
+    "2026-10-25 (execution binary--resolve-forecasts-x1, task 0)."
+)
+
+
+@pytest.mark.parametrize(
+    "stop, error",
+    [
+        (RuntimeError("the round could not be read"), "RuntimeError: the round could not be read"),
+        (SystemExit(1), "SystemExit: 1"),
+    ],
+    ids=["exception", "exit"],
+)
+def test_a_task_whose_failure_the_orchestrator_posts_logs_it_posts_nothing_and_still_fails(
+    monkeypatch, posts, caplog, stop, error
+):
+    set_environment(monkeypatch, {**ROUND, worker.ORCHESTRATOR_POSTS_FAILURES: "1"})
+
+    def fails(task):
+        raise stop
+
+    monkeypatch.setattr(worker, "load_hash_mappings", fails)
+
+    with pytest.raises(type(stop)):
+        worker.main()
+
+    assert posts == []
+    assert f"{ROUND_FAILED}\n{error}" in caplog.messages
+
+
+def test_a_task_of_a_split_step_run_by_hand_posts_its_failure(monkeypatch, posts):
+    set_environment(monkeypatch, ROUND)
+
+    def fails(task):
+        raise RuntimeError("the round could not be read")
+
+    monkeypatch.setattr(worker, "load_hash_mappings", fails)
+
+    with pytest.raises(RuntimeError):
+        worker.main()
+
+    assert posts == [f"{ROUND_FAILED}\nRuntimeError: the round could not be read"]

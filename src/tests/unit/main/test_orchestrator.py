@@ -6,14 +6,15 @@ phase 1 global stages and the closing stages, on the registered sources.
 """
 
 import dataclasses
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
 
+from adapters import slack
 from benchmarks.binary import binary
 from core.protocols import Deps
-from core.stage import EVERY_BENCHMARK, Stage, Task
+from core.stage import EVERY_BENCHMARK, Pipeline, Stage, Task
 from core.types import OnFailure, StepOutcome, TaskOutcome, TaskStatus
 from main import orchestrator, worker
 from main.deploy import job_name
@@ -50,10 +51,10 @@ def buckets(monkeypatch):
     monkeypatch.setenv("PROCESSED_FORECAST_SETS_BUCKET", "processed-forecast-sets")
 
 
-def fake_deps() -> Deps:
-    """Return `Deps` on the fakes: a storage with three rounds of forecast files."""
+def fake_deps(rounds: list[str] = ROUNDS) -> Deps:
+    """Return `Deps` on the fakes: a storage with forecast files in each round, three by default."""
     storage = FakeBenchmarkStorage()
-    for round_name in ROUNDS:
+    for round_name in rounds:
         storage.forecast_files[f"{round_name}/{round_name}.ForecastBench.always-0.5.json"] = {}
     return Deps(
         storage,
@@ -65,7 +66,7 @@ def fake_deps() -> Deps:
     )
 
 
-def graph(**once_changes: LegacyStage[None]):
+def graph(closing: Pipeline[None] = CLOSING_STAGES, **once_changes: LegacyStage[None]):
     """Return the night's graph, the summary standing in for the question bank's."""
     once = {
         **LEGACY_ONCE_STAGES,
@@ -74,7 +75,7 @@ def graph(**once_changes: LegacyStage[None]):
         ),
         **once_changes,
     }
-    return build_graph(BENCHMARKS, CLOSING_STAGES, LEGACY_SOURCE_STAGES, once, SOURCES)
+    return build_graph(BENCHMARKS, closing, LEGACY_SOURCE_STAGES, once, SOURCES)
 
 
 @dataclasses.dataclass
@@ -102,9 +103,10 @@ def run(
     launcher: FakeLauncher | None = None,
     sleep=None,
     steps=None,
+    deps: Deps | None = None,
 ) -> Night:
     launcher = launcher or FakeLauncher()
-    deps = fake_deps()
+    deps = deps or fake_deps()
 
     def no_wait(seconds):
         launcher.release()
@@ -371,7 +373,8 @@ def test_a_launch_of_today_s_job_carries_its_timeout_and_environment_and_one_of_
     for launch in night.launcher.launches:
         if launch.job.startswith("binary--") or launch.job == "push-datasets":
             assert launch.timeout is None
-            assert set(launch.env) == {"NIGHT", "STAGE", "UNITS", "KEYS"}
+            names = {"NIGHT", "STAGE", "UNITS", "KEYS"}
+            assert names <= set(launch.env) <= names | {worker.ORCHESTRATOR_POSTS_FAILURES}
 
 
 def test_a_launch_that_cannot_start_counts_as_a_failed_task_and_the_night_goes_on():
@@ -384,7 +387,10 @@ def test_a_launch_that_cannot_start_counts_as_a_failed_task_and_the_night_goes_o
     assert [task.status for task in outcome.tasks] == [TaskStatus.FAILED] * 3
     assert "binary.compute_leaderboards skipped: a step it needs failed" in night.posts
     assert {"push-datasets", "func-website"} <= set(night.jobs)
-    assert any(post.startswith("binary.resolve_forecasts failed") for post in night.posts)
+    assert (
+        f"binary.resolve_forecasts failed on {ORDINARY}: 3 of 3 tasks ({', '.join(ROUNDS)}). "
+        "Log: none"
+    ) in night.posts
 
 
 def test_a_step_with_failed_tasks_is_posted_once_naming_them_and_one_log():
@@ -396,8 +402,95 @@ def test_a_step_with_failed_tasks_is_posted_once_naming_them_and_one_log():
     handle = f"binary--resolve-forecasts#{night.jobs.index('binary--resolve-forecasts')}"
     assert [post for post in night.posts if "resolve_forecasts" in post] == [
         f"binary.resolve_forecasts failed on {ORDINARY}: 2 of 3 tasks ({ROUNDS[0]}, "
-        f"{ROUNDS[2]}). Log: https://logs/{handle}/0"
+        f"{ROUNDS[2]}). Log of {ROUNDS[0]}: https://logs/{handle}/0"
     ]
+
+
+def test_the_post_of_a_failed_step_names_every_failed_task():
+    rounds = [(date(2026, 3, 1) + timedelta(days=14 * n)).isoformat() for n in range(12)]
+    launcher = FakeLauncher()
+    launcher.failing["binary--resolve-forecasts"] = set(range(1, len(rounds)))
+
+    night = run(ORDINARY, launcher, deps=fake_deps(rounds))
+
+    handle = f"binary--resolve-forecasts#{night.jobs.index('binary--resolve-forecasts')}"
+    assert [post for post in night.posts if "resolve_forecasts" in post] == [
+        f"binary.resolve_forecasts failed on {ORDINARY}: {len(rounds) - 1} of {len(rounds)} "
+        f"tasks ({', '.join(rounds[1:])}). Log of {rounds[1]}: https://logs/{handle}/1"
+    ]
+
+
+def test_the_tasks_of_a_closing_stage_with_a_split_leave_the_post_to_the_orchestrator():
+    parts = Stage(lambda task, deps: None, needs=[EVERY_BENCHMARK], split=lambda unit, deps: ["a"])
+    steps = graph(closing={**CLOSING_STAGES, "push_parts": parts})
+
+    launches = {
+        launch.env["STAGE"]: launch.env
+        for launch in run(ORDINARY, steps=steps).launcher.launches
+        if "STAGE" in launch.env
+    }
+
+    assert launches["push_parts"].get(worker.ORCHESTRATOR_POSTS_FAILURES) == "1"
+    assert worker.ORCHESTRATOR_POSTS_FAILURES not in launches["push_datasets"]
+
+
+def test_the_post_of_a_failed_step_links_the_log_of_the_first_failed_task_that_has_one():
+    class FirstLogMissing(FakeLauncher):
+        def results(self, execution):
+            results = super().results(execution)
+            if results is None or not execution.startswith("binary--resolve-forecasts"):
+                return results
+            return [dataclasses.replace(results[0], log_uri=""), *results[1:]]
+
+    launcher = FirstLogMissing()
+    launcher.failing["binary--resolve-forecasts"] = {0, 1}
+
+    night = run(ORDINARY, launcher)
+
+    handle = f"binary--resolve-forecasts#{night.jobs.index('binary--resolve-forecasts')}"
+    assert [post for post in night.posts if "resolve_forecasts" in post] == [
+        f"binary.resolve_forecasts failed on {ORDINARY}: 2 of 3 tasks ({ROUNDS[0]}, "
+        f"{ROUNDS[1]}). Log of {ROUNDS[1]}: https://logs/{handle}/1"
+    ]
+
+
+def test_a_failed_task_posts_itself_unless_the_orchestrator_awaits_its_split_step(monkeypatch):
+    """The orchestrator posts once for an awaited split step; every other task is posted by itself.
+
+    A step without a split is posted by its task, and a detached step is not awaited, so nothing
+    but its task reports it.
+    """
+    posted: list[str] = []
+    monkeypatch.setattr(slack, "send_message", lambda message="": posted.append(message))
+
+    def fails(task):
+        raise RuntimeError("the step failed")
+
+    monkeypatch.setattr(worker, "load_hash_mappings", fails)
+    image = [
+        launch
+        for launch in run(PUBLICATION).launcher.launches
+        if launch.job.startswith("binary--") or launch.job == "push-datasets"
+    ]
+
+    posts_itself = {}
+    for launch in image:
+        for name, value in {**launch.env, "CLOUD_RUN_TASK_INDEX": "0"}.items():
+            monkeypatch.setenv(name, value)
+        before = len(posted)
+        with pytest.raises(RuntimeError):
+            worker.main()
+        posts_itself[launch.env["STAGE"]] = len(posted) - before
+        monkeypatch.delenv(worker.ORCHESTRATOR_POSTS_FAILURES, raising=False)
+
+    assert posts_itself == {
+        "binary.publish_question_set": 1,
+        "binary.run_llm_forecasts": 1,
+        "binary.run_baseline_forecasts": 1,
+        "binary.resolve_forecasts": 0,
+        "binary.compute_leaderboards": 0,
+        "push_datasets": 1,
+    }
 
 
 def test_a_night_posts_the_summary_and_on_a_curation_day_the_set_it_created_then_success():

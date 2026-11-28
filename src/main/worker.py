@@ -6,8 +6,11 @@ task of the execution, comma separated: the benchmark's name, or an empty entry 
 stage; the task's key, or an empty entry for none. `CLOUD_RUN_TASK_INDEX`, which Cloud Run sets,
 picks the task's entries.
 
-A task that fails posts its failure to Slack itself, and then fails: the orchestrator may have
-exited, as it does before the forecast steps end.
+A task that fails posts its failure to Slack itself, and then fails: nobody else may report it. The
+orchestrator does not await a detached step, such as the forecast steps, and a task run by hand
+has no orchestrator. When `ORCHESTRATOR_POSTS_FAILURES` is `1`, as the orchestrator sets it for a
+split step it awaits, the task logs its failure instead: the orchestrator's one post for the step
+names every failed task.
 """
 
 import logging
@@ -31,6 +34,9 @@ from pipeline.splits import models
 from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
 
 logger = logging.getLogger(__name__)
+
+# Set to `1` by the orchestrator when it posts the failed tasks of the step itself.
+ORCHESTRATOR_POSTS_FAILURES = "ORCHESTRATOR_POSTS_FAILURES"
 
 # Where a step split by model runs keeps its forecast files and its transcript before their upload.
 LLM_LOCAL_DIR = "/tmp/forecasts/llm_forecaster"
@@ -209,7 +215,8 @@ def post_failure(environ: Mapping[str, str], task: Task | None, error: BaseExcep
     """Tell a person that a task failed: its step, unit, key and night, and the error.
 
     The Cloud Run execution and the task index name where its log is. When the environment names
-    no task, the step and the night are as the environment gives them. A post that fails is
+    no task, the step and the night are as the environment gives them. When the orchestrator
+    posts the step's failed tasks, the failure is logged and not posted. A post that fails is
     logged and not raised.
 
     Args:
@@ -226,6 +233,9 @@ def post_failure(environ: Mapping[str, str], task: Task | None, error: BaseExcep
         f"Task failed: {what} (execution {environ.get('CLOUD_RUN_EXECUTION')}, task "
         f"{environ.get('CLOUD_RUN_TASK_INDEX')}).\n{type(error).__name__}: {error}"
     )
+    if environ.get(ORCHESTRATOR_POSTS_FAILURES) == "1":
+        logger.error(message)
+        return
     try:
         SlackNotifier().warn(message)
     except Exception:
@@ -233,12 +243,12 @@ def post_failure(environ: Mapping[str, str], task: Task | None, error: BaseExcep
 
 
 def main() -> None:
-    """Run the task the environment names; when it fails, post the failure and fail.
+    """Run the task the environment names; when it fails, report the failure and fail.
 
     Raises:
       ValueError: The environment does not name a task of a step, as `read_task` says.
       Exception: Whatever stopped the step.
-      SystemExit: The step exited; with a code other than 0 or None, it is posted as a failure.
+      SystemExit: The step exited; with a code other than 0 or None, it is reported as a failure.
     """
     configure_logging()
     task = None

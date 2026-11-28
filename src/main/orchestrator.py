@@ -7,7 +7,10 @@ task per unit and key. A step whose needs have ended starts at once, whatever el
 running. A benchmark step that fails, every one of its tasks, with `BLOCK` skips the steps of its
 benchmark that need it; nothing else blocks. A `CONTINUE` step that nothing of its pipeline needs
 is detached: it is started and not awaited. When an awaited step ends, or a step's tasks cannot be
-listed, its `StepOutcome` is stored; a skipped step and a started detached step store none.
+listed, its `StepOutcome` is stored; a skipped step and a started detached step store none. An
+awaited step that failed is posted once by the orchestrator, naming every failed task. The tasks of
+an awaited split step leave the post to it; every other task posts its own failure, a detached
+step's being the only post of it.
 
 `python -m main.orchestrator` runs the night `NIGHT` names, or the clock's UTC date, and fails when
 a task it awaited failed, a step was skipped, or a detached step could not be started.
@@ -31,7 +34,7 @@ from main.deploy import job_name
 from main.launcher import CloudRunLauncher, Launch, Launcher, TaskResult
 from main.legacy_stages import LEGACY_ONCE_STAGES, LEGACY_SOURCE_STAGES, LegacyStage
 from main.registries import BENCHMARKS, SOURCES
-from main.worker import deps_without_model_runs
+from main.worker import ORCHESTRATOR_POSTS_FAILURES, deps_without_model_runs
 from pipeline.global_stages import CLOSING_STAGES
 
 logger = logging.getLogger(__name__)
@@ -45,9 +48,6 @@ MAX_FAILED_READS = 62
 # What a step of this name posts when it ran at least one task and every one succeeded.
 POSTED_ON_SUCCESS = {"create_question_set": "Question set successfully created 😊"}
 NIGHT_SUCCEEDED = "Nightly update succeeded 😊"
-
-# How many of a step's failed tasks its post names.
-FAILED_TASKS_NAMED = 10
 
 
 class ConfigError(ValueError):
@@ -113,11 +113,12 @@ def _unit_name(unit: Unit) -> str | None:
 
 
 def image_plan[U: Unit](
-    name: str, stage: Stage[U], unit: U, night: date, deps: Deps
+    name: str, stage: Stage[U], unit: U, night: date, deps: Deps, posts_failures: bool = False
 ) -> list[Planned]:
     """Return the one execution of the step's job definition that runs its tasks, if it has any.
 
     Each task's unit and key are its entries of `UNITS` and `KEYS`, as `main.worker` reads them.
+    With `posts_failures`, the orchestrator posts the step's failed tasks, and its tasks do not.
     """
     tasks = tasks_of(name, stage, unit, night, deps)
     if not tasks:
@@ -128,6 +129,8 @@ def image_plan[U: Unit](
         "UNITS": ",".join(_unit_name(task.unit) or "" for task in tasks),
         "KEYS": ",".join(task.key or "" for task in tasks),
     }
+    if posts_failures:
+        env[ORCHESTRATOR_POSTS_FAILURES] = "1"
     return [Planned(Launch(job_name(name), len(tasks), env, None), tasks)]
 
 
@@ -174,13 +177,21 @@ def benchmark_steps[B: Benchmark](
                 f"{name} needs {unknown}, which are no step of its pipeline or graph."
             )
         own = [f"{registered}.{need}" for need in stage.needs if need in pipeline]
+        detached = stage.on_failure is OnFailure.CONTINUE and step not in needed
         steps[name] = GraphStep(
             needs=own + [need for need in stage.needs if need not in pipeline],
             own_needs=own,
             benchmark=registered,
             on_failure=stage.on_failure,
-            detached=stage.on_failure is OnFailure.CONTINUE and step not in needed,
-            plan=partial(image_plan, name, stage, benchmark),
+            detached=detached,
+            # The one post for an awaited split step replaces a post from each of its tasks.
+            plan=partial(
+                image_plan,
+                name,
+                stage,
+                benchmark,
+                posts_failures=stage.split is not None and not detached,
+            ),
         )
     return steps
 
@@ -246,7 +257,13 @@ def build_graph(
             benchmark=None,
             on_failure=None,
             detached=False,
-            plan=partial(image_plan, name, closing_stage, None),
+            plan=partial(
+                image_plan,
+                name,
+                closing_stage,
+                None,
+                posts_failures=closing_stage.split is not None,
+            ),
         )
     for name, step in steps.items():
         unknown = [need for need in step.needs if need not in steps]
@@ -331,13 +348,10 @@ def run_night(
         logger.info(f"{name} ended: {len(tasks) - len(failed)} of {len(tasks)} tasks succeeded.")
         if failed:
             clean = False
-            named = ", ".join(_label(task) for task in failed[:FAILED_TASKS_NAMED])
-            more = ", ..." if len(failed) > FAILED_TASKS_NAMED else ""
-            log = next((task.log_uri for task in failed if task.log_uri), "none")
-            post(
-                f"{name} failed on {night}: {len(failed)} of {len(tasks)} tasks "
-                f"({named}{more}). Log: {log}"
-            )
+            named = ", ".join(_label(task) for task in failed)
+            logged = next((task for task in failed if task.log_uri), None)
+            log = "Log: none" if logged is None else f"Log of {_label(logged)}: {logged.log_uri}"
+            post(f"{name} failed on {night}: {len(failed)} of {len(tasks)} tasks ({named}). {log}")
         if step.benchmark is not None and step.on_failure is OnFailure.BLOCK:
             if tasks and not outcome.succeeded:
                 blocked.add(name)
