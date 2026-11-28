@@ -1091,63 +1091,6 @@ def test_storage_with_nothing_staged_returns_each_kind_without_a_file(release):
 
 
 @pytest.fixture(params=["fake", "gcs"])
-def benchmark_metadata(request):
-    """Return a `BenchmarkStorage` that keeps a benchmark's own metadata."""
-    if request.param == "fake":
-        return FakeBenchmarkStorage()
-    request.getfixturevalue("local_bucket")
-    return GcsStorage(local_dir=request.getfixturevalue("tmp_path"))
-
-
-def metadata_table(**tagged: bool) -> pd.DataFrame:
-    """Return a benchmark metadata table, one row per id with its `low_probability` tag."""
-    return pd.DataFrame(
-        {
-            "source": ["metaculus"] * len(tagged),
-            "id": list(tagged),
-            "low_probability": list(tagged.values()),
-        }
-    )
-
-
-def test_storage_returns_an_empty_benchmark_metadata_table_when_none_was_written(
-    benchmark_metadata,
-):
-    assert benchmark_metadata.read_benchmark_metadata("binary").empty
-
-
-def test_storage_returns_the_benchmark_metadata_it_wrote_and_keeps_the_last(benchmark_metadata):
-    first = metadata_table(**{"0012": True, "Südmo ✓": False})
-    benchmark_metadata.write_benchmark_metadata("binary", first)
-
-    pd.testing.assert_frame_equal(benchmark_metadata.read_benchmark_metadata("binary"), first)
-
-    last = metadata_table(**{"0034": False})
-    benchmark_metadata.write_benchmark_metadata("binary", last)
-
-    pd.testing.assert_frame_equal(benchmark_metadata.read_benchmark_metadata("binary"), last)
-
-
-def test_storage_returns_an_empty_benchmark_metadata_table_written_with_no_columns(
-    benchmark_metadata,
-):
-    benchmark_metadata.write_benchmark_metadata("binary", metadata_table())
-
-    pd.testing.assert_frame_equal(
-        benchmark_metadata.read_benchmark_metadata("binary"), pd.DataFrame()
-    )
-
-
-def test_the_bank_holds_binary_s_metadata_at_the_root_of_the_question_bank(local_bucket, tmp_path):
-    GcsStorage(local_dir=tmp_path).write_benchmark_metadata("binary", metadata_table(**{"7": True}))
-
-    stored = local_bucket.question_bank_dir() / "benchmark_metadata.jsonl"
-    assert [json.loads(line) for line in stored.read_text().splitlines()] == [
-        {"source": "metaculus", "id": "7", "low_probability": True}
-    ]
-
-
-@pytest.fixture(params=["fake", "gcs"])
 def current_through(request):
     """Return a `BenchmarkStorage` and a function that makes a source current through a night.
 

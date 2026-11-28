@@ -73,8 +73,6 @@ class FakeBenchmarkStorage:
         self.current_through: dict[str, date] = {}
         # The outcome of each step, by night and graph name.
         self.step_outcomes: dict[tuple[date, str], StepOutcome] = {}
-        # Each benchmark's own metadata table, by benchmark name.
-        self.benchmark_metadata: dict[str, pd.DataFrame] = {}
 
     # A missing file fails with the `ValueError` the adapter's JSON reader raises.
     def read_shared_metadata(self) -> DataFrame[MetadataFrame]:
@@ -93,14 +91,6 @@ class FakeBenchmarkStorage:
         return {
             name: self.current_through[name] for name in sources if name in self.current_through
         }
-
-    # An empty table comes back with no columns, as the adapter's file of no lines does.
-    def read_benchmark_metadata(self, name: str) -> pd.DataFrame:
-        table = self.benchmark_metadata.get(name, pd.DataFrame())
-        return pd.DataFrame() if table.empty else table.copy()
-
-    def write_benchmark_metadata(self, name: str, table: pd.DataFrame) -> None:
-        self.benchmark_metadata[name] = table.copy()
 
     def write_question_set(self, question_set: QuestionSet) -> None:
         for audience in Audience:

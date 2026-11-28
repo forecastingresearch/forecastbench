@@ -10,7 +10,6 @@ from .plugins import (
     DifficultyAdjustment,
     DummyForecaster,
     ForecastSetFilter,
-    MetadataBuilder,
     QuestionFilter,
     Sampler,
     ScoringRule,
@@ -128,8 +127,6 @@ class QuestionSamplingConfig:
     sampler: Sampler  # draws the question sets from the candidates
     # Applied to the candidates in order before sampling.
     filters: list[QuestionFilter] = field(default_factory=list)
-    # Computes the benchmark's own metadata, which the filters and the sampler read; None for none.
-    metadata_builder: MetadataBuilder | None = None
 
 
 @dataclass(frozen=True)

@@ -75,10 +75,8 @@ class TestQuestionSamplingConfig:
             sampling_config().freeze_window_days = 7
 
 
-def test_a_sampling_config_filters_nothing_and_builds_no_metadata_unless_it_names_them():
-    cfg = sampling_config()
-
-    assert (cfg.filters, cfg.metadata_builder) == ([], None)
+def test_a_sampling_config_filters_nothing_unless_it_names_filters():
+    assert sampling_config().filters == []
 
 
 def test_the_dummy_forecasters_are_optional():

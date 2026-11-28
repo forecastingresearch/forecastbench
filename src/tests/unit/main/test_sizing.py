@@ -53,14 +53,6 @@ TODAY_S_JOBS = {
     "push_datasets": {"func-push-datasets-to-git": Resources("8Gi", "1h", cpus=2)},
 }
 
-# The steps no job of today runs, each at the size the design's sizing sketch gives it.
-NEW_STEPS = {"build_benchmark_metadata": Resources("2Gi", "30m")}
-
-
-@pytest.mark.parametrize("step", list(NEW_STEPS))
-def test_a_step_no_job_runs_today_runs_at_the_design_s_size(step):
-    assert size_of(f"binary.{step}") == NEW_STEPS[step]
-
 
 @pytest.mark.parametrize("step", list(TODAY_S_JOBS))
 def test_a_step_runs_at_the_size_of_its_job_today(step):
@@ -78,7 +70,7 @@ def test_every_step_of_the_graph_has_a_size_and_every_size_a_step():
     sized = {step: size_of(step) for step in steps}
 
     assert all(isinstance(resources, Resources) for resources in sized.values())
-    assert sorted(step.rpartition(".")[2] for step in steps) == sorted([*TODAY_S_JOBS, *NEW_STEPS])
+    assert sorted(step.rpartition(".")[2] for step in steps) == sorted(TODAY_S_JOBS)
 
 
 def test_a_step_without_a_size_has_none():

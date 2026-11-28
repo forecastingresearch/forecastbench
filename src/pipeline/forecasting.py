@@ -101,33 +101,14 @@ class ForecastingBenchmark(Benchmark):
             types[source].add(question_type)
         return dict(types)
 
-    def build_benchmark_metadata(self, task: Task, deps: Deps) -> None:
-        """Build the benchmark's own metadata with `question_sampling.metadata_builder`.
-
-        A no-op for a benchmark without a builder: nothing is read or written.
-
-        Args:
-          task (Task): The night's task of the benchmark
-          deps (Deps): The storage the metadata would be read from and written to
-
-        Raises:
-          NotImplementedError: The benchmark names a builder. The questions a builder is given,
-            every valid question joined with the shared metadata, are not read by the storage yet,
-            so no builder runs and nothing is written.
-        """
-        if self.question_sampling.metadata_builder is None:
-            return
-        raise NotImplementedError(
-            f"`{self.name}` names a metadata builder, and `build_benchmark_metadata` runs none yet."
-        )
-
     def create_question_set(self, task: Task, deps: Deps) -> None:
         """Draw the question set due `freeze_window_days` after `task.night`, and store it.
 
         The night is the freeze date: the set holds the bank's values as of its midnight. The
         candidates are the eligible questions of each source the shares name, which
-        `question_sampling.filters` narrow in order, each given the benchmark's own metadata, and
-        `question_sampling.sampler` draws both sets from what they keep, given that metadata too.
+        `question_sampling.filters` narrow in order, and `question_sampling.sampler` draws both
+        sets from what they keep. No step builds a benchmark's own metadata, so the filters and
+        the sampler are each given an empty table for it.
         The run settings' seed (`RANDOM_SEED`), for testing only, seeds one generator for every
         draw; with none, as in deployment, the draws come from numpy's global generator.
 
@@ -181,7 +162,7 @@ class ForecastingBenchmark(Benchmark):
         candidates = prepare_candidates(
             questions, dfmeta, deps.sources, cfg, freeze_datetime, forecast_datetime
         )
-        meta = deps.benchmark_storage.read_benchmark_metadata(self.name)
+        meta = pd.DataFrame()
         for question_filter in cfg.filters:
             candidates = question_filter(candidates, meta)
         for by_source in candidates.values():
@@ -713,12 +694,9 @@ class ForecastingBenchmark(Benchmark):
         side. The two forecast steps run on, and fail on their own, once the set is published.
         """
         return {
-            "build_benchmark_metadata": Stage(
-                self.build_benchmark_metadata, needs=["shared_metadata"]
-            ),
             "create_question_set": Stage(
                 self.create_question_set,
-                needs=["build_benchmark_metadata", "update_resolution_series"],
+                needs=["shared_metadata", "update_resolution_series"],
                 runs_when=is_curation_window,
             ),
             "publish_question_set": Stage(

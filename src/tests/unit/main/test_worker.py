@@ -173,7 +173,6 @@ def test_every_step_gets_the_run_settings_the_environment_names(
 @pytest.mark.parametrize(
     "stage,loaded",
     [
-        ("binary.build_benchmark_metadata", []),
         ("binary.create_question_set", list(binary.required_question_types())),
         ("binary.resolve_forecasts", list(SOURCES)),
         ("binary.publish_question_set", []),

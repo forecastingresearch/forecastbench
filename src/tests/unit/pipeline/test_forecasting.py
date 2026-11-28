@@ -166,7 +166,6 @@ def test_a_forecasting_benchmark_is_a_benchmark_the_orchestrator_can_read() -> N
     assert benchmark.name == "example"
     assert benchmark.models == ["model-run-01"]
     assert list(benchmark.pipeline) == [
-        "build_benchmark_metadata",
         "create_question_set",
         "publish_question_set",
         "run_llm_forecasts",
@@ -177,51 +176,6 @@ def test_a_forecasting_benchmark_is_a_benchmark_the_orchestrator_can_read() -> N
 
 
 NIGHT = date(2026, 10, 25)
-
-
-class UntouchableStorage(FakeBenchmarkStorage):
-    """A storage whose every read and write fails the test."""
-
-    def __getattribute__(self, name: str) -> Any:
-        raise AssertionError(f"The step reached the storage's `{name}`.")
-
-
-def no_metadata(questions: Candidates, deps: Deps) -> Table:
-    return pd.DataFrame()
-
-
-def build_metadata_tonight(benchmark: ForecastingBenchmark, storage: FakeBenchmarkStorage) -> None:
-    task = Task(night=NIGHT, stage="example.build_benchmark_metadata", unit=benchmark, key=None)
-    benchmark.build_benchmark_metadata(
-        task,
-        Deps(
-            storage,
-            FakeDatasetsRepository(),
-            FakeNotifier(),
-            FakeForecasterIdentities(),
-            {},
-            run_settings=make_run_settings(),
-        ),
-    )
-
-
-def test_build_benchmark_metadata_does_nothing_for_a_benchmark_without_a_builder() -> None:
-    build_metadata_tonight(forecasting_benchmark({("kalshi", BINARY): 1.0}), UntouchableStorage())
-
-
-def test_build_benchmark_metadata_fails_for_a_benchmark_with_a_builder_and_writes_nothing() -> None:
-    """No builder runs until the storage reads the questions it would be given."""
-    benchmark = forecasting_benchmark({("kalshi", BINARY): 1.0})
-    benchmark = replace(
-        benchmark,
-        question_sampling=replace(benchmark.question_sampling, metadata_builder=no_metadata),
-    )
-    storage = FakeBenchmarkStorage()
-
-    with pytest.raises(NotImplementedError, match="`example` names a metadata builder"):
-        build_metadata_tonight(benchmark, storage)
-
-    assert storage.benchmark_metadata == {}
 
 
 def question_set_files(due: date, ids: list[str]) -> dict[str, bytes]:
@@ -573,10 +527,8 @@ class RecordingFilter:
 
 
 def test_create_question_set_filters_the_candidates_in_order_before_the_sampler_draws() -> None:
-    """Each filter is given the one before's candidates; each, and the sampler, the metadata."""
+    """Each filter is given the one before's candidates; each, and the sampler, an empty table."""
     storage = bank_of_two_sources()
-    meta = pd.DataFrame({"source": ["kalshi"], "id": ["open"], "low_probability": [True]})
-    storage.write_benchmark_metadata("example", meta)
     calls: list[tuple[str, Candidates, Table]] = []
     drop_fred, drop_kalshi = RecordingFilter("fred", calls), RecordingFilter("kalshi", calls)
 
@@ -593,16 +545,7 @@ def test_create_question_set_filters_the_candidates_in_order_before_the_sampler_
         for source, dfq in by_source.items():
             pd.testing.assert_frame_equal(call["candidates"][source_type][source], dfq)
     for given in [filter_meta for _drops, _candidates, filter_meta in calls] + [call["meta"]]:
-        pd.testing.assert_frame_equal(given, meta)
-
-
-def test_create_question_set_gives_the_sampler_an_empty_table_for_a_benchmark_without_metadata() -> (
-    None
-):
-    _benchmark, sampler = create_tonight(bank_of_two_sources())
-
-    (call,) = sampler.calls
-    assert call["meta"].empty
+        assert given.empty
 
 
 def test_create_question_set_leaves_out_a_source_whose_bank_is_empty() -> None:

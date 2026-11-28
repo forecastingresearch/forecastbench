@@ -9,7 +9,6 @@ from numpy.random import RandomState
 from numpy.typing import NDArray
 from pandera.typing import DataFrame
 
-from .protocols import Deps
 from .types import (
     Audience,
     Candidates,
@@ -30,8 +29,6 @@ type Sampler = Callable[
 ]
 # The candidates it keeps, given the candidates and the benchmark's own metadata.
 type QuestionFilter = Callable[[Candidates, Table], Candidates]
-# Builds the benchmark's own metadata of the questions it is given, ones it has not seen before.
-type MetadataBuilder = Callable[[Candidates, Deps], Table]
 type Cadence = Callable[[date], bool]
 # The resolved forecasts, one row per forecast, with the rule's score of each in a column of its own.
 type ScoringRule = Callable[[Table], Table]

@@ -151,7 +151,6 @@ COMPRESSION = "nightly-bucket-compression"
                 updates(UPDATED),
                 {"binary--resolve-forecasts", "func-metadata-tag-questions"},
                 {"binary--compute-leaderboards", "func-metadata-validate-questions"},
-                {COMPRESSION, "binary--build-benchmark-metadata"},
                 {COMPRESSION, "push-datasets"},
                 {"func-website"},
             ],
@@ -163,7 +162,6 @@ COMPRESSION = "nightly-bucket-compression"
                 updates([*UPDATED, "acled"]),
                 {"binary--resolve-forecasts", "func-metadata-tag-questions"},
                 {"binary--compute-leaderboards", "func-metadata-validate-questions"},
-                {COMPRESSION, "binary--build-benchmark-metadata"},
                 {COMPRESSION, "push-datasets"},
                 {"func-website"},
             ],
@@ -175,8 +173,7 @@ COMPRESSION = "nightly-bucket-compression"
                 updates(UPDATED),
                 {"binary--resolve-forecasts", "func-metadata-tag-questions"},
                 {"binary--compute-leaderboards", "func-metadata-validate-questions"},
-                {COMPRESSION, "binary--build-benchmark-metadata"},
-                {"binary--create-question-set"},
+                {COMPRESSION, "binary--create-question-set"},
                 {COMPRESSION, "push-datasets"},
                 {"func-website"},
             ],
@@ -188,7 +185,6 @@ COMPRESSION = "nightly-bucket-compression"
                 updates(UPDATED) | {"binary--run-llm-forecasts", "binary--run-baseline-forecasts"},
                 {"binary--resolve-forecasts", "func-metadata-tag-questions"},
                 {"binary--compute-leaderboards", "func-metadata-validate-questions"},
-                {COMPRESSION, "binary--build-benchmark-metadata"},
                 {COMPRESSION, "push-datasets"},
                 {"func-website"},
             ],
@@ -209,24 +205,6 @@ def test_a_step_that_does_not_run_tonight_starts_no_task_and_counts_as_ended():
         ORDINARY, "binary.create_question_set", []
     )
     assert night.clean
-
-
-def test_a_failed_benchmark_metadata_step_skips_the_question_set_and_nothing_else():
-    launcher = FakeLauncher()
-    launcher.failing["binary--build-benchmark-metadata"] = {0}
-
-    night = run(CURATION, launcher)
-
-    assert "binary--create-question-set" not in night.jobs
-    assert "binary.create_question_set skipped: a step it needs failed" in night.posts
-    assert CREATED not in night.posts
-    assert {
-        "binary--resolve-forecasts",
-        "binary--compute-leaderboards",
-        "push-datasets",
-        "func-website",
-    } <= set(night.jobs)
-    assert not night.clean
 
 
 def test_a_failed_publish_skips_both_forecast_steps_and_nothing_else():
@@ -473,7 +451,6 @@ def test_every_benchmark_stands_for_the_steps_the_night_awaits_not_the_forecast_
     steps = graph()
 
     assert set(steps["push_datasets"].needs) == {
-        "binary.build_benchmark_metadata",
         "binary.create_question_set",
         "binary.publish_question_set",
         "binary.resolve_forecasts",
@@ -537,8 +514,7 @@ def test_a_block_stays_inside_its_benchmark():
     steps = graph()
 
     assert steps["binary.compute_leaderboards"].own_needs == ["binary.resolve_forecasts"]
-    assert steps["binary.create_question_set"].own_needs == ["binary.build_benchmark_metadata"]
-    assert steps["binary.build_benchmark_metadata"].own_needs == []
+    assert steps["binary.create_question_set"].own_needs == []
     assert steps["push_datasets"].own_needs == []
     assert steps["binary.publish_question_set"].on_failure is OnFailure.BLOCK
 

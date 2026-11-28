@@ -43,7 +43,6 @@ COMMIT = "0123456789abcdef0123456789abcdef01234567"
 CONFIG = DeployConfig.from_env(ENVIRONMENT, tag=COMMIT[:12])
 
 STEPS = [
-    "binary.build_benchmark_metadata",
     "binary.create_question_set",
     "binary.publish_question_set",
     "binary.run_llm_forecasts",
@@ -67,7 +66,7 @@ def test_a_job_is_named_after_its_step_s_graph_name(graph_name, name):
     assert job_name(graph_name) == name
 
 
-def test_the_definitions_are_binary_s_seven_steps_the_push_and_the_orchestrator_in_order():
+def test_the_definitions_are_binary_s_six_steps_the_push_and_the_orchestrator_in_order():
     assert [definition.stage for definition in job_definitions(CONFIG)] == [*STEPS, None]
 
 
@@ -97,7 +96,7 @@ def test_two_steps_that_share_a_job_name_stop_the_definitions(monkeypatch):
         {"my_bench": binary, "my-bench": dataclasses.replace(binary, name="my-bench")},
     )
 
-    with pytest.raises(ValueError, match="Two steps have the job name 'my-bench--build"):
+    with pytest.raises(ValueError, match="Two steps have the job name 'my-bench--create"):
         list(job_definitions(CONFIG))
 
 
@@ -408,7 +407,7 @@ def parse(command: list[str]) -> dict:
 LAUNCH_TIMEOUTS = {"binary.create_question_set": "1h", "binary.publish_question_set": "1h"}
 
 
-@pytest.mark.parametrize("step", [step for step in STEPS if step in OLD_COMMANDS])
+@pytest.mark.parametrize("step", STEPS)
 def test_each_definition_deploys_as_its_job_did_but_for_what_is_written_out(step):
     definition = next(d for d in job_definitions(CONFIG) if d.stage == step)
     new = parse(deploy.deploy_command(CONFIG, definition))
@@ -441,33 +440,6 @@ def test_each_definition_deploys_as_its_job_did_but_for_what_is_written_out(step
     assert new_env == old_env
     if "NUM_CPUS" in old["env"]:
         assert new["env"]["NUM_CPUS"] == old["env"]["NUM_CPUS"]
-
-
-def test_the_benchmark_metadata_step_no_job_ran_deploys_at_its_size_mounting_nothing():
-    definition = next(
-        d for d in job_definitions(CONFIG) if d.stage == "binary.build_benchmark_metadata"
-    )
-    new = parse(deploy.deploy_command(CONFIG, definition))
-
-    assert new["name"] == "binary--build-benchmark-metadata"
-    assert new["flags"] == {
-        "--project": "project",
-        "--region": "region",
-        "--image": CONFIG.image,
-        "--tasks": "1",
-        "--task-timeout": "30m",
-        "--memory": "2Gi",
-        "--cpu": "1",
-        "--max-retries": "0",
-        "--service-account": "bank-account",
-    }
-    assert new["volumes"] == []
-    assert new["env"] == {
-        "CLOUD_PROJECT": "project",
-        "RUNNING_LOCALLY": "0",
-        "NUM_CPUS": "1",
-        "TEST_OR_PROD": "PROD",
-    }
 
 
 def at_commit(monkeypatch, changed: list[str] | None = None) -> None:
