@@ -4,7 +4,7 @@ import logging
 
 import pandas as pd
 
-from core.constants import BENCHMARK_NAME
+from core.constants import BENCHMARK_NAME, IMPUTED_FORECASTER
 
 logger = logging.getLogger(__name__)
 
@@ -19,10 +19,10 @@ def impute_missing_forecasts(
     """Fill in np.nan forecast values with context-appropriate forecasts.
 
     - Default imputation: 0.5
-    - Imputed Forecaster: market_value_on_due_date
+    - `IMPUTED_FORECASTER`: market_value_on_due_date
 
-    The second applies to market questions, those of `market_sources`, of FRI's own Imputed
-    Forecaster.
+    The second applies to market questions, those of `market_sources`, of FRI's own
+    `IMPUTED_FORECASTER`.
     """
     logger.info("Impute missing forecasts.")
     df["forecast"] = df["forecast"].astype(float)
@@ -37,6 +37,6 @@ def impute_missing_forecasts(
     df.loc[df["imputed"], "forecast"] = 0.5
     if organization == BENCHMARK_NAME and model_organization == BENCHMARK_NAME:
         market_imputed_mask = (df["source"].isin(market_sources)) & df["imputed"]
-        if model == "Imputed Forecaster":
+        if model == IMPUTED_FORECASTER:
             df.loc[market_imputed_mask, "forecast"] = df["market_value_on_due_date"]
     return df

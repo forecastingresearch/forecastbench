@@ -6,6 +6,12 @@ from datetime import datetime, timedelta
 # forecasters, such as the Imputed Forecaster.
 BENCHMARK_NAME = "ForecastBench"
 
+# The model of FRI's dummy forecaster that forecasts nothing, as its stored and published files
+# name it, so a new value parts it from every round already stored. Resolve imputes its missing
+# market forecasts from the market value on the forecast due date; `binary` names it as the
+# forecaster its difficulty adjustment takes the market question effects from.
+IMPUTED_FORECASTER = "Imputed Forecaster"
+
 # The forecasters FRI no longer runs, by organization, model organization and model. Their forecast
 # files and processed files stay in the buckets as last written: resolve leaves their forecast
 # files unresolved and the leaderboards leave their processed files out.

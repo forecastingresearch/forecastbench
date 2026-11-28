@@ -2,13 +2,18 @@
 
 import numpy as np
 import pandas as pd
+import pytest
 from utils.llm import model_runs as shared_model_runs
 from utils.llm.provider_registry import PROVIDERS
 
 from benchmarks.binary import binary
 from core import constants
-from core.constants import PUBLICATION_LEAD_DAYS
-from core.types import Audience, QuestionType, SourceType
+from core.constants import BENCHMARK_NAME, PUBLICATION_LEAD_DAYS
+from core.types import Audience, QuestionsWithoutEffectError, QuestionType, SourceType
+from pipeline._resolution._impute import impute_missing_forecasts
+from rules.scoring import brier
+from sources import MARKET_SOURCE_NAMES
+from tests.factories import make_leaderboard_entries
 
 SAMPLING = binary.question_sampling
 
@@ -134,6 +139,41 @@ def test_the_dummy_forecasters_are_the_five_the_leaderboard_and_resolve_know_in_
     assert forecasts["Always 0"] == 0.0
     assert forecasts["Random Uniform"].tolist() == np.random.RandomState(3).rand(2).tolist()
     assert forecasts["Imputed Forecaster"] is None
+
+
+def test_the_market_effects_come_from_the_dummy_resolve_imputes_from_the_market():
+    """Resolve and `binary` must agree on the name, or the market effects come from 0.5."""
+    missing = pd.DataFrame(
+        {
+            "id": ["q1"],
+            "source": ["metaculus"],
+            "forecast": [np.nan],
+            "market_value_on_due_date": [0.8],
+        }
+    )
+    from_market = [
+        name
+        for name in binary.forecasters.dummy_forecasters
+        if impute_missing_forecasts(
+            missing.copy(), BENCHMARK_NAME, BENCHMARK_NAME, name, MARKET_SOURCE_NAMES
+        )["forecast"].tolist()
+        == [0.8]
+    ]
+    assert len(from_market) == 1
+
+    adjust = binary.scoring.difficulty_adjustment
+    assert adjust is not None
+    entries = brier(make_leaderboard_entries(n_dataset=0, n_market=5))
+    one_forecaster = entries[entries["model"] == entries["model"].iloc[0]]
+
+    def market_effects(model: str) -> list[float]:
+        scores = one_forecaster.assign(model=model)
+        return adjust(scores, SourceType.MARKET)["question_fixed_effect"].tolist()
+
+    assert market_effects(from_market[0]) == one_forecaster["brier_score"].tolist()
+    for other in binary.forecasters.dummy_forecasters.keys() - set(from_market):
+        with pytest.raises(QuestionsWithoutEffectError):
+            market_effects(other)
 
 
 def test_confidence_intervals_come_from_1999_bootstrap_replicates():

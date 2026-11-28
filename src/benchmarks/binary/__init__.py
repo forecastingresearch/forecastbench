@@ -8,6 +8,7 @@ from core.benchmark import (
     PublicationConfig,
     QuestionSamplingConfig,
 )
+from core.constants import IMPUTED_FORECASTER
 from core.types import Audience, Output, QuestionType, SourceType
 from pipeline.forecasting import ForecastingBenchmark
 from rules import adjustments, cadences, question_filters, samplers, scoring
@@ -99,7 +100,7 @@ binary = ForecastingBenchmark(
         scoring_rules=[scoring.brier],
         difficulty_adjustment=adjustments.two_way_fixed_effects(
             estimated_without=COMPARISON_FORECASTERS,
-            market_effects_from="Imputed Forecaster",
+            market_effects_from=IMPUTED_FORECASTER,
             max_model_age_days=365,
         ),
         comparison_forecasters=COMPARISON_FORECASTERS,
