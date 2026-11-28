@@ -9,7 +9,7 @@ changed byte, a missing file, a new file or a swapped write fails here. The Slac
 log records, by level and message, are pinned in order too. The bytes are the same with one worker
 process or two, and the same without the retired Naive Forecaster's processed files, which the
 fixture keeps and the step reads and leaves out. An ordinary file that cannot be read is skipped
-and a question type without a parity date is told to Slack. A round whose Always 0.5 file is
+and a source type without a parity date is told to Slack. A round whose Always 0.5 file is
 missing or cannot be read is left out and told to Slack: the files are those of a run without the
 round. An unclassified ForecastBench model stops the step before it writes anything, as do a
 tournament with no round old enough, a run whose every round is filtered out, a tournament whose
@@ -705,7 +705,7 @@ def test_an_ordinary_file_that_cannot_be_read_is_skipped_with_a_slack_message(
     assert job.records == expected
 
 
-def test_a_question_type_without_a_parity_date_posts_to_slack(run_job, local_bucket):
+def test_a_source_type_without_a_parity_date_posts_to_slack(run_job, local_bucket):
     # One ForecastBench LLM run with prompt context is left: no trend to project.
     removed = []
     for path in sorted(processed(local_bucket).rglob("*.json")):
@@ -751,10 +751,10 @@ def test_a_question_type_without_a_parity_date_posts_to_slack(run_job, local_buc
         ("INFO", "Done getting SOTA LLM Super parity dates."),
         *[
             record
-            for question_type in ("dataset", "market", "overall")
+            for source_type in ("dataset", "market", "overall")
             for record in (
-                ("INFO", f"Summarizing parity date {question_type} tournament 0"),
-                ("ERROR", f"PROBLEM CALCULATING PARITY DATE for {question_type}, tournament"),
+                ("INFO", f"Summarizing parity date {source_type} tournament 0"),
+                ("ERROR", f"PROBLEM CALCULATING PARITY DATE for {source_type}, tournament"),
             )
         ],
     ]

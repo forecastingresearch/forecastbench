@@ -42,11 +42,11 @@ class BaseSource(ABC):
     # Questions retired from the sampling pool, see `is_retired()`. Both come from SOURCE_METADATA,
     # which defaults them to empty; the class defaults only serve test stubs without an entry.
     retired_question_ids: ClassVar[frozenset[str]] = frozenset()
-    retired_question_types: ClassVar[frozenset[str]] = frozenset()
-    # The kinds of question a source mints, when there is more than one to tell apart (e.g. the
-    # DBnomics providers). A source that lists any overrides `get_question_types()`, and
-    # `retired_question_types` may only name kinds listed here.
-    question_types: ClassVar[frozenset[str]] = frozenset()
+    retired_question_templates: ClassVar[frozenset[str]] = frozenset()
+    # The question templates a source mints, when there is more than one to tell apart (e.g. the
+    # DBnomics providers). A source that lists any overrides `get_question_templates()`, and
+    # `retired_question_templates` may only name templates listed here.
+    question_templates: ClassVar[frozenset[str]] = frozenset()
 
     # Source-specific metadata keys this source needs to even run, beyond the globally required set.
     # Declared on the concrete subclass (e.g. yfinance -> {"ticker_renames"}) so a missing/typo'd key
@@ -78,7 +78,7 @@ class BaseSource(ABC):
         enforcement, any keys present in ``SOURCE_METADATA[cls.name]`` are set
         as class attributes automatically (source_intro, resolution_criteria,
         nullified_questions, etc.) so source files only need ``name``. A source may only
-        retire question types it declares in ``question_types`` and can classify.
+        retire question templates it declares in ``question_templates`` and can classify.
         """
         super().__init_subclass__(**kwargs)
         # Skip enforcement for DatasetSource / MarketSource (they're still abstract)
@@ -113,16 +113,19 @@ class BaseSource(ABC):
                 "Add one in sources/_metadata.py."
             )
 
-        unknown = cls.retired_question_types - cls.question_types
+        unknown = cls.retired_question_templates - cls.question_templates
         if unknown:
             raise TypeError(
-                f"{cls.__name__} retires question types it does not declare in "
-                f"`question_types`: {sorted(unknown)}"
+                f"{cls.__name__} retires question templates it does not declare in "
+                f"`question_templates`: {sorted(unknown)}"
             )
-        if cls.question_types and cls.get_question_types is BaseSource.get_question_types:
+        if (
+            cls.question_templates
+            and cls.get_question_templates is BaseSource.get_question_templates
+        ):
             raise TypeError(
-                f"{cls.__name__} declares `question_types` but does not override "
-                "`get_question_types()`"
+                f"{cls.__name__} declares `question_templates` but does not override "
+                "`get_question_templates()`"
             )
 
     # ------------------------------------------------------------------
@@ -209,8 +212,8 @@ class BaseSource(ABC):
         decided in code and metadata rather than in the question files (issue #317), so it can be
         reversed and can depend on the data as of the freeze date.
 
-        A question is retired when its id is in `retired_question_ids`, when its type
-        (`get_question_types()`) is in `retired_question_types`, or when the source's own
+        A question is retired when its id is in `retired_question_ids`, when its template
+        (`get_question_templates()`) is in `retired_question_templates`, or when the source's own
         `_is_retired()` says so.
 
         Args:
@@ -220,15 +223,15 @@ class BaseSource(ABC):
           retired (pd.Series): Boolean mask aligned with dfq
         """
         retired = dfq["id"].isin(self.retired_question_ids)
-        if self.retired_question_types:
-            retired |= self.get_question_types(dfq).isin(self.retired_question_types)
+        if self.retired_question_templates:
+            retired |= self.get_question_templates(dfq).isin(self.retired_question_templates)
         return retired | self._is_retired(dfq)
 
-    def get_question_types(self, dfq: pd.DataFrame) -> pd.Series:
-        """Return the type of each question of dfq, one of `question_types`.
+    def get_question_templates(self, dfq: pd.DataFrame) -> pd.Series:
+        """Return the template of each question of dfq, one of `question_templates`.
 
-        A source that mints several kinds of question overrides this. The default mints one kind
-        and types nothing.
+        A source that mints questions from several templates overrides this. The default has one
+        template and names none.
 
         Args:
           dfq (pd.DataFrame): This source's questions (`QuestionFrame`)
@@ -238,7 +241,7 @@ class BaseSource(ABC):
     def _is_retired(self, dfq: pd.DataFrame) -> pd.Series:
         """Retire questions on source-specific grounds, e.g. their current freeze values.
 
-        Called by is_retired() on top of the retired ids and types. The default retires nothing.
+        Called by is_retired() on top of the retired ids and templates. The default retires nothing.
 
         Args:
           dfq (pd.DataFrame): This source's questions (`QuestionFrame`)

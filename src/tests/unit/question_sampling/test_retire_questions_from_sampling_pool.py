@@ -57,11 +57,11 @@ class TestDbnomics:
         result = drop_retired_questions(dfq=dfq, source=SOURCES["dbnomics"])
         assert result["id"].tolist() == ["ECB_FM_M.U2.EUR.4F.KR.DFR.LEV"]
 
-    def test_question_types_are_the_providers(self):
+    def test_question_templates_are_the_providers(self):
         dfq = _questions(
             ["meteofrance_TEMPERATURE_celsius.07005.D", "ECB_CISS_D.U2.Z0Z.4F.EC.SS_FXN.CON"]
         )
-        assert SOURCES["dbnomics"].get_question_types(dfq).tolist() == ["meteofrance", "ECB"]
+        assert SOURCES["dbnomics"].get_question_templates(dfq).tolist() == ["meteofrance", "ECB"]
 
 
 class TestYfinance:
@@ -114,10 +114,10 @@ class TestAcled:
         result = drop_retired_questions(dfq=dfq, source=source)
         assert result["id"].tolist() == ["current"]
 
-    def test_question_types_come_from_the_hash_mapping(self):
+    def test_question_templates_come_from_the_hash_mapping(self):
         source = _acled({"a": _acled_question(ACLED_X10), "b": _acled_question(ACLED_MORE)})
         dfq = _questions(["a", "b"], freeze_datetime_value=["1", "1"])
-        assert source.get_question_types(dfq).tolist() == [ACLED_X10, ACLED_MORE]
+        assert source.get_question_templates(dfq).tolist() == [ACLED_X10, ACLED_MORE]
 
     def test_an_unmapped_id_fails_loudly(self):
         """Without its hash mapping ACLED cannot tell its questions apart, so it must not guess."""
@@ -154,20 +154,20 @@ class TestSourceContract:
     def test_a_source_retires_nothing_by_default(self):
         dfq = _questions(["a", "b"])
         assert _Stub().is_retired(dfq).tolist() == [False, False]
-        assert _Stub().get_question_types(dfq).isna().all()
+        assert _Stub().get_question_templates(dfq).isna().all()
 
-    def test_retiring_an_undeclared_question_type_is_refused(self):
-        """A typo in the retired types must fail at import rather than retire nothing."""
-        with pytest.raises(TypeError, match="question_types"):
+    def test_retiring_an_undeclared_question_template_is_refused(self):
+        """A typo in the retired templates must fail at import rather than retire nothing."""
+        with pytest.raises(TypeError, match="question_templates"):
 
             class _Typo(_Stub):
-                retired_question_types = frozenset({"typo"})
+                retired_question_templates = frozenset({"typo"})
 
-    def test_declaring_question_types_requires_a_classifier(self):
-        with pytest.raises(TypeError, match="get_question_types"):
+    def test_declaring_question_templates_requires_a_classifier(self):
+        with pytest.raises(TypeError, match="get_question_templates"):
 
             class _Unclassified(_Stub):
-                question_types = frozenset({"one", "two"})
+                question_templates = frozenset({"one", "two"})
 
 
 def test_drop_nullified_questions_whatever_their_start_date(monkeypatch):

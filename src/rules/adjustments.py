@@ -81,7 +81,7 @@ def two_way_fixed_effects(
             )
             dict_question_fe = df_fe[mask].set_index("question_pk")["brier_score"].to_dict()
         else:
-            raise ValueError(f"Question Type: {source_type} not found.")
+            raise ValueError(f"Source type: {source_type} not found.")
 
         questions = df["question_pk"].unique()
         if len(dict_question_fe) != len(questions):

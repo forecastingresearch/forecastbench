@@ -68,11 +68,8 @@ https://acleddata.com/knowledge-base/codebook/#acled-events
 """
 
 
-class QuestionType(Enum):
-    """Types of questions.
-
-    These will determine how a given question is resolved.
-    """
+class QuestionTemplate(Enum):
+    """The templates of ACLED's questions. Each determines how a question is resolved."""
 
     N_30_DAYS_GT_30_DAY_AVG_OVER_PAST_360_DAYS = 0
     N_30_DAYS_X_10_GT_30_DAY_AVG_OVER_PAST_360_DAYS_PLUS_1 = 1
@@ -80,7 +77,7 @@ class QuestionType(Enum):
 
 _QUESTIONS = {
     "last30Days.gt.30DayAvgOverPast360Days": {
-        "question_type": QuestionType.N_30_DAYS_GT_30_DAY_AVG_OVER_PAST_360_DAYS,
+        "question_template": QuestionTemplate.N_30_DAYS_GT_30_DAY_AVG_OVER_PAST_360_DAYS,
         "question": (
             (
                 "Will there be more {event_type} in {country} for the 30 days before "
@@ -107,7 +104,7 @@ _QUESTIONS = {
         ),
     },
     "last30DaysTimes10.gt.30DayAvgOverPast360DaysPlus1": {
-        "question_type": QuestionType.N_30_DAYS_X_10_GT_30_DAY_AVG_OVER_PAST_360_DAYS_PLUS_1,
+        "question_template": QuestionTemplate.N_30_DAYS_X_10_GT_30_DAY_AVG_OVER_PAST_360_DAYS_PLUS_1,
         "question": (
             (
                 "Will there be more than ten times as many {event_type} in {country} for the 30 "
@@ -144,7 +141,7 @@ class AcledSource(DatasetSource):
     cadence = cadences.weekly(WEDNESDAY)
     resolution_schema: ClassVar[type] = AcledResolutionFrame
     additional_required_metadata_keys: ClassVar[set[str]] = {"retired_country_spellings"}
-    question_types: ClassVar[frozenset[str]] = frozenset(_QUESTIONS)
+    question_templates: ClassVar[frozenset[str]] = frozenset(_QUESTIONS)
 
     def __init__(self) -> None:
         """Initialize with ACLED credential slots."""
@@ -201,8 +198,8 @@ class AcledSource(DatasetSource):
     # Public: sampling
     # ------------------------------------------------------------------
 
-    def get_question_types(self, dfq: pd.DataFrame) -> pd.Series:
-        """Return each question's key in `_QUESTIONS`, read from the hash mapping.
+    def get_question_templates(self, dfq: pd.DataFrame) -> pd.Series:
+        """Return each question's key in `_QUESTIONS`, its template, read from the hash mapping.
 
         populate_hash_mapping() must be called first.
 
@@ -666,7 +663,7 @@ class AcledSource(DatasetSource):
     # ------------------------------------------------------------------
 
     def _is_retired(self, dfq: pd.DataFrame) -> pd.Series:
-        """Retire the questions ACLED cannot ask well, on top of the retired question types.
+        """Retire the questions ACLED cannot ask well, on top of the retired question templates.
 
         * A zero 30-day average over the past 360 days turns "more than the average" into "will
           any event happen at all", which almost always resolves No.

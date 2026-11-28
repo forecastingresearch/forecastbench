@@ -127,7 +127,7 @@ def _benchmark(names, llm=(6, 4), human=(2, 2)):
 
 @pytest.fixture(autouse=True)
 def acled_hash_mapping(monkeypatch):
-    """ACLED types its questions through its hash mapping, so map the ids the tests mint."""
+    """ACLED reads each question's template from its hash mapping, so map the ids the tests mint."""
     mapping = {
         f"acled{i}": {
             "key": "last30Days.gt.30DayAvgOverPast360Days",
@@ -193,7 +193,7 @@ class TestQuestionSetShape:
         assert len(human) == 4
         assert _ids(human) <= _ids(llm)
 
-        # Even allocation across the sources of each question type.
+        # Even allocation across the sources of each source type.
         llm_counts = llm["source"].value_counts()
         assert llm_counts.to_dict() == {"polymarket": 3, "kalshi": 3, "fred": 2, "acled": 2}
 

@@ -36,7 +36,7 @@ def country_mask(dfr: pd.DataFrame, country: str) -> pd.Series:
 
 
 def get_base_comparison_value(key, dfr, country, col, ref_date):
-    """Get the base comparison value given the question type.
+    """Get the base comparison value given the question template.
 
     Used by resolve.
     """

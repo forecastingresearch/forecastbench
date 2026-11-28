@@ -357,12 +357,10 @@ def question_fixed_effects_table(
     logger.info(colored("Writing question fixed effects.", "yellow"))
 
     dfs = []
-    for question_type, df_qfe in question_fixed_effects.items():
+    for source_type, df_qfe in question_fixed_effects.items():
         df_qfe = df_qfe.copy()
-        if question_type not in {"dataset", "market"}:
-            raise ValueError(
-                f"Unexpected question type for question fixed effects: {question_type}"
-            )
+        if source_type not in {"dataset", "market"}:
+            raise ValueError(f"Unexpected source type for question fixed effects: {source_type}")
         df_qfe["leaderboard_type"] = leaderboard
         dfs.append(df_qfe)
 
@@ -625,10 +623,10 @@ def scored_forecasts(
         dataset_sources (Collection[str]): The names of the dataset sources.
     """
     masks = get_masks(df, market_sources=market_sources, dataset_sources=dataset_sources)
-    df_qt = df[masks[source_type.name.lower()]].reset_index(drop=True)
+    df_st = df[masks[source_type.name.lower()]].reset_index(drop=True)
     for rule in scoring_rules:
-        df_qt = rule(df_qt)
-    return df_qt
+        df_st = rule(df_st)
+    return df_st
 
 
 def score_models(
@@ -703,8 +701,8 @@ def score_models(
     results = []
     question_fixed_effects = {}
     for source_type in [SourceType.DATASET, SourceType.MARKET]:
-        question_type = source_type.name.lower()
-        df_qt = scored_forecasts(
+        source_type_name = source_type.name.lower()
+        df_st = scored_forecasts(
             df,
             source_type,
             scoring_rules=scoring_rules,
@@ -714,12 +712,14 @@ def score_models(
         for func in scoring_funcs:
             name = func.__name__
             if func is difficulty_adjustment:
-                df_qt = func(df_qt, source_type).rename(columns={name: f"{name}_{question_type}"})
+                df_st = func(df_st, source_type).rename(
+                    columns={name: f"{name}_{source_type_name}"}
+                )
             else:
-                df_qt = func(df_qt).rename(columns={name: f"{name}_{question_type}"})
+                df_st = func(df_st).rename(columns={name: f"{name}_{source_type_name}"})
 
         if difficulty_adjustment in scoring_funcs:
-            question_fixed_effects[question_type] = df_qt[
+            question_fixed_effects[source_type_name] = df_st[
                 [
                     "forecast_due_date",
                     "source",
@@ -728,24 +728,27 @@ def score_models(
                     "question_fixed_effect",
                 ]
             ].drop_duplicates(ignore_index=True)
-            df_qt = df_qt.drop(columns="question_fixed_effect")
+            df_st = df_st.drop(columns="question_fixed_effect")
 
         # Calculate the mean score for each model identity while preserving display and
         # ForecastBench LLM identity columns on the leaderboard row. Non-LLM reference models have
         # null LLM identity fields, so keep null grouping keys instead of dropping those rows.
-        question_type_result = (
-            df_qt.groupby(
+        source_type_result = (
+            df_st.groupby(
                 leaderboard_identity_cols,
                 dropna=False,
             )
             .agg(
                 **{
-                    f"{func.__name__}_{question_type}": (f"{func.__name__}_{question_type}", "mean")
+                    f"{func.__name__}_{source_type_name}": (
+                        f"{func.__name__}_{source_type_name}",
+                        "mean",
+                    )
                     for func in scoring_funcs
                 },
                 **{
-                    f"n_{question_type}": (
-                        f"{col_to_count_to_calculate_n}_{question_type}",
+                    f"n_{source_type_name}": (
+                        f"{col_to_count_to_calculate_n}_{source_type_name}",
                         "count",
                     )
                 },
@@ -753,7 +756,7 @@ def score_models(
             )
             .reset_index()
         )
-        results.append(question_type_result)
+        results.append(source_type_result)
 
     assert len(results) == 2, "Results should only have 2 entries."
     df_leaderboard = pd.merge(
@@ -907,7 +910,7 @@ def generate_simulated_leaderboards(
 def get_confidence_interval(
     df_leaderboard: pd.DataFrame,
     df_simulated_scores: pd.DataFrame,
-    question_type: str,
+    source_type: str,
     primary_scoring_func: DifficultyAdjustment | None,
     method: str = "percentile",
     show_histograms: bool = False,
@@ -917,7 +920,7 @@ def get_confidence_interval(
     Args:
         df_leaderboard (pd.DataFrame): Leaderboard.
         df_simulated_scores (pd.DataFrame): Bootstrapped replicates of overall scores.
-        question_type (str): one of "dataset", "market", "overall"
+        source_type (str): one of "dataset", "market", or "overall" (the two together)
         primary_scoring_func (DifficultyAdjustment | None): Function to compute the
                      primary overall score.
         method (str): CI calculation method, either 'percentile' or 'bca'.
@@ -927,8 +930,8 @@ def get_confidence_interval(
         pd.DataFrame: Leaderboard with added lower and upper CI columns.
     """
     logger.info(colored("Calculating CIs", "red"))
-    if question_type not in ["dataset", "market", "overall"]:
-        raise ValueError(f"question type {question_type} not valid.")
+    if source_type not in ["dataset", "market", "overall"]:
+        raise ValueError(f"source type {source_type} not valid.")
 
     if _running_locally() and show_histograms:
         models: list[str] = [
@@ -958,7 +961,7 @@ def get_confidence_interval(
     method = method.lower()
     if method == "bca":
         # BCa notation from page 190 of https://hastie.su.domains/CASI/index.html
-        theta_hat = df_leaderboard[f"{BRIER_INDEX_COL_PREFIX}_{question_type}"].values
+        theta_hat = df_leaderboard[f"{BRIER_INDEX_COL_PREFIX}_{source_type}"].values
         bs = df_simulated_scores.reindex(df_leaderboard["model_pk"]).values
         p0 = np.mean(bs < theta_hat[:, None], axis=1)
         z0 = norm.ppf(p0)
@@ -978,7 +981,7 @@ def get_confidence_interval(
     else:
         raise ValueError(f"Value passed for method ({method}) is not valid.")
 
-    col_prefix = f"{BRIER_INDEX_COL_PREFIX}_{question_type}"
+    col_prefix = f"{BRIER_INDEX_COL_PREFIX}_{source_type}"
     df_leaderboard[f"{col_prefix}_ci_lower"] = df_leaderboard["model_pk"].map(lower).values
     df_leaderboard[f"{col_prefix}_ci_upper"] = df_leaderboard["model_pk"].map(upper).values
     return df_leaderboard
@@ -1024,7 +1027,7 @@ def get_comparison_p_val(
     df_leaderboard: pd.DataFrame,
     df_simulated_scores: pd.DataFrame,
     comparison: dict,
-    question_type: str = "overall",
+    source_type: str = "overall",
     is_centered: bool = False,
 ) -> pd.DataFrame:
     """Compute one-sided p-values comparing each model to the human comparison groups.
@@ -1036,7 +1039,7 @@ def get_comparison_p_val(
         df_leaderboard (pd.DataFrame): Leaderboard.
         df_simulated_scores (pd.DataFrame): Bootstrapped replicates of overall scores.
         comparison (dict): dict showing model to use for comparison.
-        question_type (str): Question type to compare on (e.g. "overall", "dataset", "market").
+        source_type (str): one of "dataset", "market", or "overall" (the two together).
         is_centered (bool): Center p-value calculation on observed score differences.
 
     Returns:
@@ -1046,7 +1049,7 @@ def get_comparison_p_val(
         raise ValueError("Must provide comparison")
     logger.info(colored(f"Comparing to {comparison['model']}", "red"))
 
-    score_col = f"{BRIER_INDEX_COL_PREFIX}_{question_type}"
+    score_col = f"{BRIER_INDEX_COL_PREFIX}_{source_type}"
     if score_col not in df_leaderboard.columns:
         raise ValueError(f"Metric {score_col} not found in leaderboard DataFrame.")
 
@@ -1164,9 +1167,9 @@ def apply_brier_index_transform(
     Returns:
         pd.DataFrame: Leaderboard with new brier_index_* columns added.
     """
-    for question_type in ["dataset", "market", "overall"]:
-        src_col = f"{primary_scoring_func.__name__}_{question_type}"
-        dst_col = f"{BRIER_INDEX_COL_PREFIX}_{question_type}"
+    for source_type in ["dataset", "market", "overall"]:
+        src_col = f"{primary_scoring_func.__name__}_{source_type}"
+        dst_col = f"{BRIER_INDEX_COL_PREFIX}_{source_type}"
         df_leaderboard[dst_col] = (1 - np.sqrt(df_leaderboard[src_col])) * 100
 
     return df_leaderboard
@@ -1302,47 +1305,47 @@ def calculate_sota_super_intersection_date(
 
 
 def summarize_parity_dates(all_dates: dict, leaderboard_intersection_dates: dict) -> dict:
-    """Summarize bootstrap parity date samples into a 95% interval and median per group.
+    """Summarize bootstrap parity date samples into a 95% interval per group.
 
     Args:
         all_dates (dict[str, dict[object, Sequence[float]]]): Mapping from
-            question type to leaderboard to a sequence of ordinal day numbers.
+            source type to leaderboard to a sequence of ordinal day numbers.
         leaderboard_intersection_dates (dict[str, dict[object, Sequence[float]]]): Mapping from
-            question type to leaderboard to the leaderboard intersection date.
+            source type to leaderboard to the leaderboard intersection date.
 
     Returns:
-        dict[str, dict[object, Optional[dict[str, str]]]]: For each question type
+        dict[str, dict[object, Optional[dict[str, str]]]]: For each source type
             and leaderboard, either None (no finite samples) or a dict with:
-            {'lower': 'Mon YYYY', 'median': 'Mon YYYY', 'upper': 'Mon YYYY'}.
+            {'lower': 'Month YYYY', 'upper': 'Month YYYY', 'intersection': 'Month YYYY'}.
 
     Notes:
         - Ordinals are rounded to the nearest day before formatting.
-        - Percentiles are computed via np.quantile at [0.025, 0.5, 0.975].
+        - Percentiles are computed via np.quantile at [0.025, 0.975].
     """
 
     def fmt(ordinal: float) -> str:
         return pd.Timestamp.fromordinal(int(round(ordinal))).strftime("%B %Y") if ordinal else ""
 
     retval: dict[str, dict[Any, dict[str, str] | None]] = {}
-    for question_type, leaderboards in all_dates.items():
-        retval[question_type] = {}
+    for source_type, leaderboards in all_dates.items():
+        retval[source_type] = {}
         for leaderboard, super_parity_dates in leaderboards.items():
             a = np.asarray(super_parity_dates, dtype=float)
             a = a[np.isfinite(a)]
-            logger.info(f"Summarizing parity date {question_type} {leaderboard} {len(a)}")
+            logger.info(f"Summarizing parity date {source_type} {leaderboard} {len(a)}")
             if a.size == 0:
                 logger.error(
                     colored(
-                        f"PROBLEM CALCULATING PARITY DATE for {question_type}, {leaderboard}", "red"
+                        f"PROBLEM CALCULATING PARITY DATE for {source_type}, {leaderboard}", "red"
                     )
                 )
-                retval[question_type][leaderboard] = None
+                retval[source_type][leaderboard] = None
                 continue
             q = np.quantile(a, [0.025, 0.975])
-            retval[question_type][leaderboard] = {
+            retval[source_type][leaderboard] = {
                 "lower": fmt(q[0]),
                 "upper": fmt(q[1]),
-                "intersection": fmt(leaderboard_intersection_dates[question_type][leaderboard]),
+                "intersection": fmt(leaderboard_intersection_dates[source_type][leaderboard]),
             }
     return retval
 
@@ -1357,7 +1360,7 @@ def get_sota_super_parity_expected_dates(
     notifier: Notifier,
     identities: ForecasterIdentities,
 ) -> ParityDates:
-    """Compute LLM–superforecaster parity dates per question type and leaderboard.
+    """Compute LLM–superforecaster parity dates per source type and leaderboard.
 
     Args:
         df_leaderboard (pd.DataFrame): Leaderboard.
@@ -1365,14 +1368,14 @@ def get_sota_super_parity_expected_dates(
         df_simulated_scores_market (pd.DataFrame): Simulated scores for market questions.
         df_simulated_scores_overall (pd.DataFrame): Simulated scores for overall questions.
         leaderboard (str): The leaderboard to summarize.
-        notifier (Notifier): Who is told of a question type without a parity date.
+        notifier (Notifier): Who is told of a source type without a parity date.
         identities (ForecasterIdentities): The release date of each ForecastBench model run.
 
     Returns:
-        Dict[str, Dict[str, List[float]]]: Mapping from question type
-            ('dataset' | 'market' | 'overall') to leaderboard type string to a list of
-            intersection dates expressed as ordinal day numbers. Lists may be empty when an
-            intersection cannot be estimated for a bootstrap.
+        ParityDates: Mapping from source type ('dataset', 'market', or 'overall', the two
+            together) to leaderboard to either None, when no bootstrap gives a parity date, or a
+            dict with 'lower', 'upper' and 'intersection', each a month and year such as
+            'March 2027' (see `summarize_parity_dates`).
     """
     logger.info("Get SOTA LLM Super parity dates.")
 
@@ -1429,7 +1432,7 @@ def get_sota_super_parity_expected_dates(
         "market": df_simulated_scores_market.copy(),
         "overall": df_simulated_scores_overall.copy(),
     }
-    question_types = dataframes.keys()
+    source_types = dataframes.keys()
     for key in dataframes.keys():
         df_tmp = pd.merge(
             dataframes[key],
@@ -1451,14 +1454,14 @@ def get_sota_super_parity_expected_dates(
 
     # Compile LLM-Super parity dates
     sim_95pct_ci: dict[str, dict[str, list[float] | None]] = {
-        question_type: {leaderboard_key: None} for question_type in question_types
+        source_type: {leaderboard_key: None} for source_type in source_types
     }
     leaderboard_intersection_date: dict[str, dict[str, float | NaTType | None]] = {
-        question_type: {leaderboard_key: None} for question_type in question_types
+        source_type: {leaderboard_key: None} for source_type in source_types
     }
 
-    for question_type in question_types:
-        leaderboard_score_col = f"{BRIER_INDEX_COL_PREFIX}_{question_type}"
+    for source_type in source_types:
+        leaderboard_score_col = f"{BRIER_INDEX_COL_PREFIX}_{source_type}"
         # Get leaderboard last SOTA release date and intersection date
         df_leaderboard_prepped, df_leaderboard_super = prep_df_to_find_sota_models(
             df=df_leaderboard
@@ -1471,7 +1474,7 @@ def get_sota_super_parity_expected_dates(
         if df_leaderboard_super.shape[0] != 1:
             raise ValueError("Could not find supers in leaderboard data")
         superforecaster_median = float(df_leaderboard_super.iloc[0])
-        leaderboard_intersection_date[question_type][leaderboard_key] = (
+        leaderboard_intersection_date[source_type][leaderboard_key] = (
             calculate_sota_super_intersection_date(
                 df=df_leaderboard_sota_models,
                 superforecaster_median=superforecaster_median,
@@ -1483,7 +1486,7 @@ def get_sota_super_parity_expected_dates(
         )
 
         # Get intersection dates for all replicates of sim data
-        df_sim_data = dataframes[question_type]
+        df_sim_data = dataframes[source_type]
         bootstrap_cols = [c for c in df_sim_data.columns if c.startswith(SIM_BOOTSTRAP_COL_PREFIX)]
         superforecaster_parity_dates = []
         df_sim_data_prepped, df_sim_data_super = prep_df_to_find_sota_models(df=df_sim_data)
@@ -1516,7 +1519,7 @@ def get_sota_super_parity_expected_dates(
 
         if not superforecaster_parity_dates:
             notifier.warn("*PROBLEM CALCULATING LLM PARITY DATES*")
-        sim_95pct_ci[question_type][leaderboard_key] = superforecaster_parity_dates
+        sim_95pct_ci[source_type][leaderboard_key] = superforecaster_parity_dates
 
     logger.info("Done getting SOTA LLM Super parity dates.")
     return summarize_parity_dates(sim_95pct_ci, leaderboard_intersection_date)
@@ -1591,19 +1594,19 @@ def make_leaderboard(
     df_leaderboard = get_confidence_interval(
         df_leaderboard=df_leaderboard,
         df_simulated_scores=df_simulated_scores_dataset,
-        question_type="dataset",
+        source_type="dataset",
         primary_scoring_func=primary_scoring_func,
     )
     df_leaderboard = get_confidence_interval(
         df_leaderboard=df_leaderboard,
         df_simulated_scores=df_simulated_scores_market,
-        question_type="market",
+        source_type="market",
         primary_scoring_func=primary_scoring_func,
     )
     df_leaderboard = get_confidence_interval(
         df_leaderboard=df_leaderboard,
         df_simulated_scores=df_simulated_scores_overall,
-        question_type="overall",
+        source_type="overall",
         primary_scoring_func=primary_scoring_func,
     )
 
@@ -1698,7 +1701,7 @@ def make_preliminary_leaderboard(
     df_leaderboard = get_confidence_interval(
         df_leaderboard=df_leaderboard,
         df_simulated_scores=df_simulated_scores_dataset,
-        question_type="dataset",
+        source_type="dataset",
         primary_scoring_func=primary_scoring_func,
     )
 
@@ -1708,7 +1711,7 @@ def make_preliminary_leaderboard(
             df_leaderboard=df_leaderboard,
             df_simulated_scores=df_simulated_scores_dataset,
             comparison=comparison,
-            question_type="dataset",
+            source_type="dataset",
         )
 
     # Simulation performance measures using dataset scores

@@ -22,7 +22,9 @@ SOURCE_METADATA = {
             "Resolves to the value calculated from the ACLED dataset once the data is published."
         ),
         "nullified_questions": [],
-        "retired_question_types": frozenset({"last30DaysTimes10.gt.30DayAvgOverPast360DaysPlus1"}),
+        "retired_question_templates": frozenset(
+            {"last30DaysTimes10.gt.30DayAvgOverPast360DaysPlus1"}
+        ),
         "retired_country_spellings": frozenset({"Akrotiri and Dekhelia"}),
     },
     "dbnomics": {
@@ -36,7 +38,7 @@ SOURCE_METADATA = {
         ),
         "resolution_criteria": "Resolves to the value found at {url} once the data is published.",
         "nullified_questions": [],
-        "retired_question_types": frozenset({"meteofrance"}),
+        "retired_question_templates": frozenset({"meteofrance"}),
     },
     "fred": {
         "source_type": SourceType.DATASET,
@@ -796,7 +798,7 @@ SOURCE_METADATA = {
             "SerpApi retrieves live results from search engines, online stores, and other public "
             "websites. You're going to predict how questions based on this data will resolve."
         ),
-        # SerpApi question types use different APIs and resolution rules, so each
+        # SerpApi's question templates use different APIs and resolution rules, so each
         # entry in serpapi_questions.QUESTION_SPECS supplies custom resolution_criteria.
         "resolution_criteria": "",
         "nullified_questions": [],
@@ -1069,7 +1071,7 @@ SOURCE_METADATA = {
             {"original_ticker": "EQR", "replacement_ticker": "VMRK"},
             {"original_ticker": "PSKY", "replacement_ticker": "SKYD"},
         ],
-        "retired_question_types": frozenset({"single"}),
+        "retired_question_templates": frozenset({"single"}),
     },
 }
 
@@ -1087,7 +1089,7 @@ MARKET_SOURCE_NAMES = sorted(
 #   dfq_is_frozen: nothing writes the source's question file any more, so the resolve step must
 #     not read its age as a failed nightly run. A source we stopped fetching but still update
 #     keeps a fresh dfq and is not frozen.
-#   retired_question_ids / retired_question_types: questions kept out of the sampling pool, see
+#   retired_question_ids / retired_question_templates: questions kept out of the sampling pool, see
 #     `BaseSource.is_retired()`. Unlike nullification this touches nothing else: the bank keeps
 #     the rows and published questions keep resolving.
 _METADATA_DEFAULTS = {
@@ -1095,7 +1097,7 @@ _METADATA_DEFAULTS = {
     "run_update": True,
     "dfq_is_frozen": False,
     "retired_question_ids": frozenset(),
-    "retired_question_types": frozenset(),
+    "retired_question_templates": frozenset(),
 }
 for _meta in SOURCE_METADATA.values():
     for _key, _default in _METADATA_DEFAULTS.items():

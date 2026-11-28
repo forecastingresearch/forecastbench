@@ -146,7 +146,7 @@ def test_question_set_pipeline_is_deterministic(local_bucket):
 # Naive, as the bank's datetimes below are: the freeze datetime is the night's naive midnight.
 _CURATE_FREEZE = datetime(2025, 1, 1)
 _CURATE_CLOSE = "2025-03-12T00:00:00"  # due date + 60d: a valid horizon bin, not "too soon"
-# One source per question type, so each takes its type's whole sampling share. The metadata
+# One source per source type, so each takes its source type's whole sampling share. The metadata
 # drivers read only the keys; intros and resolution criteria come from the source registry.
 _CURATE_SOURCES = {
     "polymarket": {"sampling_share": 1.0},
@@ -222,7 +222,7 @@ def _seed_curate_banks(local_bucket) -> None:
 
 
 def _seed_curate_metadata(local_bucket) -> None:
-    """Hand-written metadata exercising every exclusion once per question type.
+    """Hand-written metadata exercising every exclusion once per source type.
 
     Markets: ``polymarket0`` invalid, ``polymarket2`` not English, ``polymarket3`` category
     ``Other`` (plus ``polymarket1`` resolved in the bank). Datasets: ``fred0`` ``Other``, ``fred1``
@@ -316,7 +316,7 @@ def _run_curate_driver(
 def test_curate_driver_builds_question_set(local_bucket, monkeypatch):
     llm, human = _run_curate_driver(local_bucket, monkeypatch)
 
-    assert len(llm) == 8  # 4 market + 4 data (_CURATE_NUM_LLM_BY_TYPE per question type)
+    assert len(llm) == 8  # 4 market + 4 data (_CURATE_NUM_LLM_BY_TYPE per source type)
     assert set(llm["id"]) == _CURATE_EXPECTED_LLM_IDS
     assert (llm["source"] == "polymarket").sum() == 4 and (llm["source"] == "fred").sum() == 4
 

@@ -145,8 +145,8 @@ def _prompt_template(
     try:
         return prompt_templates[variant]
     except KeyError as exc:
-        question_type = "dataset" if question["source"] in dataset_source_names else "market"
-        raise KeyError(f"No {question_type} prompt template for {variant.key}") from exc
+        source_type = "dataset" if question["source"] in dataset_source_names else "market"
+        raise KeyError(f"No {source_type} prompt template for {variant.key}") from exc
 
 
 def render_prompt(

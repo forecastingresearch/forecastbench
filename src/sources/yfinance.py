@@ -128,7 +128,7 @@ class YfinanceSource(DatasetSource):
 
     name: ClassVar[str] = "yfinance"
     additional_required_metadata_keys: ClassVar[set[str]] = {"ticker_renames"}
-    question_types: ClassVar[frozenset[str]] = frozenset({"single", "pair"})
+    question_templates: ClassVar[frozenset[str]] = frozenset({"single", "pair"})
     # The committed pair list. An instance attribute of the same name overrides it (tests).
     pairs: ClassVar[list[tuple[str, str]]] = YFINANCE_PAIRS
 
@@ -405,7 +405,7 @@ class YfinanceSource(DatasetSource):
     # Public: sampling
     # ------------------------------------------------------------------
 
-    def get_question_types(self, dfq: pd.DataFrame) -> pd.Series:
+    def get_question_templates(self, dfq: pd.DataFrame) -> pd.Series:
         """Tell the pair questions (id ``X_Y``) from the single-ticker ones.
 
         Args:

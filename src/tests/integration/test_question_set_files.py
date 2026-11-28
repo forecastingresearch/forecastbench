@@ -154,7 +154,7 @@ def bank(local_bucket, monkeypatch):
         # The night's fetch and update wrote each source's files; ACLED's, the Wednesday before.
         _last_updated(local_bucket, source, UPDATED.get(source, CURATION_NIGHT_UPDATE))
     local_bucket.seed_metadata(_metadata(banks))
-    # ACLED types its questions through its hash mapping; the job loads it into the source.
+    # ACLED reads each question's template from its hash mapping; the job loads it into the source.
     monkeypatch.setattr(registries.SOURCES["acled"], "hash_mapping", {})
     local_bucket.seed_hash_mapping(
         "acled",

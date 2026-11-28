@@ -118,7 +118,7 @@ class DbnomicsSource(DatasetSource):
     """DBnomics economic data source."""
 
     name: ClassVar[str] = "dbnomics"
-    question_types: ClassVar[frozenset[str]] = frozenset(_PROVIDER_NAMES)
+    question_templates: ClassVar[frozenset[str]] = frozenset(_PROVIDER_NAMES)
 
     def __init__(self) -> None:
         """Initialize the source and its per-update freshness warnings."""
@@ -264,7 +264,7 @@ class DbnomicsSource(DatasetSource):
     # Public: sampling
     # ------------------------------------------------------------------
 
-    def get_question_types(self, dfq: pd.DataFrame) -> pd.Series:
+    def get_question_templates(self, dfq: pd.DataFrame) -> pd.Series:
         """Return each question's DBnomics provider code, e.g. ``meteofrance``.
 
         Question ids are the series codes ``<provider>/<dataset>/<series>`` with ``/`` replaced

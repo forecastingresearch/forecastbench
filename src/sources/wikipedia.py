@@ -30,8 +30,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class QuestionType(Enum):
-    """Comparison types for Wikipedia questions."""
+class QuestionTemplate(Enum):
+    """The comparison each Wikipedia question template makes."""
 
     SAME = 0
     SAME_OR_MORE = 1
@@ -92,7 +92,7 @@ _PAGES = [
                 "table_index": [1, 3],
             },
         ],
-        "question_type": QuestionType.ONE_PERCENT_MORE,
+        "question_template": QuestionTemplate.ONE_PERCENT_MORE,
         "key": {
             "id",
         },
@@ -124,7 +124,7 @@ _PAGES = [
                 "table_index": [1, 3],
             },
         ],
-        "question_type": QuestionType.SAME_OR_LESS,
+        "question_template": QuestionTemplate.SAME_OR_LESS,
         "key": {
             "id",
         },
@@ -160,7 +160,7 @@ _PAGES = [
                 "table_index": [0, 1],
             },
         ],
-        "question_type": QuestionType.SAME,
+        "question_template": QuestionTemplate.SAME,
         "key": {
             "id",
             "value",
@@ -209,7 +209,7 @@ _PAGES = [
                 "table_index": 0,
             },
         ],
-        "question_type": QuestionType.MORE,
+        "question_template": QuestionTemplate.MORE,
         "key": {
             "id",
         },
@@ -857,8 +857,8 @@ class WikipediaSource(DatasetSource):
             )
             return np.nan
 
-        question_type = [q["question_type"] for q in _PAGES if q["id_root"] == d["id_root"]]
-        if len(question_type) != 1:
+        question_template = [q["question_template"] for q in _PAGES if q["id_root"] == d["id_root"]]
+        if len(question_template) != 1:
             logger.error(
                 f"Nullifying Wikipedia market {mid}. Couldn't find comparison type "
                 "(should not arrive here)."
@@ -866,26 +866,26 @@ class WikipediaSource(DatasetSource):
             return np.nan
 
         return self._compare_values(
-            question_type=question_type[0],
+            question_template=question_template[0],
             resolution_date_value=resolution_date_value,
             forecast_due_date_value=forecast_due_date_value,
         )
 
     @staticmethod
-    def _compare_values(question_type, resolution_date_value, forecast_due_date_value):
-        """Compare resolution-date and due-date values according to the question type."""
-        if question_type == QuestionType.SAME:
+    def _compare_values(question_template, resolution_date_value, forecast_due_date_value):
+        """Compare resolution-date and due-date values according to the question template."""
+        if question_template == QuestionTemplate.SAME:
             return resolution_date_value == forecast_due_date_value
-        elif question_type == QuestionType.SAME_OR_MORE:
+        elif question_template == QuestionTemplate.SAME_OR_MORE:
             return resolution_date_value >= forecast_due_date_value
-        elif question_type == QuestionType.SAME_OR_LESS:
+        elif question_template == QuestionTemplate.SAME_OR_LESS:
             return resolution_date_value <= forecast_due_date_value
-        elif question_type == QuestionType.MORE:
+        elif question_template == QuestionTemplate.MORE:
             return resolution_date_value > forecast_due_date_value
-        elif question_type == QuestionType.ONE_PERCENT_MORE:
+        elif question_template == QuestionTemplate.ONE_PERCENT_MORE:
             return resolution_date_value >= forecast_due_date_value * 1.01
         else:
-            raise ValueError("Invalid QuestionType")
+            raise ValueError("Invalid QuestionTemplate")
 
     @staticmethod
     def _ffill_dfr(dfr, night):

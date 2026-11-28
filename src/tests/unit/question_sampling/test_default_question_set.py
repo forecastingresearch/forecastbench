@@ -79,7 +79,7 @@ def _metadata(questions: dict[str, pd.DataFrame]) -> list[dict]:
 
 @pytest.fixture()
 def acled_hash_mapping(monkeypatch) -> dict:
-    """ACLED types its questions through its hash mapping, so map the ids the test mints.
+    """ACLED reads each question's template from its hash mapping, so map the ids the test mints.
 
     The worker loads the mapping into the registered source. Patching the attribute first puts
     the source back as it was when the test ends.

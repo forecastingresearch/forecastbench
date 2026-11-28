@@ -645,8 +645,9 @@ class Column:
     lower_is_better: bool | None = None
 
 
-# The projected dates when LLMs match the superforecasters: by question subset, then by
-# leaderboard, the lower bound, the upper bound and the intersection, or None without one.
+# The projected dates when LLMs match the superforecasters: by source type (dataset, market, or
+# overall, the two together), then by leaderboard, the lower bound, the upper bound and the
+# intersection, or None without one.
 type ParityDates = dict[str, dict[str, dict[str, str] | None]]
 
 

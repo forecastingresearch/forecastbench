@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sources.wikipedia import QuestionType, WikipediaSource
+from sources.wikipedia import QuestionTemplate, WikipediaSource
 from tests.factories import make_forecast_df, make_question_df, make_resolution_df
 
 # ---------------------------------------------------------------------------
@@ -19,38 +19,38 @@ class TestCompareValues:
     """Parametrized tests for WikipediaSource._compare_values."""
 
     @pytest.mark.parametrize(
-        "question_type,res_val,due_val,expected",
+        "question_template,res_val,due_val,expected",
         [
             # SAME
-            (QuestionType.SAME, 100, 100, True),
-            (QuestionType.SAME, 101, 100, False),
-            (QuestionType.SAME, 99, 100, False),
+            (QuestionTemplate.SAME, 100, 100, True),
+            (QuestionTemplate.SAME, 101, 100, False),
+            (QuestionTemplate.SAME, 99, 100, False),
             # SAME_OR_MORE
-            (QuestionType.SAME_OR_MORE, 100, 100, True),
-            (QuestionType.SAME_OR_MORE, 101, 100, True),
-            (QuestionType.SAME_OR_MORE, 99, 100, False),
+            (QuestionTemplate.SAME_OR_MORE, 100, 100, True),
+            (QuestionTemplate.SAME_OR_MORE, 101, 100, True),
+            (QuestionTemplate.SAME_OR_MORE, 99, 100, False),
             # SAME_OR_LESS
-            (QuestionType.SAME_OR_LESS, 100, 100, True),
-            (QuestionType.SAME_OR_LESS, 99, 100, True),
-            (QuestionType.SAME_OR_LESS, 101, 100, False),
+            (QuestionTemplate.SAME_OR_LESS, 100, 100, True),
+            (QuestionTemplate.SAME_OR_LESS, 99, 100, True),
+            (QuestionTemplate.SAME_OR_LESS, 101, 100, False),
             # MORE
-            (QuestionType.MORE, 101, 100, True),
-            (QuestionType.MORE, 100, 100, False),
-            (QuestionType.MORE, 99, 100, False),
+            (QuestionTemplate.MORE, 101, 100, True),
+            (QuestionTemplate.MORE, 100, 100, False),
+            (QuestionTemplate.MORE, 99, 100, False),
             # ONE_PERCENT_MORE
-            (QuestionType.ONE_PERCENT_MORE, 101, 100, True),
-            (QuestionType.ONE_PERCENT_MORE, 100.99, 100, False),
-            (QuestionType.ONE_PERCENT_MORE, 100, 100, False),
-            (QuestionType.ONE_PERCENT_MORE, 1010, 1000, True),
-            (QuestionType.ONE_PERCENT_MORE, 1009.99, 1000, False),
+            (QuestionTemplate.ONE_PERCENT_MORE, 101, 100, True),
+            (QuestionTemplate.ONE_PERCENT_MORE, 100.99, 100, False),
+            (QuestionTemplate.ONE_PERCENT_MORE, 100, 100, False),
+            (QuestionTemplate.ONE_PERCENT_MORE, 1010, 1000, True),
+            (QuestionTemplate.ONE_PERCENT_MORE, 1009.99, 1000, False),
         ],
     )
-    def test_compare_values(self, question_type, res_val, due_val, expected):
-        result = WikipediaSource._compare_values(question_type, res_val, due_val)
+    def test_compare_values(self, question_template, res_val, due_val, expected):
+        result = WikipediaSource._compare_values(question_template, res_val, due_val)
         assert result == expected
 
-    def test_invalid_question_type_raises(self):
-        with pytest.raises(ValueError, match="Invalid QuestionType"):
+    def test_invalid_question_template_raises(self):
+        with pytest.raises(ValueError, match="Invalid QuestionTemplate"):
             WikipediaSource._compare_values("not_a_type", 100, 100)
 
 
@@ -822,7 +822,7 @@ def test_read_wikipedia_fetch_files_keeps_empty_pages_and_skips_non_jsonl():
 # _resolve / _resolve_single_question orchestration
 # ---------------------------------------------------------------------------
 #
-# Hand-computed oracles from each page's question type in ``sources.wikipedia._PAGES``:
+# Hand-computed oracles from each page's question template in ``sources.wikipedia._PAGES``:
 #   FIDE_rankings_elo_rating           ONE_PERCENT_MORE  (res >= due * 1.01)
 #   FIDE_rankings_ranking              SAME_OR_LESS      (res <= due)
 #   List_of_world_records_in_swimming  SAME              (res == due)
@@ -1158,7 +1158,7 @@ class TestWikipediaResolveEdgeCases:
         assert bool(out["resolved"].iloc[0]) is False
         assert pd.isna(out["resolved_to"].iloc[0])
 
-    def test_unknown_id_root_question_type_nullifies_to_nan(self):
+    def test_unknown_id_root_question_template_nullifies_to_nan(self):
         """An id_root with no ``_PAGES`` entry resolves to NaN and is flagged resolved."""
         src = _wiki_source(
             {"hX": {"id_root": "NOT_A_REAL_PAGE_ROOT", "id_field_value": "Player X"}}
