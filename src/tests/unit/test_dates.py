@@ -2,20 +2,7 @@
 
 from datetime import date, datetime, timezone
 
-import pytest
-
 from core import dates
-
-
-class TestConvertIsoStrToDate:
-    """Test ISO string to date conversion."""
-
-    def test_valid_date(self):
-        assert dates.convert_iso_str_to_date("2025-01-15") == date(2025, 1, 15)
-
-    def test_invalid_format_raises(self):
-        with pytest.raises(ValueError):
-            dates.convert_iso_str_to_date("01-15-2025")
 
 
 class TestGetDateFunctions:
@@ -40,12 +27,6 @@ class TestGetDateFunctions:
         result = dates.get_datetime_today()
         assert result.tzinfo is not None
 
-    def test_get_datetime_today_midnight(self):
-        result = dates.get_datetime_today_midnight()
-        assert result.hour == 0
-        assert result.minute == 0
-        assert result.second == 0
-
     def test_get_datetime_now_format(self):
         result = dates.get_datetime_now()
         # Should be ISO format with seconds precision
@@ -69,10 +50,6 @@ class TestEpochConversions:
     def test_epoch_ms_to_iso(self):
         result = dates.convert_epoch_time_in_ms_to_iso(1705524187192)
         assert result == "2024-01-17T20:43:07+00:00"
-
-    def test_epoch_ms_to_datetime(self):
-        result = dates.convert_epoch_in_ms_to_datetime(1705524187192)
-        assert result.year == 2024
 
 
 class TestZuluConversions:
@@ -103,19 +80,3 @@ class TestDatetimeConversions:
         result = dates.convert_iso_date_to_epoch_time(d)
         assert isinstance(result, int)
         assert result > 0
-
-    def test_change_timezone_to_utc(self):
-        result = dates.change_timezone_to_utc("2023-06-22T15:00:00.000-04:00")
-        assert result == "2023-06-22T19:00:00+00:00"
-
-    def test_convert_datetime_str_to_iso_utc_zulu(self):
-        result = dates.convert_datetime_str_to_iso_utc("2023-06-22T19:00:00Z")
-        assert result == "2023-06-22T19:00:00+00:00"
-
-    def test_convert_datetime_str_to_iso_utc_with_offset(self):
-        result = dates.convert_datetime_str_to_iso_utc("2023-06-22T15:00:00.000-04:00")
-        assert result == "2023-06-22T19:00:00+00:00"
-
-    def test_convert_datetime_str_invalid_raises(self):
-        with pytest.raises(ValueError):
-            dates.convert_datetime_str_to_iso_utc("not-a-date")

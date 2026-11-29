@@ -1,20 +1,12 @@
 """ACLED shared helpers.
 
 Light home of ACLED's pure computation, the aggregations its questions resolve on, which
-`sources.acled` calls: the module imports only pandas and the lightweight metadata layer at load
-time. The ``SOURCE_INTRO``/``RESOLUTION_CRITERIA`` constants are kept as a backwards-compatible
-re-export of ``_metadata`` and are no longer read by ``question_curation``.
+`sources.acled` calls: beyond the standard library, the module imports only pandas.
 """
 
 from datetime import timedelta
 
 import pandas as pd
-
-from sources._metadata import SOURCE_METADATA
-
-SOURCE_INTRO = SOURCE_METADATA["acled"]["source_intro"]
-RESOLUTION_CRITERIA = SOURCE_METADATA["acled"]["resolution_criteria"]
-
 
 # ACLED has served some countries under more than one spelling, so the question bank holds
 # questions under each of them. A question resolves on the events recorded under any spelling of

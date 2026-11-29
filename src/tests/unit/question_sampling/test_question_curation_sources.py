@@ -8,7 +8,6 @@ from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
 
 
 def test_infer_not_sampled():
-    assert "infer" not in question_curation.MARKET_SOURCES
     assert "infer" not in question_curation.FREEZE_QUESTION_MARKET_SOURCES
 
 
@@ -30,7 +29,6 @@ def test_yfinance_still_a_dataset_source_for_resolution():
 
 
 def test_manifold_not_sampled():
-    assert "manifold" not in question_curation.MARKET_SOURCES
     assert "manifold" not in question_curation.FREEZE_QUESTION_MARKET_SOURCES
 
 
@@ -43,6 +41,5 @@ def test_the_sampled_sources_are_walked_markets_first_in_the_benchmarks_order():
     markets = ["metaculus", "kalshi", "polymarket"]
     datasets = ["acled", "dbnomics", "fred", "serpapi", "yfinance"]
 
-    assert question_curation.MARKET_SOURCES == markets
     assert question_curation.DATA_SOURCES == datasets
     assert list(question_curation.FREEZE_QUESTION_SOURCES) == markets + datasets

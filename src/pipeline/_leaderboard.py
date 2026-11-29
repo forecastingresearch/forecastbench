@@ -899,7 +899,6 @@ def get_confidence_interval(
     source_type: str,
     primary_scoring_func: DifficultyAdjustment | None,
     method: str = "percentile",
-    show_histograms: bool = False,
 ) -> pd.DataFrame:
     """Calculate confidence intervals for leaderboard scores.
 
@@ -910,7 +909,6 @@ def get_confidence_interval(
         primary_scoring_func (DifficultyAdjustment | None): Function to compute the
                      primary overall score.
         method (str): CI calculation method, either 'percentile' or 'bca'.
-        show_histograms (bool): Whether to display simulated score histograms.
 
     Returns:
         pd.DataFrame: Leaderboard with added lower and upper CI columns.
@@ -918,28 +916,6 @@ def get_confidence_interval(
     logger.info(colored("Calculating CIs", "red"))
     if source_type not in ["dataset", "market", "overall"]:
         raise ValueError(f"source type {source_type} not valid.")
-
-    if show_histograms:
-        models: list[str] = [
-            # list model_pk's to plot
-        ]
-        if models:
-            import plotly.graph_objects as go
-
-            fig = go.Figure()
-            for model in models:
-                fig.add_trace(
-                    go.Histogram(
-                        x=df_simulated_scores.loc[model].values, name=str(model), opacity=0.7
-                    )
-                )
-            fig.update_layout(
-                barmode="overlay",
-                title="Simulated Score Distributions",
-                xaxis_title="Score",
-                yaxis_title="Count",
-            )
-            fig.show()
 
     alpha = 0.05
     lower_alpha = alpha / 2

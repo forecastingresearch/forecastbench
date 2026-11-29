@@ -358,14 +358,6 @@ def _identity_for_explicit_keys(
     )
 
 
-def identity_for_model_run_and_forecast_variant(
-    model_run_key: str,
-    forecast_variant_key: str,
-) -> ForecastBenchLLMIdentity:
-    """Return normalized identity semantics for explicit model-run and variant keys."""
-    return _identity_for_explicit_keys(model_run_key, forecast_variant_key)
-
-
 type LegacyModelRunDeclaration = tuple[model_runs.ModelRun, ForecastVariant]
 
 

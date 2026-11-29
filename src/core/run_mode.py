@@ -36,11 +36,6 @@ class RunMode(str, Enum):
         return self is RunMode.TEST
 
     @property
-    def is_prod(self) -> bool:
-        """Return whether this mode should run production workloads."""
-        return self is RunMode.PROD
-
-    @property
     def output_file_prefix(self) -> str:
         """Return the file prefix for outputs written in this run mode."""
         if self.is_test:

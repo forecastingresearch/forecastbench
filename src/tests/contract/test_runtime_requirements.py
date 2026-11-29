@@ -317,9 +317,6 @@ IMPORT_NAMES = {"fri-utils": "utils", "slack-sdk": "slack_sdk"}
 # `google-cloud-secret-manager`, which requires `google-api-core` (their package metadata), and
 # every bundle installs fri-utils.
 GOOGLE_MODULES_INSTALLED_WITH = {"utils": ("google.cloud.secretmanager", "google.api_core")}
-# Imported only inside the leaderboard's histograms of the simulated scores, which only a local run
-# shows.
-LOCAL_ONLY_PACKAGES = {"plotly"}
 # Imports inside functions that no job deployed from a Makefile calls, which the walk leaves out.
 # The jobs that reach the Slack module, `adapters.git` or the leaderboard computation only through
 # them install none of `slack_sdk`, GitPython, SciPy and joblib.
@@ -460,7 +457,7 @@ def test_deploy_requirements_cover_what_the_registry_components_import(makefile_
                 )
             )
         }
-        uninstalled = needed - LOCAL_ONLY_PACKAGES - installed
+        uninstalled = needed - installed
         assert not uninstalled, (
             f"{makefile_path.parent.relative_to(SRC)} ({upload_dir}) imports "
             f"{sorted(uninstalled)} and does not install them"
@@ -526,7 +523,7 @@ def test_the_image_s_requirements_name_every_package_a_step_can_import():
     bundle = image_bundle()
     _missing, third_party = imports_from(bundle, image_entry_points(), SRC)
 
-    for package in {entry.rpartition(":")[2] for entry in third_party} - LOCAL_ONLY_PACKAGES:
+    for package in {entry.rpartition(":")[2] for entry in third_party}:
         if package == "google":
             assert any(name.startswith("google-") for name in requirements)
             continue

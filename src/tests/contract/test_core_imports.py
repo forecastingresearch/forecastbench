@@ -14,10 +14,10 @@ from tests._harness.logging_changes import first_import_that_changes_logging
 
 CORE = Path(__file__).resolve().parents[2] / "core"
 # What a job that reaches a `core` module installs. pandas and pandera, and numpy as pandas needs
-# it. pytz and dateutil for `core/dates.py` only: the jobs that import it, the 22 job entry points
-# under `orchestration/`, pin `pandas>=2.2.2,<3.0`, and pandas 2 requires both; the image's root
-# `requirements.txt` names both. `compress_buckets` stages `core` and imports `core.decorator` only.
-THIRD_PARTY = {"dateutil", "numpy", "pandas", "pandera", "pytz"}
+# it. pytz for `core/dates.py` only: the jobs that import it, the 22 job entry points under
+# `orchestration/`, pin `pandas>=2.2.2,<3.0`, and pandas 2 requires it; the image's root
+# `requirements.txt` names it. `compress_buckets` stages `core` and imports `core.decorator` only.
+THIRD_PARTY = {"numpy", "pandas", "pandera", "pytz"}
 
 
 def imported_top_level_modules(path: Path) -> set[str]:
