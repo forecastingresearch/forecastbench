@@ -41,7 +41,7 @@ LLM, HUMAN = Audience.LLM, Audience.HUMAN
 NIGHT = date(2026, 6, 1)  # the night the leaderboards are computed for
 
 
-def no_questions(candidates, cfg, meta, random_state, forecast_datetime):
+def no_questions(candidates, cfg, meta, random_state, forecast_due_date):
     return {LLM: candidates, HUMAN: candidates}
 
 

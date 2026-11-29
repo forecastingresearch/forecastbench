@@ -2,7 +2,7 @@
 
 import logging
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from functools import partial
 from typing import cast
 
@@ -23,6 +23,10 @@ from ._sampling import (
 
 logger = logging.getLogger(__name__)
 
+# The time zone of the datetimes stored in the question bank. A market's days to close are counted
+# from the due date's midnight in it.
+DUE_DATE_TIMEZONE = timezone.utc
+
 # Column order of the questions in the published question set files.
 QUESTION_SET_COLUMNS = [
     "id",
@@ -42,12 +46,12 @@ QUESTION_SET_COLUMNS = [
 ]
 
 
-def build_question_set(questions: dict, forecast_datetime: datetime) -> pd.DataFrame:
+def build_question_set(questions: dict, forecast_due_date: date) -> pd.DataFrame:
     """Assemble the sampled questions into the rows of a question set.
 
     Args:
         questions (dict): Source data keyed by source name, each with "dfq" DataFrame
-        forecast_datetime (datetime): The forecast due date, from which the resolution dates of
+        forecast_due_date (date): The forecast due date, from which the resolution dates of
             dataset questions are computed
 
     Returns
@@ -57,7 +61,7 @@ def build_question_set(questions: dict, forecast_datetime: datetime) -> pd.DataF
     def forecast_horizons_to_resolution_dates(forecast_horizons: list[int] | str) -> list | str:
         return (
             [
-                (forecast_datetime + timedelta(days=day)).date().isoformat()  # type: ignore[arg-type]
+                (forecast_due_date + timedelta(days=day)).isoformat()  # type: ignore[arg-type]
                 for day in forecast_horizons
             ]
             if forecast_horizons != "N/A"
@@ -84,7 +88,7 @@ def stratified(
     cfg: QuestionSamplingConfig,
     meta: Table,
     random_state: int | RandomState | None,
-    forecast_datetime: datetime,
+    forecast_due_date: date,
 ) -> dict[Audience, DataFrame[QuestionSetFrame]]:
     """Draw the LLM set by source, category and market bins, and the human set from it.
 
@@ -100,13 +104,15 @@ def stratified(
         random_state (int | RandomState | None): One generator for every draw of the run, LLM and
             human set alike, so sources draw independently of each other. An int seeds one.
             ``None`` draws from numpy's global generator.
-        forecast_datetime (datetime): The forecast due date, at midnight; tz-aware UTC, like the
-            datetimes stored in the question bank
+        forecast_due_date (date): The forecast due date. Markets are binned by the days from its
+            midnight in `DUE_DATE_TIMEZONE` to their close; dataset questions resolve on the dates
+            its horizons reach
 
     Returns
         question_sets (dict[Audience, DataFrame[QuestionSetFrame]]): The rows of each set
     """
     random_state = _as_random_state(random_state)
+    forecast_datetime = datetime.combine(forecast_due_date, time(), tzinfo=DUE_DATE_TIMEZONE)
 
     shares = {source: share for (source, _question_type), share in cfg.shares.items()}
     sizes = cfg.question_set_sizes
@@ -170,9 +176,9 @@ def stratified(
     # Every sampler's sets go into a `QuestionSet`, which validates them as `QuestionSetFrame`.
     return {
         Audience.LLM: cast(
-            DataFrame[QuestionSetFrame], build_question_set(LLM_QUESTIONS, forecast_datetime)
+            DataFrame[QuestionSetFrame], build_question_set(LLM_QUESTIONS, forecast_due_date)
         ),
         Audience.HUMAN: cast(
-            DataFrame[QuestionSetFrame], build_question_set(HUMAN_QUESTIONS, forecast_datetime)
+            DataFrame[QuestionSetFrame], build_question_set(HUMAN_QUESTIONS, forecast_due_date)
         ),
     }

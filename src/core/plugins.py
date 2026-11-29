@@ -1,7 +1,7 @@
 """The call signature of every function a benchmark can supply in a config field."""
 
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -22,9 +22,9 @@ from .types import (
 if TYPE_CHECKING:
     from .benchmark import QuestionSamplingConfig
 
-# The last argument is the forecast due date at midnight, tz-aware UTC.
+# The last argument is the forecast due date.
 type Sampler = Callable[
-    [Candidates, QuestionSamplingConfig, Table, RandomState | None, datetime],
+    [Candidates, QuestionSamplingConfig, Table, RandomState | None, date],
     dict[Audience, DataFrame[QuestionSetFrame]],
 ]
 # The candidates it keeps, given the candidates and the benchmark's own metadata.

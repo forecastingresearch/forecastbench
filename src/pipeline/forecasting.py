@@ -169,10 +169,11 @@ class ForecastingBenchmark(Benchmark):
         for by_source in candidates.values():
             for source_name, dfq in by_source.items():
                 logger.info(f"Kept {len(dfq):,} questions from {source_name} after the filters.")
-        question_sets = cfg.sampler(candidates, cfg, meta, random_state, forecast_datetime)
+        forecast_due_date = forecast_datetime.date()
+        question_sets = cfg.sampler(candidates, cfg, meta, random_state, forecast_due_date)
         question_set = QuestionSet(
             benchmark=self.name,
-            forecast_due_date=forecast_datetime.date(),
+            forecast_due_date=forecast_due_date,
             llm=question_sets[Audience.LLM],
             human=question_sets[Audience.HUMAN],
         )

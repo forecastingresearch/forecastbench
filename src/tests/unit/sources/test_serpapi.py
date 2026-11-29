@@ -2,7 +2,7 @@
 
 import json
 from copy import deepcopy
-from datetime import date, datetime
+from datetime import date
 from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -182,7 +182,7 @@ def test_each_api_fetches_updates_and_serializes(source, monkeypatch, tmp_path, 
     published["resolution_criteria"] = get_resolution_criteria(
         published, source.resolution_criteria
     )
-    questions = build_question_set({"serpapi": {"dfq": published}}, datetime(2026, 9, 16))
+    questions = build_question_set({"serpapi": {"dfq": published}}, date(2026, 9, 16))
     question_set = {"questions": questions.to_dict(orient="records")}
     output_path = tmp_path / "questions.json"
     output_path.write_text(json.dumps(question_set, indent=4, ensure_ascii=False), encoding="utf-8")

@@ -235,6 +235,19 @@ class TestQuestionSetShape:
             else:
                 assert question["resolution_dates"] == "N/A"
 
+    def test_days_to_close_count_from_the_due_date_s_midnight_utc(self, create):
+        """A market closing 8 days and 3 hours after the due date's midnight UTC is in the 8 to 25
+        day bin, which binary samples, though its close, written at -05:00, is on the 7th day."""
+        close = FORECAST_DATETIME + timedelta(days=8, hours=3)
+        markets = _market_questions("pm").assign(
+            market_info_close_datetime=close.astimezone(timezone(timedelta(hours=-5))).isoformat()
+        )
+        questions = {"polymarket": markets, "fred": _dataset_questions("fred")}
+
+        result = create(questions, _metadata(questions))
+
+        assert (result.llm["source"] == "polymarket").sum() == 6
+
     def test_same_seed_gives_the_same_question_sets(self, bank, create):
         questions, dfmeta = bank
         first, second = create(questions, dfmeta, seed=7), create(questions, dfmeta, seed=7)
@@ -254,7 +267,9 @@ class TestQuestionSetShape:
             candidates = prepare_candidates(
                 questions, dfmeta, SOURCES, cfg, FREEZE_DATETIME, FORECAST_DATETIME
             )
-            return stratified(candidates, cfg, pd.DataFrame(), random_state, FORECAST_DATETIME)
+            return stratified(
+                candidates, cfg, pd.DataFrame(), random_state, FORECAST_DATETIME.date()
+            )
 
         by_int, by_generator = sample(0), sample(np.random.RandomState(0))
         for audience in Audience:

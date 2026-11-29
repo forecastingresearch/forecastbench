@@ -24,7 +24,7 @@ from orchestration.func_metadata_tag import main as tag_job
 from orchestration.func_metadata_validate import main as validate_job
 from pipeline import forecasting
 from pipeline._candidates import drop_invalid_questions, drop_missing_freeze_datetime
-from rules import question_filters
+from rules import question_filters, samplers
 from rules._sampling import human_sample_questions
 from tests._golden import check_golden
 from tests.factories import FakeJevClient, make_question_df
@@ -143,7 +143,8 @@ def test_question_set_pipeline_is_deterministic(local_bucket):
 
 
 # Fixed dates so the published filename + resolution dates (and thus the golden) are deterministic.
-# Naive, as the bank's datetimes below are: the freeze datetime is the night's naive midnight.
+# Naive, as the bank's datetimes below are: the freeze datetime is the night's naive midnight, and
+# the sampler counts the days to a close from the due date's naive midnight.
 _CURATE_FREEZE = datetime(2025, 1, 1)
 _CURATE_CLOSE = "2025-03-12T00:00:00"  # due date + 60d: a valid horizon bin, not "too soon"
 # One source per source type, so each takes its source type's whole sampling share. The metadata
@@ -304,6 +305,7 @@ def _run_curate_driver(
     with contextlib.ExitStack() as stack:
         stack.enter_context(patch.object(worker, "BENCHMARKS", {"binary": _CURATE_BINARY}))
         stack.enter_context(patch.object(forecasting, "NIGHT_TIMEZONE", None))
+        stack.enter_context(patch.object(samplers, "DUE_DATE_TIMEZONE", None))
         worker.main()
 
     def _read(target: str) -> pd.DataFrame:

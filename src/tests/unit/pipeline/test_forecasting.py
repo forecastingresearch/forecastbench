@@ -6,7 +6,7 @@ signatures of the config fields they fill.
 
 import json
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from typing import Any
 
 import pandas as pd
@@ -65,7 +65,7 @@ def no_questions(
     cfg: QuestionSamplingConfig,
     meta: Table,
     random_state: RandomState | None,
-    forecast_datetime: datetime,
+    forecast_due_date: date,
 ) -> dict[Audience, DataFrame[QuestionSetFrame]]:
     return {
         Audience.LLM: DataFrame[QuestionSetFrame](),
@@ -341,7 +341,7 @@ class RecordingSampler:
         cfg: QuestionSamplingConfig,
         meta: Table,
         random_state: RandomState | None,
-        forecast_datetime: datetime,
+        forecast_due_date: date,
     ) -> dict[Audience, DataFrame[QuestionSetFrame]]:
         self.calls.append(
             {
@@ -349,7 +349,7 @@ class RecordingSampler:
                 "cfg": cfg,
                 "meta": meta,
                 "random_state": random_state,
-                "forecast_datetime": forecast_datetime,
+                "forecast_due_date": forecast_due_date,
             }
         )
         return {
@@ -493,7 +493,8 @@ def test_create_question_set_samples_each_source_s_eligible_questions_by_source_
     assert candidates[DATASET]["fred"]["id"].tolist() == ["GDP"]
     assert (candidates[DATASET]["fred"]["freeze_datetime"] == "2026-10-15T00:00:00+00:00").all()
     assert call["cfg"] is benchmark.question_sampling
-    assert call["forecast_datetime"] == datetime(2026, 10, 25, tzinfo=timezone.utc)
+    assert call["forecast_due_date"] == date(2026, 10, 25)
+    assert type(call["forecast_due_date"]) is date
     assert call["random_state"] is None
 
 
