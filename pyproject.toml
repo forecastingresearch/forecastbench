@@ -50,8 +50,13 @@ exclude = ["*.md"]
 # The other packages under `src/` hold code that has not moved into a component. No component may
 # import them, and their own imports are not checked.
 #
-# Every contract checks direct imports only. Each component has a rule of its own, so an import
-# that breaks one is reported once, in the module that makes it.
+# Every contract checks direct imports only, so an import that breaks one is reported in the
+# module that makes it.
+#
+# `make lint` runs the contracts by id, from two lists in the root `Makefile`:
+# `IMPORT_CONTRACTS_BLOCKING`, whose broken contracts fail it, and `IMPORT_CONTRACTS_WARN`, whose
+# broken contracts it reports and goes on. A new contract goes in exactly one of the two lists;
+# `src/tests/contract/test_import_contracts.py` fails otherwise.
 [tool.importlinter]
 root_packages = ["adapters", "benchmarks", "core", "main", "pipeline", "rules", "sources"]
 include_external_packages = true

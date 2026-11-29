@@ -10,7 +10,7 @@ The nightly workflow on GCP is described in detail [here](https://github.com/for
 
 TL;DR of the nightly workflow is below; each step starts when the steps it needs have ended, so steps that need different things run side by side:
 
-1. Pull in new questions and resolution values from forecasting platforms and datasets (code `src/questions/`)
+1. Pull in new questions and resolution values from forecasting platforms and datasets (code `src/sources/`, run by the Cloud Run jobs under `src/orchestration/`)
 2. Generate question metadata (invalidate and tag questions) (code `src/metadata/`)
 3. Resolve forecast files (code `src/pipeline/`)
 4. Create leaderboard (code `src/pipeline/_leaderboard.py`, run by `binary`'s `compute_leaderboards` step)
@@ -27,15 +27,19 @@ run, both under `src/pipeline/`. Each step of a benchmark runs as a task of `src
 ├── experiments/                  # Scoring rule experiments
 ├── paper/                        # Inputs to the paper: https://arxiv.org/abs/2409.19839
 ├── src
+│   ├── adapters/                 # The adapters: storage, LLM client, Slack, the datasets repository, the environment and secrets
 │   ├── base_eval/                # Baseline forecasting experiments
-│   ├── helpers/                  # Helper functions that are used across the codebase
+│   ├── benchmarks/               # One package per benchmark, such as `binary`
+│   ├── core/                     # The types, configs, stages and protocols every component shares
+│   ├── helpers/                  # Helpers the sources and the metadata jobs still use
 │   ├── main/                     # The nightly orchestrator, the worker, the job sizes and definitions
 │   ├── metadata/                 # Generate metadata: categorize and validate forecast questions that have been pulled in
 │   ├── nightly_update_workflow/  # The nightly bucket compression job
-│   ├── orchestration/            # Cloud Run function and job entrypoints
+│   ├── orchestration/            # Entry points of the Cloud Run jobs of the sources and the metadata, and the IO they share
 │   ├── pipeline/                 # The benchmark stages, such as resolving the forecast files
-│   ├── questions/                # Pull questions and resolution values into the system
 │   ├── rules/                    # Plug-in functions, such as the sampler that draws the question set
+│   ├── sources/                  # Pull questions and resolution values into the system, one module per source
+│   ├── tests/                    # The test suite; see `src/tests/README.md`
 │   └── www.forecastbench.org/    # Jekyll website
 ```
 
@@ -90,12 +94,13 @@ $ cd src/www.forecastbench.org && bundle exec jekyll s
 ```
 This will serve stand-in files that are under `src/www.forecastbench.org/assets/` where data is required (e.g. the leaderboards and explore chart).
 
-If you want to see recent data on the website, first run the leaderboard code, which will create the folder `src/leaderboards/`. Then, before serving the website, copy that data over (the site build makes the anonymous teams' logos from the documents):
+If you want to see recent data on the website, first run the leaderboard code, which will create the folder `src/leaderboards/` and, for the tournament leaderboard, `src/simulated_llm_parity/`. Then, before serving the website, copy that data over (the site build makes the anonymous teams' logos from the documents):
 
 ```bash
 $ cp src/leaderboards/json/* src/www.forecastbench.org/assets/data/
+$ cp src/simulated_llm_parity/* src/www.forecastbench.org/assets/data/
 ```
-Then set the dates in `src/www.forecastbench.org/_data/leaderboard_updated.yml` to the night of your leaderboard run: they are the dates shown under the leaderboard tables.
+Then set the date of each leaderboard you ran in `src/www.forecastbench.org/_data/leaderboard_updated.yml` to the night of your leaderboard run: they are the dates shown under the leaderboard tables.
 
 NB: `variables.mk` contains both runtime environment variables and variables that are used for deployment. It should not be modified. When running locally, this file will contain the environment variable `RUNNING_LOCALLY=1`.
 
@@ -103,7 +108,9 @@ NB: `variables.mk` contains both runtime environment variables and variables tha
 
 * Formatting and linting: ruff (`ruff format` for formatting, `ruff check` for import sorting, lint
   rules and docstrings), line length 100
-* Run `make lint` to apply formatting and auto-fixes, and check all of the above
+* Run `make lint` to apply formatting and auto-fixes, and check all of the above, the import contracts
+  of `pyproject.toml` (`lint-imports`) and the types (`mypy`); its `lint` target in the `Makefile`
+  lists the steps
 * Configuration is in `pyproject.toml`
 * Functions should use type hints
 * New ForecastBench Python files should not add `from __future__ import annotations`
