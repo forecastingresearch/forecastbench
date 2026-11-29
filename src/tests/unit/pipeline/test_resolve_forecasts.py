@@ -496,6 +496,50 @@ def test_resolve_forecasts_fails_on_a_question_set_that_holds_no_questions(round
     assert round_deps.benchmark_storage.processed_forecast_files == {}
 
 
+def test_resolve_forecasts_fails_on_an_llm_set_that_resolves_to_no_rows(round_deps):
+    """fred's f2 has no value on its date and the market resolved to 0.5; the person is told."""
+    questions = [LLM_SET[2], make_question_set_row("f2", "fred", ["2025-01-31"])]
+    store_question_set(round_deps.benchmark_storage, questions, questions)
+
+    with pytest.raises(QuestionSetNotResolvedError) as error:
+        resolve(round_deps)
+
+    assert str(error.value) == f"The LLM question set due {DUE} resolved to no rows."
+    assert isinstance(error.value.__cause__, ValueError)
+    assert round_deps.benchmark_storage.processed_forecast_files == {}
+    assert round_deps.benchmark_storage.resolution_sets == {}
+    assert round_deps.notifier.warnings[-1] == ODD_MARKET_WARNING
+
+
+def test_resolve_forecasts_fails_on_a_human_set_that_resolves_to_no_rows(round_deps):
+    """Its one question is the LLM set's market that resolved to 0.5, which is dropped."""
+    store_question_set(round_deps.benchmark_storage, LLM_SET, [LLM_SET[2]])
+    files = round_deps.benchmark_storage.forecast_files
+    files[f"{DUE}/{DUE}.E.human.json"] = HUMAN | {"forecasts": forecasts([LLM_SET[2]])}
+
+    with pytest.raises(QuestionSetNotResolvedError) as error:
+        resolve(round_deps)
+
+    assert str(error.value) == f"The human question set due {DUE} resolved to no rows."
+    assert isinstance(error.value.__cause__, ValueError)
+    assert ("binary", f"{DUE}/{DUE}.E.human.json") not in (
+        round_deps.benchmark_storage.processed_forecast_files
+    )
+
+
+def test_resolve_forecasts_logs_totals_over_every_resolution_date(round_deps, caplog):
+    """fred's f1 resolved on two dates and f2 on one; each market and the combination count once."""
+    with caplog.at_level(logging.INFO, logger="pipeline"):
+        resolve(round_deps)
+
+    totals = [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("TOTAL questions")
+    ]
+    assert totals == ["TOTAL questions: 6", "TOTAL questions: 3"]
+
+
 def test_a_round_forecast_on_the_llm_set_only_is_resolved(round_deps):
     del round_deps.benchmark_storage.forecast_files[f"{DUE}/{DUE}.E.human.json"]
 

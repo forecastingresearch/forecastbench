@@ -81,7 +81,8 @@ class HumanSetNotSubsetError(Exception):
 class QuestionSetNotResolvedError(Exception):
     """A round's LLM or human question set could not be resolved, or its resolutions released.
 
-    The message is that of the `ValueError` that stopped it, which is its cause.
+    A set that resolved to no rows could not be resolved. The message is that of the `ValueError`
+    that stopped it, which is its cause.
     """
 
 
@@ -255,8 +256,8 @@ class ForecastingBenchmark(Benchmark):
         Raises:
           FileNotFoundError: A question set a file forecasts is missing from the storage. The files
             processed before it stay stored.
-          QuestionSetNotResolvedError: A question set could not be read, resolved or released. The
-            files processed before it stay stored.
+          QuestionSetNotResolvedError: A question set could not be read, resolved or released, or
+            it resolved to no rows. The files processed before it stay stored.
           pandera.errors.SchemaError: A question set's questions do not fit `QuestionSetFrame`, an
             empty list of questions among them. The files processed before it stay stored.
           ValueError: A forecast file forecasts a dataset question twice on one date.

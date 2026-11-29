@@ -56,6 +56,9 @@ def resolve_llm_question_set(
 
     Returns:
       resolutions (pd.DataFrame): One row per question, direction and resolution date
+
+    Raises:
+      ValueError: The set's questions cannot be resolved, or they resolved to no rows.
     """
     forecast_due_date = question_set.forecast_due_date.isoformat()
     filename = question_set_filename(question_set.forecast_due_date, Audience.LLM)
@@ -81,6 +84,9 @@ def resolve_llm_question_set(
 
     for message in warnings_for_slack:
         deps.notifier.warn(message)
+
+    if df.empty:
+        raise ValueError(f"The LLM question set due {forecast_due_date} resolved to no rows.")
 
     _print_question_set_breakdown(
         human_or_llm="LLM",
@@ -109,6 +115,9 @@ def resolve_human_question_set(
 
     Returns:
       resolutions (pd.DataFrame): One row per question, direction and resolution date
+
+    Raises:
+      ValueError: None of the set's questions is among the LLM set's resolutions.
     """
     forecast_due_date = question_set.forecast_due_date.isoformat()
     df_orig_question_set = question_set.human
@@ -116,6 +125,8 @@ def resolve_human_question_set(
         drop=True
     )
     df = df[QUESTION_SET_FIELDS]
+    if df.empty:
+        raise ValueError(f"The human question set due {forecast_due_date} resolved to no rows.")
 
     _print_question_set_breakdown(
         human_or_llm="HUMAN",
@@ -140,11 +151,7 @@ def _print_question_set_breakdown(
     logger.info("")
     logger.info(f"{human_or_llm} QUESTION SET Breakdown {forecast_due_date}")
 
-    resolution_dates = [df["resolution_date"].unique()]
-    if len(resolution_dates) == 0:
-        logger.error("No resolution dates to breakdown.")
-        return
-    resolution_date = resolution_dates[0]
+    resolution_dates = df["resolution_date"].unique()
 
     def is_combo(x):
         return isinstance(x, tuple)
@@ -152,7 +159,7 @@ def _print_question_set_breakdown(
     def get_df_len(df, single, sources):
         combo_mask = df["id"].apply(is_combo)
         df_tmp = df[~combo_mask] if single else df[combo_mask]
-        df_tmp = df_tmp[df_tmp["resolution_date"].isin(resolution_date)]
+        df_tmp = df_tmp[df_tmp["resolution_date"].isin(resolution_dates)]
         df_tmp = df_tmp[df_tmp["source"].isin(sources)]
         return len(df_tmp) if single else int(len(df_tmp) / 4)
 
@@ -186,7 +193,7 @@ def _print_question_set_breakdown(
     )
     logger.info(f"TOTAL questions: {n_single + n_combo:,}")
 
-    df_res_date = df[df["resolution_date"].isin(resolution_date)]
+    df_res_date = df[df["resolution_date"].isin(resolution_dates)]
     for _, row in df_orig_question_set.iterrows():
         df_tmp = df_res_date[
             (df_res_date["id"] == row["id"]) & (df_res_date["source"] == row["source"])
