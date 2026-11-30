@@ -116,16 +116,14 @@ class QuestionSamplingConfig:
     # Share of its source type's questions that each (source, question type) supplies.
     shares: dict[tuple[str, QuestionType], float]
     question_set_sizes: dict[Audience, dict[SourceType, int]]
-    horizons: list[int]  # days after the forecast due date, for dataset questions
     freeze_window_days: int  # days between question set creation and the forecast due date
-    # Market questions resolving outside this window after the due date are not sampled.
-    market_resolution_window_days: dict[str, int]
     market_value_bins: list[dict[str, float]]  # the weight of each crowd-forecast bin
     time_horizon_bins: list[dict[str, float]]  # the weight of each days-to-resolution bin
     category_weights: dict[str, float]  # the probability each category is kept before binning
     unknown_bin_weight: float  # for questions whose bin cannot be determined
     sampler: Sampler  # draws the question sets from the candidates
-    # Applied to the candidates in order before sampling.
+    # Applied to the candidates in order before sampling: after the step keeps the valid questions
+    # with a freeze value that have not resolved, before it drops the retired and nullified ones.
     filters: list[QuestionFilter] = field(default_factory=list)
 
 

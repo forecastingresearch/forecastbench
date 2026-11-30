@@ -113,9 +113,7 @@ def forecasting_benchmark(
                 Audience.LLM: {MARKET: 250, DATASET: 250},
                 Audience.HUMAN: {MARKET: 130, DATASET: 70},
             },
-            horizons=[7, 30],
             freeze_window_days=10,
-            market_resolution_window_days={"min": 7, "max": 365},
             market_value_bins=[],
             time_horizon_bins=[],
             category_weights={},
@@ -498,6 +496,105 @@ def test_create_question_set_samples_each_source_s_eligible_questions_by_source_
     assert call["random_state"] is None
 
 
+# The columns the step adds to the candidates after the filters, and the ones it drops then.
+ADDED_COLUMNS = ["source_intro", "resolution_criteria", "freeze_datetime"]
+FILTERS_ONLY_COLUMNS = ["valid_question", "resolved", "market_info_resolution_datetime"]
+
+
+def test_create_question_set_hands_the_sampler_the_question_set_s_columns() -> None:
+    _benchmark, sampler = create_tonight(bank_of_two_sources())
+
+    (call,) = sampler.calls
+    kalshi = call["candidates"][MARKET]["kalshi"]
+    assert kalshi[ADDED_COLUMNS].to_dict("records") == [
+        {
+            "source_intro": SOURCES["kalshi"].source_intro,
+            "resolution_criteria": SOURCES["kalshi"].resolution_criteria.format(url="N/A"),
+            "freeze_datetime": "2026-10-15T00:00:00+00:00",
+        }
+    ]
+    for by_source in call["candidates"].values():
+        for dfq in by_source.values():
+            assert not set(FILTERS_ONLY_COLUMNS) & set(dfq.columns)
+
+
+def bank_of_every_kind_of_ineligible_question() -> FakeBenchmarkStorage:
+    """A kalshi and a fred bank, each with one eligible question and one of each ineligible kind.
+
+    Ineligible: invalid, not validated yet, with no metadata row, with no freeze value, resolved,
+    retired and nullified.
+    """
+    storage = bank_of_two_sources()
+    rows: dict[str, list[dict]] = {}
+    for source in ("kalshi", "fred"):
+        retired = sorted(SOURCES[source].retired_question_ids)[0]
+        nullified = sorted(SOURCES[source].get_nullified_ids())[0]
+        eligible = storage.questions[source].iloc[0].to_dict()
+        changes_by_id: list[tuple[str, dict[str, object]]] = [
+            ("invalid", {}),
+            ("not_validated", {}),
+            ("no_metadata", {}),
+            ("no_freeze_value", {"freeze_datetime_value": "N/A"}),
+            ("resolved", {"resolved": True}),
+            (retired, {}),
+            (nullified, {}),
+        ]
+        rows[source] = [eligible] + [
+            eligible | {"id": question_id} | changes for question_id, changes in changes_by_id
+        ]
+    storage.questions = {source: make_question_df(rows[source]) for source in rows}
+    validity = {"invalid": False, "not_validated": ""}
+    storage.shared_metadata = pd.DataFrame(
+        [
+            {"source": source, "id": row["id"], "category": "Economics & Business"}
+            | {"valid_question": validity.get(row["id"], True), "english": True}
+            for source in rows
+            for row in rows[source]
+            if row["id"] != "no_metadata"
+        ]
+    )
+    return storage
+
+
+def test_create_question_set_hands_a_benchmark_with_no_filters_only_eligible_questions() -> None:
+    _benchmark, sampler = create_tonight(bank_of_every_kind_of_ineligible_question())
+
+    (call,) = sampler.calls
+    assert candidate_ids(call["candidates"]) == {"kalshi": ["open"], "fred": ["GDP"]}
+
+
+def test_create_question_set_hands_a_benchmark_s_filters_the_valid_unresolved_questions() -> None:
+    """With a freeze value, and the shared metadata's `category` and `english` beside each one.
+
+    The sources are asked last: a retired and a nullified question are still there, and are
+    dropped after the benchmark's filters.
+    """
+    calls: list[tuple[str, Candidates, Table, date]] = []
+
+    _benchmark, sampler = create_tonight(
+        bank_of_every_kind_of_ineligible_question(), filters=[RecordingFilter("none", calls)]
+    )
+
+    ((_drops, candidates, _meta, _due),) = calls
+    retired_and_nullified = {
+        source: [
+            sorted(SOURCES[source].retired_question_ids)[0],
+            sorted(SOURCES[source].get_nullified_ids())[0],
+        ]
+        for source in ("kalshi", "fred")
+    }
+    assert candidate_ids(candidates) == {
+        "kalshi": ["open", *retired_and_nullified["kalshi"]],
+        "fred": ["GDP", *retired_and_nullified["fred"]],
+    }
+    for by_source in candidates.values():
+        for dfq in by_source.values():
+            assert (dfq["category"] == "Economics & Business").all()
+            assert dfq["english"].eq(True).all()
+    (call,) = sampler.calls
+    assert candidate_ids(call["candidates"]) == {"kalshi": ["open"], "fred": ["GDP"]}
+
+
 def candidate_ids(candidates: Candidates) -> dict[str, list[str]]:
     return {
         source: dfq["id"].tolist()
@@ -509,13 +606,13 @@ def candidate_ids(candidates: Candidates) -> dict[str, list[str]]:
 class RecordingFilter:
     """A filter that drops one source's questions and keeps what each call was given."""
 
-    def __init__(self, drops: str, calls: list[tuple[str, Candidates, Table]]) -> None:
+    def __init__(self, drops: str, calls: list[tuple[str, Candidates, Table, date]]) -> None:
         self.drops = drops
         self.calls = calls
         self.returned: list[Candidates] = []
 
-    def __call__(self, candidates: Candidates, meta: Table) -> Candidates:
-        self.calls.append((self.drops, candidates, meta))
+    def __call__(self, candidates: Candidates, meta: Table, forecast_due_date: date) -> Candidates:
+        self.calls.append((self.drops, candidates, meta, forecast_due_date))
         kept = {
             source_type: {
                 source: dfq.iloc[0:0] if source == self.drops else dfq
@@ -528,24 +625,33 @@ class RecordingFilter:
 
 
 def test_create_question_set_filters_the_candidates_in_order_before_the_sampler_draws() -> None:
-    """Each filter is given the one before's candidates; each, and the sampler, an empty table."""
+    """Each filter is given the one before's candidates; each, and the sampler, an empty table.
+
+    Each filter is given the forecast due date too, as the sampler is.
+    """
     storage = bank_of_two_sources()
-    calls: list[tuple[str, Candidates, Table]] = []
+    calls: list[tuple[str, Candidates, Table, date]] = []
     drop_fred, drop_kalshi = RecordingFilter("fred", calls), RecordingFilter("kalshi", calls)
 
     _benchmark, sampler = create_tonight(storage, filters=[drop_fred, drop_kalshi])
 
-    assert [(drops, candidate_ids(candidates)) for drops, candidates, _meta in calls] == [
+    assert [(drops, candidate_ids(candidates)) for drops, candidates, _meta, _due in calls] == [
         ("fred", {"kalshi": ["open"], "fred": ["GDP"]}),
         ("kalshi", {"kalshi": ["open"], "fred": []}),
     ]
+    for *_given, forecast_due_date in calls:
+        assert forecast_due_date == date(2026, 10, 25)
+        assert type(forecast_due_date) is date
     (call,) = sampler.calls
     assert candidate_ids(call["candidates"]) == {"kalshi": [], "fred": []}
     (last,) = drop_kalshi.returned
     for source_type, by_source in last.items():
         for source, dfq in by_source.items():
-            pd.testing.assert_frame_equal(call["candidates"][source_type][source], dfq)
-    for given in [filter_meta for _drops, _candidates, filter_meta in calls] + [call["meta"]]:
+            pd.testing.assert_frame_equal(
+                call["candidates"][source_type][source].drop(columns=ADDED_COLUMNS),
+                dfq.drop(columns=FILTERS_ONLY_COLUMNS),
+            )
+    for given in [filter_meta for _drops, _candidates, filter_meta, _due in calls] + [call["meta"]]:
         assert given.empty
 
 
@@ -553,13 +659,28 @@ def test_create_question_set_leaves_out_a_source_whose_bank_is_empty() -> None:
     """A source with questions none of which is eligible keeps its empty frame instead."""
     storage = bank_of_two_sources()
     storage.questions["kalshi"] = pd.DataFrame(columns=constants.QUESTION_FILE_COLUMNS)
-    storage.questions["fred"]["forecast_horizons"] = [[]]
+    storage.questions["fred"]["resolved"] = True
 
     _benchmark, sampler = create_tonight(storage)
 
     (call,) = sampler.calls
     assert list(call["candidates"]) == [DATASET]
     assert call["candidates"][DATASET]["fred"].empty
+
+
+def test_create_question_set_keeps_the_empty_frame_of_a_market_source_with_no_eligible_question():
+    """The sampler is handed the source's empty frame, with the columns of its candidates."""
+    _benchmark, eligible = create_tonight(bank_of_two_sources())
+    storage = bank_of_two_sources()
+    storage.questions["kalshi"] = storage.questions["kalshi"].iloc[[1]]  # resolved
+
+    _benchmark, sampler = create_tonight(storage)
+
+    (call,) = sampler.calls
+    kalshi = call["candidates"][MARKET]["kalshi"]
+    assert kalshi.empty
+    assert list(kalshi.columns) == list(eligible.calls[0]["candidates"][MARKET]["kalshi"].columns)
+    assert candidate_ids(call["candidates"])["fred"] == ["GDP"]
 
 
 @pytest.mark.parametrize("seed", [7, 0])

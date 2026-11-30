@@ -1,5 +1,7 @@
 """`binary` holds the values of today's benchmark."""
 
+from datetime import date, datetime, timedelta, timezone
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -9,13 +11,21 @@ from utils.llm.provider_registry import PROVIDERS
 from benchmarks.binary import binary
 from core import constants
 from core.constants import BENCHMARK_NAME, PUBLICATION_LEAD_DAYS
-from core.types import Audience, QuestionsWithoutEffectError, QuestionType, SourceType
+from core.types import (
+    Audience,
+    Candidates,
+    QuestionsWithoutEffectError,
+    QuestionType,
+    SourceType,
+)
 from pipeline._resolution._impute import impute_missing_forecasts
 from rules.scoring import brier
 from sources import MARKET_SOURCE_NAMES
 from tests.factories import make_leaderboard_entries
 
 SAMPLING = binary.question_sampling
+# The due date of the question sets the filters are run for.
+DUE = date(2026, 10, 13)
 
 
 def test_binary_samples_binary_questions_from_three_markets_and_five_datasets():
@@ -54,8 +64,39 @@ def test_the_llm_set_has_500_questions_and_the_human_set_200():
     }
 
 
+def kept_by_binary_s_filters(candidates: Candidates) -> Candidates:
+    """The candidates `binary`'s own filters keep, on a question set due on DUE."""
+    for question_filter in SAMPLING.filters:
+        candidates = question_filter(candidates, pd.DataFrame(), DUE)
+    return candidates
+
+
 def test_a_market_is_sampled_when_it_resolves_between_a_week_and_a_year_after_the_due_date():
-    assert SAMPLING.market_resolution_window_days == {"min": 7, "max": 365}
+    """From just after the end of the due date plus 7 days to its midnight plus 365 days."""
+    midnight = datetime(2026, 10, 13, tzinfo=timezone.utc)
+    end_of_week = midnight + timedelta(days=8) - timedelta(microseconds=1)
+    closes = {
+        "end_of_the_week": end_of_week,
+        "just_after_the_week": end_of_week + timedelta(microseconds=1),
+        "a_year_on": midnight + timedelta(days=365),
+        "just_after_a_year": midnight + timedelta(days=365, microseconds=1),
+    }
+    markets = pd.DataFrame(
+        {
+            "id": list(closes),
+            "market_info_close_datetime": [close.isoformat() for close in closes.values()],
+            "market_info_resolution_datetime": "N/A",
+            "english": True,
+            "category": "Sports",
+        }
+    )
+
+    kept = kept_by_binary_s_filters({SourceType.MARKET: {"kalshi": markets}})
+
+    assert kept[SourceType.MARKET]["kalshi"]["id"].tolist() == [
+        "just_after_the_week",
+        "a_year_on",
+    ]
 
 
 def test_the_question_set_is_created_ten_days_before_its_forecast_due_date():
@@ -67,9 +108,52 @@ def test_the_market_sources_skip_what_the_freeze_window_makes_unpublishable():
     assert PUBLICATION_LEAD_DAYS == SAMPLING.freeze_window_days
 
 
+def test_english_and_the_category_drop_a_question_before_a_rule_that_cannot_read_it():
+    """A market whose close is unreadable and a dataset question whose horizons are null are
+    dropped, not fatal, when they are not English or in "Other"; the questions beside them stay."""
+    close = (datetime(2026, 10, 13, tzinfo=timezone.utc) + timedelta(days=30)).isoformat()
+    markets = pd.DataFrame(
+        {
+            "id": ["kept", "not_english_unreadable_close"],
+            "market_info_close_datetime": [close, "not a datetime"],
+            "market_info_resolution_datetime": "N/A",
+            "english": [True, False],
+            "category": "Sports",
+        }
+    )
+    datasets = pd.DataFrame(
+        {
+            "id": ["kept", "other_null_horizons"],
+            "forecast_horizons": [[7, 30], None],
+            "english": True,
+            "category": ["Economics & Business", "Other"],
+        }
+    )
+
+    kept = kept_by_binary_s_filters(
+        {SourceType.MARKET: {"kalshi": markets}, SourceType.DATASET: {"fred": datasets}}
+    )
+
+    assert kept[SourceType.MARKET]["kalshi"]["id"].tolist() == ["kept"]
+    assert kept[SourceType.DATASET]["fred"]["id"].tolist() == ["kept"]
+
+
 def test_dataset_questions_are_asked_at_the_horizons_the_sources_mint():
-    assert SAMPLING.horizons == [7, 30, 90, 180, 365]
-    assert SAMPLING.horizons == constants.FORECAST_HORIZONS_IN_DAYS
+    """Every horizon the sources mint, and no other."""
+    minted = list(constants.FORECAST_HORIZONS_IN_DAYS)
+    questions = pd.DataFrame(
+        {
+            "id": ["minted", "one_more"],
+            "forecast_horizons": [minted, minted + [1095]],
+            "english": True,
+            "category": "Economics & Business",
+        }
+    )
+
+    kept = kept_by_binary_s_filters({SourceType.DATASET: {"fred": questions}})
+
+    assert kept[SourceType.DATASET]["fred"]["forecast_horizons"].tolist() == [minted, minted]
+    assert minted == [7, 30, 90, 180, 365]
 
 
 def test_market_questions_between_10_and_90_percent_are_weighted_evenly():

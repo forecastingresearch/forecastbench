@@ -477,9 +477,10 @@ class QuestionSetFrame(pa.DataFrameModel):
 # Rows that have no named schema: a metadata table, a leaderboard's rows, a released output.
 type Table = pd.DataFrame
 
-# What a benchmark samples from: the eligible questions of each source it names, joined with the
-# shared metadata, by source type and then by source. A source whose bank holds no question is left
-# out; a source whose questions are all ineligible keeps an empty frame.
+# The questions of each source a benchmark names, joined with the shared metadata, by source type
+# and then by source; the question filters narrow them to the eligible ones the sampler draws from.
+# A source whose bank holds no question is left out; a source whose questions are all ineligible
+# keeps an empty frame.
 type Candidates = dict[SourceType, dict[str, pd.DataFrame]]
 
 # One forecast on one question: a probability, for a binary question or one direction of a

@@ -17,7 +17,6 @@ from core.types import (
     SourceType,
 )
 from main.registries import SOURCES
-from pipeline._candidates import drop_questions_that_resolve_too_soon
 from pipeline._resolution._impute import impute_missing_forecasts
 from pipeline._resolution._prepare import check_and_prepare_forecast_file, set_resolution_dates
 from pipeline._resolution.explode_question_set import explode_question_set, get_resolution_dates
@@ -33,6 +32,18 @@ from tests.factories import (
     make_question_set_df,
     make_resolution_df,
 )
+
+
+def _kept_by_binary_s_filters(dfq: pd.DataFrame, forecast_due_date: date) -> list[str]:
+    """Return the ids `binary`'s own filters keep, in order, of English questions in a category."""
+    candidates = {
+        SourceType.MARKET: {
+            "kalshi": dfq.assign(english=True, category="Economics & Business"),
+        }
+    }
+    for question_filter in binary.question_sampling.filters:
+        candidates = question_filter(candidates, pd.DataFrame(), forecast_due_date)
+    return candidates[SourceType.MARKET]["kalshi"]["id"].tolist()
 
 
 def _ts(year, month, day, hour=0):
@@ -1397,13 +1408,8 @@ class TestUpdate:
         row = result.dfq.loc[result.dfq["id"] == "KXSPORTS-001"].iloc[0]
 
         assert row["market_info_close_datetime"] == "2026-07-25T05:00:00+00:00"
-        curated = drop_questions_that_resolve_too_soon(
-            source_type=SourceType.MARKET,
-            dfq=result.dfq,
-            forecast_datetime=datetime(2026, 8, 2, tzinfo=timezone.utc),
-            cfg=binary.question_sampling,
-        )
-        assert curated.empty
+        assert _kept_by_binary_s_filters(result.dfq, date(2026, 8, 2)) == []
+        assert _kept_by_binary_s_filters(result.dfq, date(2026, 7, 1)) == [row["id"]]
 
     @patch.object(KalshiSource, "_build_resolution_df")
     @patch.object(KalshiSource, "_get_market")
@@ -1430,13 +1436,8 @@ class TestUpdate:
 
         assert bool(row["resolved"]) is False
         assert row["market_info_close_datetime"] == "2026-07-24T05:00:00+00:00"
-        curated = drop_questions_that_resolve_too_soon(
-            source_type=SourceType.MARKET,
-            dfq=result.dfq,
-            forecast_datetime=datetime(2026, 8, 2, tzinfo=timezone.utc),
-            cfg=binary.question_sampling,
-        )
-        assert curated.empty
+        assert _kept_by_binary_s_filters(result.dfq, date(2026, 8, 2)) == []
+        assert _kept_by_binary_s_filters(result.dfq, date(2026, 7, 1)) == [row["id"]]
 
     @patch.object(KalshiSource, "_build_resolution_df")
     @patch.object(KalshiSource, "_get_market")

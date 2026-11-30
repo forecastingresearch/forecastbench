@@ -7,14 +7,14 @@ human set is a subset of the LLM set.
 
 import contextlib
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from unittest.mock import patch
 
 import pandas as pd
 
 from benchmarks.binary import binary
 from core import constants
-from core.types import Audience, Candidates, QuestionType, SourceType
+from core.types import Audience, QuestionType, SourceType
 from helpers import question_curation
 from main import worker
 from main.registries import SOURCES
@@ -23,8 +23,8 @@ from metadata import _validate as validate
 from orchestration.func_metadata_tag import main as tag_job
 from orchestration.func_metadata_validate import main as validate_job
 from pipeline import forecasting
-from pipeline._candidates import drop_invalid_questions, drop_missing_freeze_datetime
-from rules import question_filters, samplers
+from pipeline._candidates import has_freeze_value, join_shared_metadata, valid
+from rules import _due_date, question_filters
 from rules._sampling import human_sample_questions
 from tests._golden import check_golden
 from tests.factories import FakeJevClient, make_question_df
@@ -92,16 +92,14 @@ def _run_metadata_jobs(
 
 def _valid_questions(local_bucket, meta: pd.DataFrame) -> pd.DataFrame:
     """Curate's intake: per source, drop invalid + freeze-less questions, then non-English ones."""
-    candidates: Candidates = {}
-    for source in _SOURCES:
-        dfq = local_bucket.read_questions(source)
-        dfq["source"] = source
-        dfq = drop_invalid_questions(dfq, meta)
-        dfq = drop_missing_freeze_datetime(dfq)
-        candidates.setdefault(SOURCES[source].source_type, {})[source] = dfq
-    kept = question_filters.in_english(candidates, pd.DataFrame())
+    questions = {source: local_bucket.read_questions(source) for source in _SOURCES}
+    candidates = join_shared_metadata(questions, meta, SOURCES)
+    due = date(2025, 1, 11)  # none of these filters reads it
+    for question_filter in (valid, has_freeze_value, question_filters.in_english):
+        candidates = question_filter(candidates, pd.DataFrame(), due)
     return pd.concat(
-        [dfq for by_source in kept.values() for dfq in by_source.values()], ignore_index=True
+        [dfq for by_source in candidates.values() for dfq in by_source.values()],
+        ignore_index=True,
     )
 
 
@@ -305,7 +303,7 @@ def _run_curate_driver(
     with contextlib.ExitStack() as stack:
         stack.enter_context(patch.object(worker, "BENCHMARKS", {"binary": _CURATE_BINARY}))
         stack.enter_context(patch.object(forecasting, "NIGHT_TIMEZONE", None))
-        stack.enter_context(patch.object(samplers, "DUE_DATE_TIMEZONE", None))
+        stack.enter_context(patch.object(_due_date, "DUE_DATE_TIMEZONE", None))
         worker.main()
 
     def _read(target: str) -> pd.DataFrame:

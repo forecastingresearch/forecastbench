@@ -1,14 +1,17 @@
-"""The candidates of a question set: each source's eligible questions, with the set's columns."""
+"""The candidates of a question set, the filters of a draw, and the set's columns.
+
+The candidates are each source's questions joined with the shared metadata.
+"""
 
 import logging
-from collections.abc import Mapping
-from datetime import datetime, timedelta
+from collections.abc import Callable, Mapping, Sequence
+from datetime import date, datetime
 
 import pandas as pd
 
-from core.benchmark import QuestionSamplingConfig
+from core.plugins import QuestionFilter
 from core.protocols import Source
-from core.types import Candidates, SourceType
+from core.types import Candidates, Table
 
 logger = logging.getLogger(__name__)
 
@@ -32,282 +35,172 @@ def get_resolution_criteria(dfq: pd.DataFrame, source_template: str) -> pd.Serie
     return criteria
 
 
-def drop_invalid_questions(dfq: pd.DataFrame, dfmeta: pd.DataFrame) -> pd.DataFrame:
-    """Keep the questions whose metadata marks them valid.
-
-    `valid_question` is True, False or "" (not validated yet, see `MetadataFrame`); only True
-    passes, so a question the validate job has not reached is dropped like an invalid one.
-
-    Args:
-        dfq (pd.DataFrame): Questions to filter
-        dfmeta (pd.DataFrame): Metadata with valid_question column
-
-    Returns
-        dfq (pd.DataFrame): Only questions marked valid in metadata
-    """
-    if dfmeta.empty:
-        return dfq
-    dfq = pd.merge(
-        dfq,
-        dfmeta,
-        how="inner",
-        on=["id", "source"],
-    )
-    return dfq[dfq["valid_question"].eq(True)].drop(columns="valid_question")
-
-
-def drop_nullified_questions(dfq: pd.DataFrame, source: Source) -> pd.DataFrame:
-    """Drop questions that the source has nullified.
-
-    Nullified questions are never sampled into question sets, see `NullifiedQuestion`.
-
-    Args:
-        dfq (pd.DataFrame): Questions to filter
-        source (Source): The source of the questions
-
-    Returns
-        dfq (pd.DataFrame): Questions that are not nullified
-    """
-    nullified_ids = source.get_nullified_ids()
-    if not nullified_ids:
-        return dfq
-    return dfq[~dfq["id"].isin(nullified_ids)]
-
-
-def drop_missing_freeze_datetime(dfq: pd.DataFrame) -> pd.DataFrame:
-    """Drop questions with missing values in the freeze_datetime_value column.
-
-    Args:
-        dfq (pd.DataFrame): Questions to filter
-
-    Returns
-        dfq (pd.DataFrame): Questions with valid freeze_datetime_value
-    """
-    col = "freeze_datetime_value"
-    dfq = dfq.dropna(subset=col, ignore_index=True)
-    dfq = dfq[dfq[col] != "N/A"]
-    dfq = dfq[dfq[col] != "nan"]
-    return dfq
-
-
-def keep_current_forecast_horizons(dfq: pd.DataFrame, cfg: QuestionSamplingConfig) -> pd.DataFrame:
-    """Drop forecast horizons no longer in `cfg.horizons`.
-
-    Sources that only refresh some fields of existing questions leave stale horizon lists in the
-    question bank, so the benchmark's horizons are enforced here rather than trusted from storage.
-
-    Args:
-        dfq (pd.DataFrame): Dataset questions with a `forecast_horizons` column
-        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the horizons
-
-    Returns
-        dfq (pd.DataFrame): Copy with `forecast_horizons` restricted to current horizons
-    """
-    dfq = dfq.copy()
-    dfq["forecast_horizons"] = dfq["forecast_horizons"].apply(
-        lambda horizons: (
-            [h for h in horizons if h in cfg.horizons] if isinstance(horizons, list) else horizons
-        )
-    )
-    return dfq
-
-
-def drop_questions_that_resolve_too_soon(
-    source_type: SourceType,
-    dfq: pd.DataFrame,
-    forecast_datetime: datetime,
-    cfg: QuestionSamplingConfig,
-) -> pd.DataFrame:
-    """Drop questions that resolve too soon.
-
-    Given the freeze date:
-    * for market questions determine whether or not the market will resolve within the minimum
-      of `cfg.market_resolution_window_days` of the forecast due date. A market resolves too soon
-      if its close datetime or its resolution datetime is at or before the cutoff. If it does,
-      then do not use this question.
-    * for data questions if forecast_horizons is empty, don't use the question
-
-    Args:
-        source_type (SourceType): The source type of the questions
-        dfq (pd.DataFrame): Questions to filter
-        forecast_datetime (datetime): The forecast due date
-        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the market window
-
-    Returns
-        dfq (pd.DataFrame): Questions that don't resolve too soon
-    """
-    if source_type is not SourceType.MARKET:
-        empty_horizons = dfq["forecast_horizons"].apply(lambda x: len(x) == 0)
-        is_na = dfq["forecast_horizons"] == "N/A"
-        return dfq[~(empty_horizons | is_na)]
-
-    forecast_due_date = forecast_datetime.replace(hour=23, minute=59, second=59, microsecond=999999)
-    cutoff_date = forecast_due_date + timedelta(days=cfg.market_resolution_window_days["min"])
-    resolves_too_soon = dfq.apply(
-        lambda row: any(dt <= cutoff_date for dt in market_datetimes(row)),
-        axis=1,
-        result_type="reduce",
-    )
-    return dfq[~resolves_too_soon]
-
-
-def drop_retired_questions(dfq: pd.DataFrame, source: Source) -> pd.DataFrame:
-    """Drop the questions the source has retired from the sampling pool.
-
-    Retirement only affects sampling: the bank keeps the rows and published questions keep
-    resolving. See `BaseSource.is_retired`.
-
-    Args:
-        dfq (pd.DataFrame): Questions to filter
-        source (Source): The source of the questions
-
-    Returns
-        dfq (pd.DataFrame): Questions that are not retired
-    """
-    return dfq[~source.is_retired(dfq)]
-
-
-def market_datetimes(row: pd.Series) -> list[datetime]:
-    """Return the known close and resolution datetimes of a market question.
-
-    The question bank stores "N/A" for a datetime it does not know yet, e.g. the resolution
-    datetime of a market that has not resolved.
-
-    Args:
-        row (pd.Series): One market question
-
-    Returns
-        datetimes (list[datetime]): The close and resolution datetimes that are not "N/A"
-    """
-    return [
-        datetime.fromisoformat(value)
-        for value in (row["market_info_close_datetime"], row["market_info_resolution_datetime"])
-        if value != "N/A"
-    ]
-
-
-def drop_questions_that_resolve_too_late(
-    source_type: SourceType,
-    dfq: pd.DataFrame,
-    forecast_datetime: datetime,
-    cfg: QuestionSamplingConfig,
-) -> pd.DataFrame:
-    """Drop market questions that resolve after the market window of the due date.
-
-    A market resolves too late if its close datetime or its resolution datetime is more than the
-    maximum of `cfg.market_resolution_window_days` after the due date. Data questions resolve at
-    the fixed forecast horizons and are returned unchanged.
-
-    Args:
-        source_type (SourceType): The source type of the questions
-        dfq (pd.DataFrame): Questions to filter
-        forecast_datetime (datetime): The forecast due date
-        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the market window
-
-    Returns
-        dfq (pd.DataFrame): Questions that resolve within the cap
-    """
-    if source_type is not SourceType.MARKET:
-        return dfq
-    cutoff_date = forecast_datetime + timedelta(days=cfg.market_resolution_window_days["max"])
-    resolves_in_time = dfq.apply(
-        lambda row: all(dt <= cutoff_date for dt in market_datetimes(row)),
-        axis=1,
-        result_type="reduce",
-    )
-    return dfq[resolves_in_time]
-
-
-def prepare_source_questions(
-    source: Source,
-    dfq: pd.DataFrame,
-    dfmeta: pd.DataFrame,
-    freeze_datetime: datetime,
-    forecast_datetime: datetime,
-    cfg: QuestionSamplingConfig,
-) -> pd.DataFrame:
-    """Filter one source's question bank down to the questions eligible for sampling.
-
-    Adds the `source`, `source_intro`, `resolution_criteria` and `freeze_datetime` columns the
-    question set needs and drops `market_info_resolution_datetime` and `resolved`. The shared
-    metadata's `category` and `english` stay, for the benchmark's filters and its sampler.
-
-    Args:
-        source (Source): The source of the questions
-        dfq (pd.DataFrame): The source's question bank (`QuestionFrame`)
-        dfmeta (pd.DataFrame): Question metadata with `category`, `valid_question` and `english`
-            columns
-        freeze_datetime (datetime): The datetime the question bank values were frozen at
-        forecast_datetime (datetime): The forecast due date
-        cfg (QuestionSamplingConfig): The benchmark's sampling config, with the horizons and the
-            market window
-
-    Returns
-        dfq (pd.DataFrame): Questions eligible for sampling
-    """
-    dfq = dfq.copy()
-    dfq["source"] = source.name
-    dfq = drop_invalid_questions(dfq=dfq, dfmeta=dfmeta)
-    dfq = drop_missing_freeze_datetime(dfq)
-    dfq = dfq[~dfq["resolved"]]
-    if source.source_type is not SourceType.MARKET:
-        dfq = keep_current_forecast_horizons(dfq, cfg)
-    dfq = drop_questions_that_resolve_too_soon(
-        source_type=source.source_type, dfq=dfq, forecast_datetime=forecast_datetime, cfg=cfg
-    )
-    dfq = drop_questions_that_resolve_too_late(
-        source_type=source.source_type, dfq=dfq, forecast_datetime=forecast_datetime, cfg=cfg
-    )
-    dfq = drop_retired_questions(dfq=dfq, source=source)
-    dfq = drop_nullified_questions(dfq=dfq, source=source)
-    dfq["source_intro"] = source.source_intro
-    dfq["resolution_criteria"] = get_resolution_criteria(dfq, source.resolution_criteria)
-    dfq["freeze_datetime"] = freeze_datetime.isoformat()
-    dfq = dfq.drop(columns=["market_info_resolution_datetime", "resolved"])
-    return dfq.reset_index(drop=True)
-
-
-def prepare_candidates(
-    questions: dict[str, pd.DataFrame],
-    dfmeta: pd.DataFrame,
-    sources: Mapping[str, Source],
-    cfg: QuestionSamplingConfig,
-    freeze_datetime: datetime,
-    forecast_datetime: datetime,
+def join_shared_metadata(
+    questions: dict[str, pd.DataFrame], dfmeta: pd.DataFrame, sources: Mapping[str, Source]
 ) -> Candidates:
-    """Keep each source's eligible questions, grouped by source type.
+    """Join each source's questions with the shared metadata, grouped by source type.
 
-    A source whose bank holds no question is left out, with a warning. A source whose questions
-    are all ineligible keeps an empty frame.
+    Each frame is a copy of the source's bank with a `source` column and the metadata's columns
+    beside each question, by `id` and `source`. A question with no metadata row gets no
+    `valid_question`, so `valid` drops it. With an empty metadata table nothing is joined and every
+    question is valid. A source whose bank holds no question is left out, with a warning.
 
     Args:
         questions (dict[str, pd.DataFrame]): Each source's question bank (`QuestionFrame`), by
             source name
-        dfmeta (pd.DataFrame): Question metadata with `category`, `valid_question` and `english`
-            columns
+        dfmeta (pd.DataFrame): The shared metadata (`MetadataFrame`)
         sources (Mapping[str, Source]): The registered sources by name
-        cfg (QuestionSamplingConfig): The benchmark's sampling config
-        freeze_datetime (datetime): The datetime the question bank values were frozen at;
-            tz-aware UTC, like the datetimes stored in the question bank
-        forecast_datetime (datetime): The forecast due date; tz-aware UTC
 
     Returns
-        candidates (Candidates): Each source's eligible questions, by source type and source
+        candidates (Candidates): Each source's questions, by source type and source
     """
     candidates: Candidates = {}
     for source_name, dfq in questions.items():
         if dfq.empty:
             logger.warning(f"Found 0 questions from {source_name}.")
             continue
+        logger.info(f"Found {len(dfq):,} questions from {source_name}.")
         source = sources[source_name]
-        dfq = prepare_source_questions(
-            source=source,
-            dfq=dfq,
-            dfmeta=dfmeta,
-            freeze_datetime=freeze_datetime,
-            forecast_datetime=forecast_datetime,
-            cfg=cfg,
-        )
+        dfq = dfq.copy()
+        dfq["source"] = source.name
+        if dfmeta.empty:
+            dfq["valid_question"] = True
+        else:
+            dfq = pd.merge(dfq, dfmeta, how="left", on=["id", "source"])
         candidates.setdefault(source.source_type, {})[source_name] = dfq
-        logger.info(f"Found {len(dfq):,} single questions from {source_name}.")
     return candidates
+
+
+def _keep_rows(
+    candidates: Candidates, keep: Callable[[str, pd.DataFrame], pd.Series]
+) -> Candidates:
+    """Return each source's rows that `keep(source, dfq)` marks, numbered from zero, in a new mapping.
+
+    A frame with no rows is returned as it is, with its columns, without calling `keep`.
+    """
+    return {
+        source_type: {
+            source: (dfq if dfq.empty else dfq[keep(source, dfq)]).reset_index(drop=True)
+            for source, dfq in by_source.items()
+        }
+        for source_type, by_source in candidates.items()
+    }
+
+
+def valid(candidates: Candidates, meta: Table, forecast_due_date: date) -> Candidates:
+    """Keep the questions the shared metadata marks valid.
+
+    `valid_question` is True, False or "" (not validated yet, see `MetadataFrame`); only True
+    passes, so a question the validate job has not reached is dropped like an invalid one.
+    """
+    return _keep_rows(candidates, lambda source, dfq: dfq["valid_question"].eq(True))
+
+
+def has_freeze_value(candidates: Candidates, meta: Table, forecast_due_date: date) -> Candidates:
+    """Keep the questions with a freeze value: not null, "N/A" or "nan"."""
+
+    def keep(source: str, dfq: pd.DataFrame) -> pd.Series:
+        value = dfq["freeze_datetime_value"]
+        return value.notna() & (value != "N/A") & (value != "nan")
+
+    return _keep_rows(candidates, keep)
+
+
+def unresolved(candidates: Candidates, meta: Table, forecast_due_date: date) -> Candidates:
+    """Keep the questions that have not resolved."""
+    return _keep_rows(candidates, lambda source, dfq: ~dfq["resolved"])
+
+
+def not_retired(sources: Mapping[str, Source]) -> QuestionFilter:
+    """Return the filter that drops the questions each source has retired from the sampling pool.
+
+    Retirement only affects sampling: the bank keeps the rows and published questions keep
+    resolving. See `BaseSource.is_retired`.
+
+    Args:
+        sources (Mapping[str, Source]): The registered sources by name
+    """
+
+    def question_filter(candidates: Candidates, meta: Table, forecast_due_date: date) -> Candidates:
+        return _keep_rows(candidates, lambda source, dfq: ~sources[source].is_retired(dfq))
+
+    return question_filter
+
+
+def not_nullified(sources: Mapping[str, Source]) -> QuestionFilter:
+    """Return the filter that drops the questions each source has nullified.
+
+    Nullified questions are never sampled into question sets, see `NullifiedQuestion`.
+
+    Args:
+        sources (Mapping[str, Source]): The registered sources by name
+    """
+
+    def keep(source: str, dfq: pd.DataFrame) -> pd.Series:
+        nullified_ids = sources[source].get_nullified_ids()
+        if not nullified_ids:
+            return pd.Series(True, index=dfq.index)
+        return ~dfq["id"].isin(nullified_ids)
+
+    def question_filter(candidates: Candidates, meta: Table, forecast_due_date: date) -> Candidates:
+        return _keep_rows(candidates, keep)
+
+    return question_filter
+
+
+def draw_filters(
+    filters: Sequence[QuestionFilter], sources: Mapping[str, Source]
+) -> list[QuestionFilter]:
+    """Return every filter of a draw, in the order `create_question_set` runs them.
+
+    First the filters that need nothing from a source: valid, has a freeze value, unresolved.
+    Then the benchmark's own `filters`, in order. Last, not retired and not nullified, which ask
+    the source: a source may read the freeze value to retire a question, and may raise on a
+    question it cannot read, so it is asked only about the questions every other filter kept.
+    Every benchmark gets the five; none names them.
+
+    Args:
+        filters (Sequence[QuestionFilter]): The benchmark's `question_sampling.filters`
+        sources (Mapping[str, Source]): The registered sources by name
+    """
+    return [
+        valid,
+        has_freeze_value,
+        unresolved,
+        *filters,
+        not_retired(sources),
+        not_nullified(sources),
+    ]
+
+
+def add_question_set_columns(
+    candidates: Candidates, sources: Mapping[str, Source], freeze_datetime: datetime
+) -> Candidates:
+    """Add the columns a question set needs, and drop the ones only the filters read.
+
+    Adds `source_intro`, `resolution_criteria` and `freeze_datetime`, and drops `valid_question`,
+    `resolved` and `market_info_resolution_datetime`. It runs after the filters: a source without
+    a criteria template needs criteria on every question it keeps, and only on those.
+
+    Args:
+        candidates (Candidates): The candidates the filters kept
+        sources (Mapping[str, Source]): The registered sources by name
+        freeze_datetime (datetime): The datetime the question bank values were frozen at;
+            tz-aware UTC, like the datetimes stored in the question bank
+
+    Returns
+        candidates (Candidates): The candidates with the question set's columns, in a new mapping
+    """
+    columns: Candidates = {}
+    for source_type, by_source in candidates.items():
+        for source_name, dfq in by_source.items():
+            source = sources[source_name]
+            dfq = dfq.copy()
+            dfq["source_intro"] = source.source_intro
+            dfq["resolution_criteria"] = get_resolution_criteria(dfq, source.resolution_criteria)
+            dfq["freeze_datetime"] = freeze_datetime.isoformat()
+            dfq = dfq.drop(
+                columns=["valid_question", "resolved", "market_info_resolution_datetime"]
+            )
+            columns.setdefault(source_type, {})[source_name] = dfq.reset_index(drop=True)
+    return columns

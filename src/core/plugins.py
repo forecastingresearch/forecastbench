@@ -27,8 +27,9 @@ type Sampler = Callable[
     [Candidates, QuestionSamplingConfig, Table, RandomState | None, date],
     dict[Audience, DataFrame[QuestionSetFrame]],
 ]
-# The candidates it keeps, given the candidates and the benchmark's own metadata.
-type QuestionFilter = Callable[[Candidates, Table], Candidates]
+# The candidates it keeps, given the candidates, the benchmark's own metadata and the forecast due
+# date.
+type QuestionFilter = Callable[[Candidates, Table, date], Candidates]
 type Cadence = Callable[[date], bool]
 # The resolved forecasts, one row per forecast, with the rule's score of each in a column of its own.
 type ScoringRule = Callable[[Table], Table]

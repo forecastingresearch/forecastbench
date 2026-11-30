@@ -39,9 +39,7 @@ binary = ForecastingBenchmark(
             Audience.LLM: {SourceType.MARKET: 250, SourceType.DATASET: 250},
             Audience.HUMAN: {SourceType.MARKET: 130, SourceType.DATASET: 70},
         },
-        horizons=[7, 30, 90, 180, 365],
         freeze_window_days=10,
-        market_resolution_window_days={"min": 7, "max": 365},
         # A bin holds min <= value < max, or min <= value <= max with `inclusive_max`.
         market_value_bins=[
             {"min": 0.00, "max": 0.01, "weight": 0},
@@ -85,7 +83,14 @@ binary = ForecastingBenchmark(
         },
         unknown_bin_weight=0.0,
         sampler=samplers.stratified,
-        filters=[question_filters.in_english, question_filters.not_in_category("Other")],
+        # English and the category first, so a question either drops never reaches the rules that
+        # fail on a row they cannot read: the horizons, the market window, the source's retirement.
+        filters=[
+            question_filters.in_english,
+            question_filters.not_in_category("Other"),
+            question_filters.at_horizons([7, 30, 90, 180, 365]),
+            question_filters.market_resolves_within(min_days=7, max_days=365),
+        ],
     ),
     publication=PublicationConfig(
         published_outputs={

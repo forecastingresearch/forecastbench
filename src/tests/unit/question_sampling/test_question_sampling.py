@@ -24,7 +24,11 @@ from core.types import (
     SourceType,
 )
 from main.registries import SOURCES
-from pipeline._candidates import prepare_candidates
+from pipeline._candidates import (
+    add_question_set_columns,
+    draw_filters,
+    join_shared_metadata,
+)
 from rules.samplers import stratified
 from sources import SOURCE_METADATA
 from tests.factories import make_question_df, make_run_settings
@@ -264,12 +268,12 @@ class TestQuestionSetShape:
         cfg = _benchmark(questions).question_sampling
 
         def sample(random_state):
-            candidates = prepare_candidates(
-                questions, dfmeta, SOURCES, cfg, FREEZE_DATETIME, FORECAST_DATETIME
-            )
-            return stratified(
-                candidates, cfg, pd.DataFrame(), random_state, FORECAST_DATETIME.date()
-            )
+            due = FORECAST_DATETIME.date()
+            candidates = join_shared_metadata(questions, dfmeta, SOURCES)
+            for question_filter in draw_filters(cfg.filters, SOURCES):
+                candidates = question_filter(candidates, pd.DataFrame(), due)
+            candidates = add_question_set_columns(candidates, SOURCES, FREEZE_DATETIME)
+            return stratified(candidates, cfg, pd.DataFrame(), random_state, due)
 
         by_int, by_generator = sample(0), sample(np.random.RandomState(0))
         for audience in Audience:

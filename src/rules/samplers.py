@@ -2,7 +2,7 @@
 
 import logging
 from copy import deepcopy
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, timedelta
 from functools import partial
 from typing import cast
 
@@ -14,6 +14,7 @@ from core.benchmark import QuestionSamplingConfig
 from core.types import Audience, Candidates, QuestionSetFrame, SourceType, Table
 
 from ._allocation import allocate_across_sources
+from ._due_date import due_date_midnight
 from ._sampling import (
     _as_random_state,
     human_sample_questions,
@@ -22,10 +23,6 @@ from ._sampling import (
 )
 
 logger = logging.getLogger(__name__)
-
-# The time zone of the datetimes stored in the question bank. A market's days to close are counted
-# from the due date's midnight in it.
-DUE_DATE_TIMEZONE = timezone.utc
 
 # Column order of the questions in the published question set files.
 QUESTION_SET_COLUMNS = [
@@ -105,14 +102,14 @@ def stratified(
             human set alike, so sources draw independently of each other. An int seeds one.
             ``None`` draws from numpy's global generator.
         forecast_due_date (date): The forecast due date. Markets are binned by the days from its
-            midnight in `DUE_DATE_TIMEZONE` to their close; dataset questions resolve on the dates
+            midnight (`due_date_midnight`) to their close; dataset questions resolve on the dates
             its horizons reach
 
     Returns
         question_sets (dict[Audience, DataFrame[QuestionSetFrame]]): The rows of each set
     """
     random_state = _as_random_state(random_state)
-    forecast_datetime = datetime.combine(forecast_due_date, time(), tzinfo=DUE_DATE_TIMEZONE)
+    forecast_datetime = due_date_midnight(forecast_due_date)
 
     shares = {source: share for (source, _question_type), share in cfg.shares.items()}
     sizes = cfg.question_set_sizes

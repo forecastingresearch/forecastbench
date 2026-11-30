@@ -35,7 +35,7 @@ from core.types import (
 )
 
 from ._baseline_forecasting import forecast_rows
-from ._candidates import prepare_candidates
+from ._candidates import add_question_set_columns, draw_filters, join_shared_metadata
 from ._llm_forecasting import output
 from ._llm_forecasting.question_set import (
     PublishedQuestionSet,
@@ -106,10 +106,13 @@ class ForecastingBenchmark(Benchmark):
         """Draw the question set due `freeze_window_days` after `task.night`, and store it.
 
         The night is the freeze date: the set holds the bank's values as of its midnight. The
-        candidates are the eligible questions of each source the shares name, which
-        `question_sampling.filters` narrow in order, and `question_sampling.sampler` draws both
-        sets from what they keep. No step builds a benchmark's own metadata, so the filters and
-        the sampler are each given an empty table for it.
+        candidates are the questions of each source the shares name, joined with the shared
+        metadata. Filters narrow them in order (`_candidates.draw_filters`): every benchmark's
+        draw keeps the valid questions with a freeze value that have not resolved, then
+        `question_sampling.filters` narrow them, and last the questions the sources have retired
+        or nullified are dropped. `question_sampling.sampler` draws both sets from what is kept.
+        Each filter is given the forecast due date. No step builds a benchmark's own metadata, so
+        the filters and the sampler are each given an empty table for it.
         The run settings' seed (`RANDOM_SEED`), for testing only, seeds one generator for every
         draw; with none, as in deployment, the draws come from numpy's global generator.
 
@@ -154,22 +157,20 @@ class ForecastingBenchmark(Benchmark):
                 f"No question set is drawn on {task.night}: " + "; ".join(reasons.values()) + "."
             )
         freeze_datetime = datetime.combine(task.night, time(), tzinfo=NIGHT_TIMEZONE)
-        forecast_datetime = freeze_datetime + timedelta(days=cfg.freeze_window_days)
+        forecast_due_date = task.night + timedelta(days=cfg.freeze_window_days)
         dfmeta = deps.benchmark_storage.read_shared_metadata()
         questions = deps.benchmark_storage.read_questions(sampled)
         seed = deps.run_settings.random_seed
         random_state = None if seed is None else np.random.RandomState(seed)
 
-        candidates = prepare_candidates(
-            questions, dfmeta, deps.sources, cfg, freeze_datetime, forecast_datetime
-        )
+        candidates = join_shared_metadata(questions, dfmeta, deps.sources)
         meta = pd.DataFrame()
-        for question_filter in cfg.filters:
-            candidates = question_filter(candidates, meta)
+        for question_filter in draw_filters(cfg.filters, deps.sources):
+            candidates = question_filter(candidates, meta, forecast_due_date)
+        candidates = add_question_set_columns(candidates, deps.sources, freeze_datetime)
         for by_source in candidates.values():
             for source_name, dfq in by_source.items():
                 logger.info(f"Kept {len(dfq):,} questions from {source_name} after the filters.")
-        forecast_due_date = forecast_datetime.date()
         question_sets = cfg.sampler(candidates, cfg, meta, random_state, forecast_due_date)
         question_set = QuestionSet(
             benchmark=self.name,
