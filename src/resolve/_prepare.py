@@ -99,26 +99,14 @@ def check_and_prepare_forecast_file(
     # Make columns hashable
     df = BaseSource._make_columns_hashable(df)
 
-    # Ensure no duplicate forecasts for dataset questions
-    df_dataset = df[df["source"].isin(DATASET_SOURCE_NAMES)]
-    df_tmp = df_dataset.drop_duplicates(
-        subset=["id", "source", "resolution_date", "direction"], keep="first", ignore_index=True
-    )
-    if len(df_tmp) != len(df_dataset):
-        dropped_rows = (
-            df_dataset.merge(
-                df_tmp,
-                on=["id", "source", "resolution_date", "direction"],
-                how="left",
-                indicator=True,
-            )
-            .query('_merge == "left_only"')
-            .drop("_merge", axis=1)
+    # Drop duplicate forecasts
+    df_len = len(df)
+    df = df.drop_duplicates(subset=["id", "source", "resolution_date", "direction"], keep="first")
+    if df_len != len(df):
+        logger.warning(
+            f"Preparing {organization} dataframe: Dropped {df_len - len(df)} rows because of "
+            "duplicate forecasts."
         )
-        logger.debug(f"Dropped duplicate rows:\n{dropped_rows}")
-        msg = f"Duplicate Rows encountered in {organization} forecast file."
-        logger.error(msg)
-        raise ValueError(msg)
 
     return df
 
