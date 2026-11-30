@@ -52,9 +52,9 @@ class Output(Enum):
     QUESTION_SETS = auto()
     FORECAST_SETS = auto()
     RESOLUTION_SETS = auto()
+    # Everything `compute_leaderboards` makes: each leaderboard's document and CSV, the question
+    # fixed effects and the parity dates.
     LEADERBOARDS = auto()
-    QUESTION_FIXED_EFFECTS = auto()
-    PARITY_DATES = auto()
 
 
 class OnFailure(Enum):

@@ -224,6 +224,22 @@ class TestWriteLeaderboards:
             ("ranked", "leaderboards/json/leaderboard_preliminary.json")
         ]
 
+    def test_stages_no_fixed_effects_for_outputs_without_them_and_the_rest_as_given(self):
+        benchmark = self.Ranked("ranked", [], self.SPECS)
+        deps = self.deps()
+        documents = {spec.name: self.document(spec) for spec in self.SPECS}
+        parity_dates = {"overall": {"tournament": {"lower": "May 2027", "upper": "June 2028"}}}
+
+        benchmark.write_leaderboards(deps, LeaderboardOutputs(documents, None, parity_dates, NIGHT))
+
+        storage = deps.benchmark_storage
+        assert isinstance(storage, FakeBenchmarkStorage)
+        assert [path for _name, path in storage.release_writes] == [
+            "simulated_llm_parity/parity_dates.tournament_leaderboard.json",
+            "leaderboards/json/leaderboard_tournament.json",
+            "leaderboards/json/leaderboard_preliminary.json",
+        ]
+
     @pytest.mark.parametrize("failed_rounds", [[], ["2026-10-11", "2026-11-08"]])
     def test_each_document_records_the_night_and_the_rounds_whose_resolution_failed(
         self, failed_rounds

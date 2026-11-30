@@ -1050,12 +1050,7 @@ def test_storage_returns_the_staged_files_the_repository_publishes_by_kind_and_p
 
     files = storage.read_release_files()
 
-    assert list(files) == [
-        Output.RESOLUTION_SETS,
-        Output.LEADERBOARDS,
-        Output.QUESTION_FIXED_EFFECTS,
-        Output.PARITY_DATES,
-    ]
+    assert list(files) == [Output.RESOLUTION_SETS, Output.LEADERBOARDS]
     resolution_sets = files[Output.RESOLUTION_SETS]
     assert list(resolution_sets) == [
         "2025-03-02_resolution_set.json",
@@ -1065,29 +1060,28 @@ def test_storage_returns_the_staged_files_the_repository_publishes_by_kind_and_p
         "2025-03-02-llm.json",
         "2025-03-16-llm.json",
     ]
-    # Each leaderboard's CSV and document, by their paths under the leaderboards' folder.
+    # Each leaderboard's CSV and document, the question fixed effects and the parity dates, each
+    # under the folder that names its part.
     assert files[Output.LEADERBOARDS] == {
         "csv/leaderboard_preliminary.csv": b"Rank\n1\n",
         "csv/leaderboard_tournament.csv": RELEASE_FILE.encode(),
         "json/leaderboard_tournament.json": b'{"rows": []}',
+        "question_fixed_effects/question_fixed_effects.tournament_leaderboard.json": b"[]",
+        "parity_dates/parity_dates.tournament_leaderboard.json": RELEASE_FILE.encode(),
     }
-    assert files[Output.QUESTION_FIXED_EFFECTS] == {
-        "question_fixed_effects.tournament_leaderboard.json": b"[]"
-    }
-    assert files[Output.PARITY_DATES] == {
-        "parity_dates.tournament_leaderboard.json": RELEASE_FILE.encode()
-    }
+    assert list(files[Output.LEADERBOARDS]) == [
+        "csv/leaderboard_preliminary.csv",
+        "csv/leaderboard_tournament.csv",
+        "json/leaderboard_tournament.json",
+        "question_fixed_effects/question_fixed_effects.tournament_leaderboard.json",
+        "parity_dates/parity_dates.tournament_leaderboard.json",
+    ]
 
 
 def test_storage_with_nothing_staged_returns_each_kind_without_a_file(release):
     storage, _read = release
 
-    assert storage.read_release_files() == {
-        Output.RESOLUTION_SETS: {},
-        Output.LEADERBOARDS: {},
-        Output.QUESTION_FIXED_EFFECTS: {},
-        Output.PARITY_DATES: {},
-    }
+    assert storage.read_release_files() == {Output.RESOLUTION_SETS: {}, Output.LEADERBOARDS: {}}
 
 
 @pytest.fixture(params=["fake", "gcs"])
@@ -1235,12 +1229,13 @@ def test_storage_keeps_the_last_outcome_recorded_of_a_step(step_outcomes):
     assert step_outcomes.read_step_outcome(RESOLVE_OUTCOME.night, RESOLVE_OUTCOME.step) == again
 
 
-# Where the repository holds each kind of release.
+# Where the repository holds each kind of release: the kind and the folder of a file's key.
 RELEASE_FOLDERS = {
-    "datasets/resolution_sets": Output.RESOLUTION_SETS,
-    "leaderboards": Output.LEADERBOARDS,
-    "datasets/question_fixed_effects": Output.QUESTION_FIXED_EFFECTS,
-    "datasets/parity_dates": Output.PARITY_DATES,
+    "datasets/resolution_sets": (Output.RESOLUTION_SETS, ""),
+    "leaderboards/csv": (Output.LEADERBOARDS, "csv/"),
+    "leaderboards/json": (Output.LEADERBOARDS, "json/"),
+    "datasets/question_fixed_effects": (Output.LEADERBOARDS, "question_fixed_effects/"),
+    "datasets/parity_dates": (Output.LEADERBOARDS, "parity_dates/"),
 }
 
 
@@ -1248,7 +1243,7 @@ RELEASE_FOLDERS = {
 def release_repository(request):
     """Return a `DatasetsRepository` and a function that returns each commit it pushed.
 
-    A commit is its files by kind and by their paths under the kind's folder in the repository.
+    A commit is its files by kind and key, as the repository's folders name them.
     """
     if request.param == "fake":
         fake = FakeDatasetsRepository()
@@ -1263,8 +1258,9 @@ def release_repository(request):
             (folder,) = [
                 folder for folder in RELEASE_FOLDERS if destination.startswith(f"{folder}/")
             ]
-            name = destination.removeprefix(f"{folder}/")
-            commit.setdefault(RELEASE_FOLDERS[folder], {})[name] = open(local, "rb").read()
+            kind, key_folder = RELEASE_FOLDERS[folder]
+            name = key_folder + destination.removeprefix(f"{folder}/")
+            commit.setdefault(kind, {})[name] = open(local, "rb").read()
         commits.append(commit)
         return True
 
@@ -1285,11 +1281,9 @@ def test_repository_publishes_a_release_in_one_commit_each_file_in_its_kind_s_fo
         Output.LEADERBOARDS: {
             "csv/leaderboard_tournament.csv": b"Rank\r\n1",
             "json/leaderboard_tournament.json": CONTENT,
+            "question_fixed_effects/question_fixed_effects.tournament_leaderboard.json": b"[]",
+            "parity_dates/parity_dates.tournament_leaderboard.json": CONTENT,
         },
-        Output.QUESTION_FIXED_EFFECTS: {
-            "question_fixed_effects.tournament_leaderboard.json": b"[]"
-        },
-        Output.PARITY_DATES: {"parity_dates.tournament_leaderboard.json": CONTENT},
     }
 
     repository.write_release(release)

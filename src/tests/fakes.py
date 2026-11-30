@@ -214,8 +214,6 @@ class FakeBenchmarkStorage:
         files: dict[Output, dict[str, bytes]] = {
             Output.RESOLUTION_SETS: {},
             Output.LEADERBOARDS: {},
-            Output.QUESTION_FIXED_EFFECTS: {},
-            Output.PARITY_DATES: {},
         }
         for (_name, due_date), (question_set, resolutions) in sorted(self.resolution_sets.items()):
             content = {
@@ -230,8 +228,8 @@ class FakeBenchmarkStorage:
         kinds = {
             "leaderboards/csv/": (Output.LEADERBOARDS, "csv/"),
             "leaderboards/json/": (Output.LEADERBOARDS, "json/"),
-            "question-fixed-effects/": (Output.QUESTION_FIXED_EFFECTS, ""),
-            "simulated_llm_parity/": (Output.PARITY_DATES, ""),
+            "question-fixed-effects/": (Output.LEADERBOARDS, "question_fixed_effects/"),
+            "simulated_llm_parity/": (Output.LEADERBOARDS, "parity_dates/"),
         }
         for (_name, path), text in sorted(self.release_files.items(), key=lambda item: item[0][1]):
             for folder, (kind, key_folder) in kinds.items():
@@ -329,7 +327,7 @@ class FakeDatasetsRepository:
         self.question_sets: dict[tuple[str, date], bytes] = {}
         # The due date of each benchmark's latest published question set.
         self.latest_question_sets: dict[str, date] = {}
-        # Each release pushed, one commit each: its files by kind and path under the kind's folder.
+        # Each release pushed, one commit each: its files by kind and key.
         self.releases: list[dict[Output, dict[str, bytes]]] = []
         # What a question set's push raises, as a push that cannot happen does; None: it succeeds.
         self.failure: BaseException | None = None

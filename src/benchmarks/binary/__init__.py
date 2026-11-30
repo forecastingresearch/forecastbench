@@ -97,8 +97,6 @@ binary = ForecastingBenchmark(
             Output.QUESTION_SETS,
             Output.RESOLUTION_SETS,
             Output.LEADERBOARDS,
-            Output.QUESTION_FIXED_EFFECTS,
-            Output.PARITY_DATES,
         },
         # Every 14 days from the first forecast due date of the tournament.
         is_publication_day=cadences.every_n_days(14, start=date(2024, 7, 21)),

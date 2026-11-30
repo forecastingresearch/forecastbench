@@ -288,12 +288,14 @@ class BenchmarkStorage(Protocol):
     def read_release_files(self) -> dict[Output, dict[str, bytes]]:
         """Return every file staged for the datasets repository, by kind, as stored.
 
-        The kinds are the resolution sets, the leaderboards, the question fixed effects and the
-        parity dates, in that order; each kind holds its files, in the order they are listed, with
-        every kind's files of every benchmark. A file's key is its path under its kind's folder:
-        its name, except for a leaderboard, which has two files, its CSV,
-        `csv/leaderboard_<name>.csv`, and its document, `json/leaderboard_<name>.json`. A staged
-        question set is not returned: `publish_question_set` pushes each one itself.
+        The kinds are the resolution sets and the leaderboards, in that order; each kind holds
+        its files, in the order they are listed, with every kind's files of every benchmark. A
+        file's key is its name, under a folder that says which file of its kind it is: a
+        resolution set's key is its name alone; under the leaderboards, each leaderboard's CSV is
+        `csv/leaderboard_<name>.csv` and its document `json/leaderboard_<name>.json`, and the
+        question fixed effects and the parity dates are under `question_fixed_effects/` and
+        `parity_dates/`. A staged question set is not returned: `publish_question_set` pushes
+        each one itself.
         """
 
     def read_step_outcome(self, night: date, step: str) -> StepOutcome | None:
@@ -403,7 +405,7 @@ class DatasetsRepository(Protocol):
         """
 
     def write_release(self, files: Mapping[Output, Mapping[str, bytes]]) -> None:
-        """Publish the night's release: every file given, in its kind's folder, in one commit.
+        """Publish the night's release in one commit, each file where its kind and key put it.
 
         One commit, pushed to the repository and to its mirrors. Nothing is pushed when no file
         is given. A push that cannot happen, as without the repository's key, or that fails,
@@ -411,9 +413,9 @@ class DatasetsRepository(Protocol):
         files are then not pushed and nothing fails.
 
         Args:
-          files (Mapping[Output, Mapping[str, bytes]]): Each kind's files by their paths under
-            its folder, as `BenchmarkStorage.read_release_files` returns them, published as given,
-            in the order given
+          files (Mapping[Output, Mapping[str, bytes]]): Each kind's files by their keys, as
+            `BenchmarkStorage.read_release_files` returns them, published as given, in the order
+            given
         """
 
 

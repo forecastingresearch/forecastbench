@@ -22,6 +22,7 @@ from benchmarks.binary import binary
 from core.protocols import Deps
 from core.stage import Task
 from core.types import Output, SourceType, StepOutcome, TaskOutcome, TaskStatus
+from pipeline.forecasting import ForecastingBenchmark
 from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
 from tests._leaderboard_run import (
     DATASET_SOURCES,
@@ -159,42 +160,49 @@ def test_the_step_stages_the_files_the_job_writes_byte_for_byte_in_order(
     assert deps.notifier.warnings == [SKIPPED, LEFT_OUT]
 
 
-# Where the step stages each output a benchmark may leave out of its release.
-STAGED_UNDER = {
-    Output.LEADERBOARDS: "leaderboards/",
-    Output.QUESTION_FIXED_EFFECTS: "question-fixed-effects/",
-    Output.PARITY_DATES: "simulated_llm_parity/",
-}
-
-
-@pytest.mark.parametrize("withheld", list(STAGED_UNDER), ids=lambda output: output.name)
-@pytest.mark.parametrize(
-    "key, files",
-    [("tournament", TOURNAMENT_FILES), ("preliminary", PRELIMINARY_FILES)],
-)
-def test_an_output_the_benchmark_does_not_publish_is_not_staged_and_the_rest_are_as_before(
-    withheld: Output, key: str, files: dict[str, str]
-) -> None:
+def without(withheld: Output) -> ForecastingBenchmark:
+    """Return the benchmark, publishing every output it does but the one withheld."""
     publication = BENCHMARK.publication
-    benchmark = dataclasses.replace(
+    return dataclasses.replace(
         BENCHMARK,
         publication=dataclasses.replace(
             publication, published_outputs=publication.published_outputs - {withheld}
         ),
     )
+
+
+@pytest.mark.parametrize("key", ["tournament", "preliminary"])
+def test_a_benchmark_that_does_not_publish_leaderboards_stages_none_of_their_files(
+    key: str,
+) -> None:
+    benchmark = without(Output.LEADERBOARDS)
     deps = fake_deps()
 
     benchmark.compute_leaderboards(
         Task(night=NIGHT, stage="binary.compute_leaderboards", unit=benchmark, key=key), deps
     )
 
-    assert staged(deps) == [
-        (path, digest)
-        for path, digest in files.items()
-        if not path.startswith(STAGED_UNDER[withheld])
-    ]
+    # Neither document nor CSV, and no question fixed effects or parity dates.
+    assert staged(deps) == []
     assert isinstance(deps.notifier, FakeNotifier)
     assert deps.notifier.warnings == [SKIPPED, LEFT_OUT]
+
+
+@pytest.mark.parametrize(
+    "key, files",
+    [("tournament", TOURNAMENT_FILES), ("preliminary", PRELIMINARY_FILES)],
+)
+def test_a_benchmark_that_publishes_leaderboards_without_resolution_sets_stages_them_all(
+    key: str, files: dict[str, str]
+) -> None:
+    benchmark = without(Output.RESOLUTION_SETS)
+    deps = fake_deps()
+
+    benchmark.compute_leaderboards(
+        Task(night=NIGHT, stage="binary.compute_leaderboards", unit=benchmark, key=key), deps
+    )
+
+    assert staged(deps) == list(files.items())
 
 
 @pytest.mark.parametrize("key", ["tournament", "preliminary"])

@@ -194,7 +194,7 @@ PUSHED_FILES = [
 ]
 
 
-def test_the_push_sends_every_file_of_the_four_kinds_in_one_commit_to_the_repo_and_mirror(
+def test_the_push_sends_every_file_it_publishes_in_one_commit_to_the_repo_and_mirror(
     push, monkeypatch
 ):
     monkeypatch.setenv("RUNNING_LOCALLY", "0")
