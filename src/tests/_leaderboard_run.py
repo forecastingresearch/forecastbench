@@ -42,6 +42,33 @@ WITH_CONTEXT = "scratchpad-with-news"
 WITHOUT_CONTEXT = "zero-shot"
 
 
+def file_digest(name: str, content: bytes) -> str:
+    """Return the SHA-256 a test pins for a file a leaderboard job writes.
+
+    A JSON file is hashed as its values, in their order, with each float rounded to nine
+    significant digits so 1-ULP BLAS differences across CPUs do not change the digest. Any other
+    file is hashed as its bytes.
+
+    Args:
+      name (str): The file's name or path
+      content (bytes): The file's contents
+    """
+    if name.endswith(".json"):
+        content = json.dumps(_rounded(json.loads(content)), ensure_ascii=False).encode()
+    return hashlib.sha256(content).hexdigest()
+
+
+def _rounded(value: object) -> object:
+    """Return a JSON value with each float rounded to nine significant digits."""
+    if isinstance(value, float):
+        return float(f"{value:.9g}") + 0.0
+    if isinstance(value, dict):
+        return {key: _rounded(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_rounded(item) for item in value]
+    return value
+
+
 def _unit(*parts: object) -> float:
     """Return a number in [0, 1) fixed by the parts."""
     digest = hashlib.sha256("|".join(str(part) for part in parts).encode()).digest()

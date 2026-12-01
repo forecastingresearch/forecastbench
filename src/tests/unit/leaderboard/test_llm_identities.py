@@ -598,7 +598,7 @@ def test_two_way_fixed_effects_excludes_external_submission_flag_from_fit(monkey
     )
 
     class FakeFixedEffectsModel:
-        def fixef(self):
+        def fixef(self, **_kwargs):
             return {"C(question_pk)": {"question-1": 0.10}}
 
     def fake_feols(_formula, data):
@@ -649,7 +649,7 @@ def test_two_way_fixed_effects_excludes_llm_crowd_comparison_models_from_fit(mon
     )
 
     class FakeFixedEffectsModel:
-        def fixef(self):
+        def fixef(self, **_kwargs):
             return {"C(question_pk)": {"question-1": 0.10}}
 
     def fake_feols(_formula, data):

@@ -4,13 +4,12 @@ The fake storage holds the processed forecast files of `tests._leaderboard_run`,
 identities know its forecasters as the model run registry does, and `binary` bootstraps few
 replicates, seeded. Unless a test says otherwise, the night is a deployed one whose resolve
 tasks all succeeded, as the stored outcome of `binary.resolve_forecasts` records. The step stages
-the same files, byte for byte and in the same order, as the leaderboard jobs write on the same
+the same files, by their digests and in the same order, as the leaderboard jobs write on the same
 files, which `tests/integration/test_leaderboard_files.py` pins.
 """
 
 import dataclasses
 import datetime
-import hashlib
 import json
 import logging
 
@@ -28,6 +27,7 @@ from tests._leaderboard_run import (
     DATASET_SOURCES,
     NIGHT,
     PASSING,
+    file_digest,
     filename,
     forecasters,
     processed_forecast_sets,
@@ -134,14 +134,11 @@ def fake_deps(resolved: StepOutcome | None = ALL_RESOLVED, running_locally: bool
 
 
 def staged(deps: Deps) -> list[tuple[str, str]]:
-    """Each file the step staged, in the order first written, with its SHA-256."""
+    """Each file the step staged, in the order first written, with its digest."""
     assert isinstance(deps.benchmark_storage, FakeBenchmarkStorage)
     files = deps.benchmark_storage.release_files
     paths = list(dict.fromkeys(path for _name, path in deps.benchmark_storage.release_writes))
-    return [
-        (path, hashlib.sha256(files[("binary", path)].encode("utf-8")).hexdigest())
-        for path in paths
-    ]
+    return [(path, file_digest(path, files[("binary", path)].encode("utf-8"))) for path in paths]
 
 
 @pytest.mark.parametrize(

@@ -1,15 +1,16 @@
-"""The files the two leaderboards write, pinned byte for byte, with their order.
+"""The files the two leaderboards write, pinned by their digests, with their order.
 
 Each case runs the worker on the task the orchestrator sets for one leaderboard, the leaderboard in
 the task's key, on the processed forecast files of `tests._leaderboard_run` in the mounted
 processed forecast sets bucket. The tournament scores the two passing rounds and the preliminary
 those and the recent one; both drop the sparse round and the round whose Always 0.5 file cannot be
 read. Every file a run writes is pinned by its SHA-256, in the order it is first written, so a
-changed byte, a missing file, a new file or a swapped write fails here. The Slack messages and the
-log records, by level and message, are pinned in order too. The bytes are the same with one worker
-process or two, and the same without the retired Naive Forecaster's processed files, which the
-fixture keeps and the step reads and leaves out. An ordinary file that cannot be read is skipped
-and a source type without a parity date is told to Slack. A round whose Always 0.5 file is
+changed byte, a missing file, a new file or a swapped write fails here; a JSON file is hashed as its
+values, each float to nine significant digits, as `tests._leaderboard_run.file_digest` says. The
+Slack messages and the log records, by level and message, are pinned in order too. The bytes are the
+same with one worker process or two, and the same without the retired Naive Forecaster's processed
+files, which the fixture keeps and the step reads and leaves out. An ordinary file that cannot be
+read is skipped and a source type without a parity date is told to Slack. A round whose Always 0.5 file is
 missing or cannot be read is left out and told to Slack: the files are those of a run without the
 round. An unclassified ForecastBench model stops the step before it writes anything, as do a
 tournament with no round old enough, a run whose every round is filtered out, a tournament whose
@@ -64,6 +65,7 @@ from tests._leaderboard_run import (
     SPARSE,
     UNREADABLE,
     _forecaster,
+    file_digest,
     filename,
     forecasters,
     processed_file,
@@ -220,7 +222,7 @@ def run_job(local_bucket, monkeypatch, freeze_today, caplog, tmp_path):
                 real = path
                 for root, name in roots:
                     real = real.replace(name, root)
-                files[path] = hashlib.sha256(Path(real).read_bytes()).hexdigest()
+                files[path] = file_digest(path, Path(real).read_bytes())
         records = [
             (r.levelname, normal(r.getMessage()))
             for r in caplog.records
@@ -234,13 +236,13 @@ def run_job(local_bucket, monkeypatch, freeze_today, caplog, tmp_path):
 
 TOURNAMENT_FILES = {
     "question-fixed-effects/question_fixed_effects.tournament_leaderboard.json": (
-        "50286af3d2a31eadd2019bf492e66405abf834bcc94fabe97161bbe2cb302eb7"
+        "df2c97fb97ecfde2ade9c1e9235e7296b6cf72242ba1acfe6f4badb6dfeb44ce"
     ),
     "simulated_llm_parity/parity_dates.tournament_leaderboard.json": (
-        "67fd7c1c03286d7eba34ff16b9e2948ba098c6605a06347220f91e74a3e63eef"
+        "7690aa9fddb8002d3ea04e81e57eef1aab26b27066a816b3f5a6e03e554ccc67"
     ),
     "leaderboards/json/leaderboard_tournament.json": (
-        "b4d63225a42ab562d6dcc1b0890fd8fd3d1904edab0b85731444ffd6a77dd80a"
+        "301e52886ddd44fdb64acc7ed039db112e26d2e8ac9125dc56275a1333efff65"
     ),
     "leaderboards/csv/leaderboard_tournament.csv": (
         "4c8f466f2f1019ab1b1f99c700f05935ff5550b13e98df4b86859c2fe2603b03"
@@ -249,7 +251,7 @@ TOURNAMENT_FILES = {
 
 PRELIMINARY_FILES = {
     "leaderboards/json/leaderboard_preliminary.json": (
-        "9965714401b7528f54e73c9a782c3ed464c5fa58ae605f14645afc93a0a256c9"
+        "9642dfad4f1265bf7576e064c3616a7a43ae0b9f22a160dc6aaad52faed78e36"
     ),
     "leaderboards/csv/leaderboard_preliminary.csv": (
         "b2b7713cc51cb82fac796b47c07a7766cb71c5f59bddc9fbd1b0d2d618be915e"
@@ -261,10 +263,10 @@ PRELIMINARY_FILES = {
 LOCAL_TOURNAMENT_FILES = {
     **TOURNAMENT_FILES,
     "simulated_llm_parity/parity_dates.tournament_leaderboard.json": (
-        "0fcbb9ce26fe3e397b854d6e138ebe7d0751fa57773b2902038c2619917990b3"
+        "30c7255bd4849be37c329fb162a366031382b449691eed597bc6865729552a1a"
     ),
     "leaderboards/json/leaderboard_tournament.json": (
-        "9e46d34ec73149ab4dde532a2809207c413f72a6a2aedf14521f708bbef2d4fa"
+        "c08aa8c40d341012d5d403514e14d41cf4ee2fbbd12402d306f7ddf3fc27edac"
     ),
     "leaderboards/csv/leaderboard_tournament.csv": (
         "1196ef987df7b83469af55b7de2b46380c77e1b495b94a37adc74695fadd00bc"
@@ -533,7 +535,7 @@ SITE_DATA = Path(__file__).resolve().parents[2] / "www.forecastbench.org" / "ass
 def test_the_website_s_stand_in_document_is_the_one_the_job_writes(leaderboard_type, files):
     """A local build of the website shows its tables from documents in the format the jobs write."""
     name = f"leaderboard_{leaderboard_type}.json"
-    stand_in = hashlib.sha256((SITE_DATA / name).read_bytes()).hexdigest()
+    stand_in = file_digest(name, (SITE_DATA / name).read_bytes())
     assert stand_in == files[f"leaderboards/json/{name}"]
 
 
@@ -681,13 +683,13 @@ def test_an_ordinary_file_that_cannot_be_read_is_skipped_with_a_slack_message(
     assert list(job.files.items()) == in_release(
         {
             "question-fixed-effects/question_fixed_effects.tournament_leaderboard.json": (
-                "50286af3d2a31eadd2019bf492e66405abf834bcc94fabe97161bbe2cb302eb7"
+                "df2c97fb97ecfde2ade9c1e9235e7296b6cf72242ba1acfe6f4badb6dfeb44ce"
             ),
             "simulated_llm_parity/parity_dates.tournament_leaderboard.json": (
-                "67fd7c1c03286d7eba34ff16b9e2948ba098c6605a06347220f91e74a3e63eef"
+                "7690aa9fddb8002d3ea04e81e57eef1aab26b27066a816b3f5a6e03e554ccc67"
             ),
             "leaderboards/json/leaderboard_tournament.json": (
-                "cbb7b10f746aafaca52ae55449956085d7bf02fed160fc190c336e26aeaca2ca"
+                "28c20dc2a871ee0c197aa7b459cae3f60c654c4fba67462fe33abe7dc71b60a3"
             ),
             "leaderboards/csv/leaderboard_tournament.csv": (
                 "e2b9d731aa3879ce02ea8f2f89aa6439bc4286019951020a62c74bdc6ccc5084"
@@ -719,13 +721,13 @@ def test_a_source_type_without_a_parity_date_posts_to_slack(run_job, local_bucke
     assert list(job.files.items()) == in_release(
         {
             "question-fixed-effects/question_fixed_effects.tournament_leaderboard.json": (
-                "3c7d561219ef7218ded9927c23ce234f8291c62396a9fe97e9e99b25f788ac6f"
+                "d9229f0007f3158342ba45b64e2d41ab22d3f1844df8a2e3f60e38e5791fbc4d"
             ),
             "simulated_llm_parity/parity_dates.tournament_leaderboard.json": (
-                "7242afe6675ee7e3f3bd98fa9208a8f6bec90de40b5cd0add6c90ed18823057f"
+                "1104cff8a1040ed7e94943f238fe1fa2e4b62b6f9b1e7c199d7d65177b3ef205"
             ),
             "leaderboards/json/leaderboard_tournament.json": (
-                "1f8784c6d5ad220b388c8b68cd44aa8a6f50c15223644febf35659e034ead360"
+                "372419043da4d2f9e2d3e80a6a329fec6b915d3e4f74d4f463ef28169c00c760"
             ),
             "leaderboards/csv/leaderboard_tournament.csv": (
                 "3e5674edc80a5d4969ca07e121f3cf538bcf2d93673c4d843d947945e22715c1"
@@ -923,13 +925,13 @@ BOUNDARY_CASES = {
     ("round age", "tournament"): {
         "files": {
             "question-fixed-effects/question_fixed_effects.tournament_leaderboard.json": (
-                "6f206eada654bd45acc213826c7ee4c95f0f9983ea3be13600402f00e085f13c"
+                "4b0852ddf1215a0e79f5143f23f3408b44fe104ad2c9ad06bdfc32f52fa09589"
             ),
             "simulated_llm_parity/parity_dates.tournament_leaderboard.json": (
-                "ea3f7d9c62aa0a7545ef8d3e9284247299a6c93366ab26fedb4b56a22a73ced0"
+                "0d9f9770a11b6c86bd851b7a728cc2e6fdb90ce099c19fb1e5c3ef700300b650"
             ),
             "leaderboards/json/leaderboard_tournament.json": (
-                "d4f6a54591c8ae6bef00b6ca92a603c0025c3c32fc3e781186ee7b13a2a3c086"
+                "4511f7efd2a594d005a5921018b50c03fa32d0d9331c97c1e7b3d7f69afc8e4a"
             ),
             "leaderboards/csv/leaderboard_tournament.csv": (
                 "bad9c30c8db1439f482fb0b72ea14088002c1a3b2dc030b4be4e35e7f6bf2361"
@@ -947,7 +949,7 @@ BOUNDARY_CASES = {
     ("round age", "preliminary"): {
         "files": {
             "leaderboards/json/leaderboard_preliminary.json": (
-                "58161423899ffef946476424141fb33286edd0a3f85d29e0379d51e15c844a99"
+                "cf670f8db3039f9f7de084ae2f9a93a30b207c8a95c2d77c25c37b45cc7e7ff1"
             ),
             "leaderboards/csv/leaderboard_preliminary.csv": (
                 "704a9ed634d782aacedbd7ad9f1d2887e20435e82821240b3eb0658d69197640"
@@ -975,13 +977,13 @@ BOUNDARY_CASES = {
     ("resolved dataset questions", "tournament"): {
         "files": {
             "question-fixed-effects/question_fixed_effects.tournament_leaderboard.json": (
-                "44ec4c643b99c1ce6b0be106ba695027391646c9989800559a7fce088561590f"
+                "2838872ea98126bc9de885d951576c446b8aed19c3fcb500ae649ae75a81c79f"
             ),
             "simulated_llm_parity/parity_dates.tournament_leaderboard.json": (
-                "b78e8a6ae3b2adc558ce01b46ba6c5bd39147797823de1dc38f594accceff27d"
+                "dfe6281667525196ec12095d6cdfb1dc41766a56b9352e7dec9cea8613466837"
             ),
             "leaderboards/json/leaderboard_tournament.json": (
-                "5b0144e6aed9387a586d277c86602b513567528c3e404f796b65947889af9560"
+                "84b010d41dded22e84e21ffe8a4fdfa0ce27763b1dedba110fedc915d9589e45"
             ),
             "leaderboards/csv/leaderboard_tournament.csv": (
                 "a2d1ce59a5be0a99798dceecb08bc2f0f04b6ef3e129a2893593ac306f7f5b1d"
@@ -1007,7 +1009,7 @@ BOUNDARY_CASES = {
     ("resolved dataset questions", "preliminary"): {
         "files": {
             "leaderboards/json/leaderboard_preliminary.json": (
-                "b3a9c12239fe64db96135b50eec4c77698fee1e11c318253be7db45021b6648a"
+                "6da4dfc4715b2e99f4de5e0f3fd34e617019fda68425603e9a4ddc265c51fd08"
             ),
             "leaderboards/csv/leaderboard_preliminary.csv": (
                 "e5af5cc532076674539dcaff4af97bd7f5bfa9ab5ed1f17979e11495cb6a0fb0"
@@ -1035,13 +1037,13 @@ BOUNDARY_CASES = {
     ("resolved market questions", "tournament"): {
         "files": {
             "question-fixed-effects/question_fixed_effects.tournament_leaderboard.json": (
-                "889d43d77554079b5ce709f8cb711e72472fb8ec53c3940d7430b684fe1642a3"
+                "494c5cba34b2671c887d81dc16f0e7ccd73466083a97df78cfb78a98d79a9f2f"
             ),
             "simulated_llm_parity/parity_dates.tournament_leaderboard.json": (
-                "4426f9dfa53fbdf70ae01c3c0e3574ca9f4670c8955be61dd1fe001c497b46a7"
+                "c668b4270654cae5c7d119ed9c804a20a4f4f47b5d1640cd2ae996dadb236e72"
             ),
             "leaderboards/json/leaderboard_tournament.json": (
-                "131ba3c4dfa3f0c1a8b39fcbbbaff102a41c48227e184e2cc116a0a2aa0a16f8"
+                "84f41dc184ca8416f9bb8edd67c55e71ef55dbc6b72dda2079f2b85a41845d02"
             ),
             "leaderboards/csv/leaderboard_tournament.csv": (
                 "e8cd7c3dc50d272cf04fa91bfb093fb58ca25aab88830c84bc5655335db53b5d"
@@ -1067,7 +1069,7 @@ BOUNDARY_CASES = {
     ("resolved market questions", "preliminary"): {
         "files": {
             "leaderboards/json/leaderboard_preliminary.json": (
-                "8cc7b87d9ae205d0773a69bc6adde7c5bf9b716ce1d674a42229b20f5ecdeaa5"
+                "2e7732c13ea144bfb17115040ce1bab3d68bc0ca1d94fa70863a15c310bdff21"
             ),
             "leaderboards/csv/leaderboard_preliminary.csv": (
                 "56e10867fd341a3ba4f0a5a30242b7bcd7ea3fcd9f3a854518f2301dc131c16b"
@@ -1095,13 +1097,13 @@ BOUNDARY_CASES = {
     ("imputed forecasts", "tournament"): {
         "files": {
             "question-fixed-effects/question_fixed_effects.tournament_leaderboard.json": (
-                "3fec224e4bc5b2e30b204cdc497afa422ab7452beb3ddc1a224eb2f2342d4d80"
+                "ff274026088c97bd92de223dff643f931034a5c88ac2574ed4dd2f48ba709104"
             ),
             "simulated_llm_parity/parity_dates.tournament_leaderboard.json": (
-                "9d7eaaa02216ebf7afd02014d99e8e16c7da724387ca3038a32ea2f4ce1ff568"
+                "b686705b9fac314ef210985cbf8805e4fedfa10806eb9e6376eea42fc90673cd"
             ),
             "leaderboards/json/leaderboard_tournament.json": (
-                "0587cfec2571643006f16b4852422cf71c56331073bf385c6a734cfeee66fc6e"
+                "275f226450b3cf0312e6a5ab6ed2af750ada636fde2da686f6285391ca37f6d1"
             ),
             "leaderboards/csv/leaderboard_tournament.csv": (
                 "6449277cd732df3a8f42300fa43cb50004bccc856f4be8259311ba602e1b93fa"
@@ -1120,7 +1122,7 @@ BOUNDARY_CASES = {
     ("imputed forecasts", "preliminary"): {
         "files": {
             "leaderboards/json/leaderboard_preliminary.json": (
-                "f41155db6caf560e9eba7fa497db65344be37a4c098bfbfe0f0053e98e2129e1"
+                "a28294103ef3b3fc8516efc8bc37283ec9546a215119c00831cc505dfd2e232a"
             ),
             "leaderboards/csv/leaderboard_preliminary.csv": (
                 "7b445f359cffc7743bcd82bd1d5d20a6276f1632ef7c2aef99fb854afbf7fc70"
@@ -1147,13 +1149,13 @@ BOUNDARY_CASES = {
     ("model age", "tournament"): {
         "files": {
             "question-fixed-effects/question_fixed_effects.tournament_leaderboard.json": (
-                "64164314bbc34d470de48f4334ea6f3bcd86e4a94d497c40b0b1a4c551a656d7"
+                "38f0f9f615521813e3b2a465390e55d245f10ad738ae8bf9de2d806c64e66606"
             ),
             "simulated_llm_parity/parity_dates.tournament_leaderboard.json": (
-                "f83972ab8ee601664b8e6077c6b2696fd21a2796f4d7e07ab6e9f1dd0fd2352c"
+                "a7dcb00c93496d44237a5f9c64a11e51115aa44b4ba88511116cf673c64fae22"
             ),
             "leaderboards/json/leaderboard_tournament.json": (
-                "1d51c0e73ee8e4589eef9a86d70b66bf63308d68bec3b71173d551e950253871"
+                "105547d3d2cd1269acce1e0f0eaf8f75f2c49350e8f8ffae71b6b928b1ceced9"
             ),
             "leaderboards/csv/leaderboard_tournament.csv": (
                 "2ed7ca5253e9a73fb3a09aea3a8e19f1d3ae0fa35c144faac322e75ec5e43c88"
@@ -1177,7 +1179,7 @@ BOUNDARY_CASES = {
     ("model age", "preliminary"): {
         "files": {
             "leaderboards/json/leaderboard_preliminary.json": (
-                "07da84ec8aa61e73aaf9632b2182d8c85cebee34e921d5afa81a5ed38ea43961"
+                "cc7f2f26cc80ca0b43579f794572372b18660ce4c0a01588cf2dac23d6870225"
             ),
             "leaderboards/csv/leaderboard_preliminary.csv": (
                 "1d641d38c362244cd7dcaee36d88cdb3d67875ae41ff358d4a9d00af4f033d26"

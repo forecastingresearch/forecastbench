@@ -71,7 +71,9 @@ def two_way_fixed_effects(
             df_fe = df_fe[org_mask | date_mask].reset_index(drop=True)
 
             mod = pf.feols("brier_score ~ 1 | question_pk + model_pk", data=df_fe)
-            dict_question_fe = mod.fixef()["C(question_pk)"]
+            # Default lsqr tolerance (1e-6) stops before orthogonality is restored on
+            # block-structured incidence matrices, amplifying BLAS rounding across CPUs to ~1e-8.
+            dict_question_fe = mod.fixef(atol=1e-12, btol=1e-12)["C(question_pk)"]
         elif source_type is SourceType.MARKET:
             # Estimated question fixed effects are equivalent to the market Brier
             mask = (
