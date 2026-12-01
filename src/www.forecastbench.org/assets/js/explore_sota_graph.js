@@ -1,5 +1,6 @@
 (function() {
-  const CSV_PATH = '/assets/data/sota_graph_tournament.csv';
+  // The tournament leaderboard document's address, which the page gives with the build's time.
+  const DOCUMENT_PATH = document.getElementById('chart').dataset.document;
   const PARITY_DATE_PATH = '/assets/data/parity_dates.tournament_leaderboard.json';
   const PARITY_SOURCE = 'tournament';
   const Y_DOMAIN = [40, 85];
@@ -72,7 +73,6 @@
       [/superforecaster/i, 'Superforecaster'],
       [/public median/i, 'Public'],
       [/imputed forecaster/i, 'Imputed'],
-      [/naive forecaster/i, 'Naive'],
       [/always 0\.5/i, 'Always 0.5'],
       [/always 0/i, 'Always 0'],
       [/always 1/i, 'Always 1'],
@@ -126,7 +126,6 @@
       'Superforecaster median forecast',
       'Public median forecast',
       'Imputed Forecaster',
-      'Naive Forecaster',
       'Always 0',
       'Always 1',
       'Always 0.5',
@@ -227,7 +226,6 @@
       if (selectedBenchmarks.includes('public') && baselines.public !== undefined) refs.push({ y: baselines.public, label: 'Public', key: 'public' });
       if (selectedBenchmarks.includes('superforecaster') && baselines.superforecaster !== undefined) refs.push({ y: baselines.superforecaster, label: 'Superforecaster', key: 'superforecaster' });
       if (selectedBenchmarks.includes('imputed') && baselines.imputed !== undefined) refs.push({ y: baselines.imputed, label: 'Imputed Forecaster', key: 'imputed' });
-      if (selectedBenchmarks.includes('naive') && baselines.naive !== undefined) refs.push({ y: baselines.naive, label: 'Naive Forecaster', key: 'naive' });
       if (selectedBenchmarks.includes('always_0') && baselines.always_0 !== undefined) refs.push({ y: baselines.always_0, label: 'Always 0', key: 'always_0' });
       if (selectedBenchmarks.includes('always_1') && baselines.always_1 !== undefined) refs.push({ y: baselines.always_1, label: 'Always 1', key: 'always_1' });
       if (selectedBenchmarks.includes('random_uniform') && baselines.random_uniform !== undefined) refs.push({ y: baselines.random_uniform, label: 'Random Uniform', key: 'random_uniform' });
@@ -604,7 +602,6 @@
         'public': { title: 'Public Median Forecast', model: 'Public median forecast' },
         'superforecaster': { title: 'Superforecaster Median Forecast', model: 'Superforecaster median forecast' },
         'imputed': { title: 'Imputed Forecaster', model: 'Imputed Forecaster' },
-        'naive': { title: 'Naive Forecaster', model: 'Naive Forecaster' },
         'always_0': { title: 'Always Predict 0', model: 'Always 0' },
         'always_1': { title: 'Always Predict 1', model: 'Always 1' },
         'random_uniform': { title: 'Random Uniform Prediction', model: 'Random Uniform' }
@@ -755,7 +752,6 @@
     const superforecasterRow = filteredRows.find(d => d.model === 'Superforecaster median forecast' && isType(d));
     const publicRow = filteredRows.find(d => d.model === 'Public median forecast' && isType(d));
     const imputedForecastRow = filteredRows.find(d => d.model === 'Imputed Forecaster' && isType(d));
-    const naiveForecastRow = filteredRows.find(d => d.model === 'Naive Forecaster' && isType(d));
     const always05Row = filteredRows.find(d => d.model === 'Always 0.5' && isType(d));
     const always0Row = filteredRows.find(d => d.model === 'Always 0' && isType(d));
     const always1Row = filteredRows.find(d => d.model === 'Always 1' && isType(d));
@@ -776,7 +772,6 @@
     if (superforecasterRow) baselines.superforecaster = +superforecasterRow.brier_index;
     if (publicRow) baselines.public = +publicRow.brier_index;
     if (imputedForecastRow) baselines.imputed = +imputedForecastRow.brier_index;
-    if (naiveForecastRow) baselines.naive = +naiveForecastRow.brier_index;
     if (always0Row) baselines.always_0 = +always0Row.brier_index;
     if (always1Row) baselines.always_1 = +always1Row.brier_index;
     if (randomUniformRow) baselines.random_uniform = +randomUniformRow.brier_index;
@@ -786,82 +781,49 @@
     draw(parsed, baselines, showErrorBars, typeNorm);
   }
 
-  // Transform tournament CSV format to original format
-  function transformTournamentData(tournamentRows) {
+  // Rounds as pandas does and as `leaderboard.js` does: to the nearest, the even one when halfway.
+  function round(value, decimals) {
+    const scale = 10 ** decimals;
+    const scaled = value * scale;
+    const floor = Math.floor(scaled);
+    const rest = scaled - floor;
+    let nearest = rest < 0.5 ? floor : rest > 0.5 ? floor + 1 : floor % 2 === 0 ? floor : floor + 1;
+    if (nearest === 0 && scaled < 0) nearest = -0;
+    return nearest / scale;
+  }
+
+  // One row per model and score type from the leaderboard document's rows, each score and bound
+  // rounded to one decimal as the leaderboard shows it.
+  function readDocumentRows(documentRows) {
     const transformedRows = [];
+    const roundedOrNaN = value => (value == null ? NaN : round(value, 1));
 
-    // Helper function to parse confidence interval strings like "[0.124, 0.136]"
-    function parseCI(ciString) {
-      if (!ciString || ciString.trim() === '') return { lb: NaN, ub: NaN };
-      const matches = ciString.match(/\[(.*?),\s*(.*?)\]/);
-      if (matches && matches.length === 3) {
-        return { lb: parseFloat(matches[1]), ub: parseFloat(matches[2]) };
-      }
-      return { lb: NaN, ub: NaN };
-    }
-
-    tournamentRows.forEach(row => {
-      const team = row.Team;
-      const model = row.Model;
-      const releaseDate = row['Model release date'];
-
+    documentRows.forEach(row => {
       // Skip rows without model
-      if (!model) return;
+      if (!row.model) return;
 
-      // For baseline models without release date, we still want to include them
-      // but they won't be plotted on the chart (only used for reference lines)
-
-      // Create dataset row
-      if (row.Dataset && row.Dataset !== '') {
-        const datasetCI = parseCI(row['Dataset 95% CI']);
+      // Baseline models without a release date are kept for the reference lines; they are not
+      // plotted.
+      ['dataset', 'market', 'overall'].forEach(type => {
+        const score = row[`brier_index_${type}`];
+        if (score == null) return;
         transformedRows.push({
-          team: team,
-          model: model,
-          type: 'dataset',
-          brier_index: parseFloat(row.Dataset),
-          release_date: releaseDate,
-          conf_int_lb: datasetCI.lb,
-          conf_int_ub: datasetCI.ub,
-          sample_size: parseInt(row['N dataset']) || NaN
+          model: row.model,
+          type: type,
+          brier_index: round(score, 1),
+          release_date: row.model_release_date ?? '',
+          conf_int_lb: roundedOrNaN(row[`brier_index_${type}_ci_lower`]),
+          conf_int_ub: roundedOrNaN(row[`brier_index_${type}_ci_upper`]),
+          sample_size: parseInt(row[`n_${type}`]) || NaN
         });
-      }
-
-      // Create market row
-      if (row.Market && row.Market !== '') {
-        const marketCI = parseCI(row['Market 95% CI']);
-        transformedRows.push({
-          team: team,
-          model: model,
-          type: 'market',
-          brier_index: parseFloat(row.Market),
-          release_date: releaseDate,
-          conf_int_lb: marketCI.lb,
-          conf_int_ub: marketCI.ub,
-          sample_size: parseInt(row['N market']) || NaN
-        });
-      }
-
-      // Create overall row
-      if (row.Overall && row.Overall !== '') {
-        const overallCI = parseCI(row['Overall 95% CI']);
-        transformedRows.push({
-          team: team,
-          model: model,
-          type: 'overall',
-          brier_index: parseFloat(row.Overall),
-          release_date: releaseDate,
-          conf_int_lb: overallCI.lb,
-          conf_int_ub: overallCI.ub,
-          sample_size: parseInt(row.N) || NaN
-        });
-      }
+      });
     });
 
     return transformedRows;
   }
 
-  function parseRows(rows) {
-    originalRows = transformTournamentData(rows);
+  function parseRows(leaderboard) {
+    originalRows = readDocumentRows(leaderboard.rows);
     const defaultType = getSelectedType();
     renderForType(defaultType);
   }
@@ -874,9 +836,9 @@
     }
   }
 
-  function loadCSVData() {
-    d3.csv(CSV_PATH).then(parseRows).catch(err => {
-      console.error('Could not load CSV:', err);
+  function loadDocument() {
+    d3.json(DOCUMENT_PATH).then(parseRows).catch(err => {
+      console.error('Could not load the leaderboard document:', err);
     });
   }
 
@@ -899,8 +861,8 @@
       console.error('Could not load parity dates:', err);
     });
 
-  // Load initial CSV data
-  loadCSVData();
+  // Load the leaderboard document
+  loadDocument();
 
   document.addEventListener('DOMContentLoaded', () => {
     // Type radio button handlers

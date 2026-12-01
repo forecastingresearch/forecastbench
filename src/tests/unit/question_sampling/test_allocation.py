@@ -8,10 +8,12 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 import pytest
 
-from question_sampling._allocation import allocate_across_categories, allocate_across_sources
-from question_sampling._binning import get_market_value_bin, get_time_horizon_bin
+from benchmarks.binary import binary
+from rules._allocation import allocate_across_categories, allocate_across_sources
+from rules._binning import get_market_value_bin, get_time_horizon_bin
 
 FORECAST_DATETIME = datetime(2026, 10, 13, tzinfo=timezone.utc)
+CFG = binary.question_sampling
 
 
 def test_allocate_across_categories_is_even_and_sums():
@@ -36,10 +38,10 @@ def test_allocate_across_sources_honours_each_sources_share():
 class TestBinning:
     @pytest.mark.parametrize("value", ["N/A", None, "not-a-number"])
     def test_market_value_unknown_inputs(self, value):
-        assert get_market_value_bin(value) == "unknown"
+        assert get_market_value_bin(value, CFG) == "unknown"
 
     def test_market_value_known_input_lands_in_a_bin(self):
-        assert get_market_value_bin(0.5) != "unknown"
+        assert get_market_value_bin(0.5, CFG) != "unknown"
 
     @pytest.mark.parametrize(
         ("value", "label"),
@@ -53,7 +55,7 @@ class TestBinning:
         ],
     )
     def test_market_value_bin_edges(self, value, label):
-        assert get_market_value_bin(value) == label
+        assert get_market_value_bin(value, CFG) == label
 
     @pytest.mark.parametrize(
         ("days", "label"),
@@ -69,8 +71,8 @@ class TestBinning:
     )
     def test_time_horizon_bin_edges(self, days, label):
         close = (FORECAST_DATETIME + timedelta(days=days)).isoformat()
-        assert get_time_horizon_bin(close, FORECAST_DATETIME) == label
+        assert get_time_horizon_bin(close, FORECAST_DATETIME, CFG) == label
 
     @pytest.mark.parametrize("value", ["N/A", None, "not-a-date"])
     def test_time_horizon_unknown_inputs(self, value):
-        assert get_time_horizon_bin(value, FORECAST_DATETIME) == "unknown"
+        assert get_time_horizon_bin(value, FORECAST_DATETIME, CFG) == "unknown"

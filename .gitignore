@@ -3,7 +3,6 @@
 !orchestration_upload.mk
 !deploy_config.mk
 upload*
-plotly_charts
 *.html
 *.js
 !src/www.forecastbench.org/assets/js/section-links.js
@@ -21,6 +20,8 @@ __pycache__/
 .gcloudignore
 tmp.yaml
 Dockerfile
+# The one image of the graph's steps.
+!/Dockerfile
 
 # Makefile
 .make_failures.log

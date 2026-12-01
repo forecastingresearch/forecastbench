@@ -6,9 +6,8 @@ from unittest.mock import MagicMock, Mock, patch
 import pandas as pd
 import pytest
 
-from _fb_types import NullifiedQuestion
-from _schemas import YfinanceFetchFrame
-from helpers import constants
+from core import constants
+from core.types import NullifiedQuestion, YfinanceFetchFrame
 from sources._metadata import SOURCE_METADATA
 from sources.yfinance import YfinanceSource
 from tests.factories import (
@@ -147,7 +146,9 @@ class TestYfinanceSourceNullification:
             }
         )
 
-        result, _ = source.resolve(df, dfq, dfr, forecast_due_date=date(2025, 8, 17))
+        result, _ = source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2025, 8, 17), night=date(2025, 9, 1)
+        )
 
         jnpr_row = result[result["id"] == "JNPR"].iloc[0]
         assert pd.isna(jnpr_row["resolved_to"])
@@ -176,7 +177,9 @@ class TestYfinanceSourceNullification:
             }
         )
 
-        result, _ = source.resolve(df, dfq, dfr, forecast_due_date=date(2025, 3, 30))
+        result, _ = source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2025, 3, 30), night=date(2025, 9, 1)
+        )
 
         jnpr_row = result[result["id"] == "JNPR"].iloc[0]
         assert jnpr_row["resolved_to"] == 1.0

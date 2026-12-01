@@ -16,8 +16,7 @@ after_footer_scripts:
   - https://cdn.datatables.net/1.13.7/js/dataTables.semanticui.min.js
   - https://cdn.datatables.net/responsive/2.4.1/js/dataTables.responsive.min.js
   - https://cdn.jsdelivr.net/npm/@floating-ui/dom@1.6.3/dist/floating-ui.dom.min.js
-  - /assets/js/leaderboard_tournament_full.js
-  - /assets/js/leaderboard_preliminary_full.js
+  - /assets/js/leaderboard.js
   - /assets/js/tooltip-init.js
 ---
 
@@ -79,9 +78,24 @@ after_footer_scripts:
 
 <script>
 (function() {
-  var initFns = {
-    tournament:   'initLeaderboard_tournament',
-    preliminary:  'initLeaderboard_preliminary'
+  // The build's time in each document's address: a newly built page does not read a cached document.
+  var leaderboards = {
+    tournament: {
+      document: "{{ '/assets/data/leaderboard_tournament.json' | relative_url }}?v={{ site.time | date: '%s' }}",
+      lastUpdated: "{{ site.data.leaderboard_updated.tournament }}",
+      idSuffix: ''
+    },
+    preliminary: {
+      document: "{{ '/assets/data/leaderboard_preliminary.json' | relative_url }}?v={{ site.time | date: '%s' }}",
+      lastUpdated: "{{ site.data.leaderboard_updated.preliminary }}",
+      idSuffix: '-preliminary'
+    }
+  };
+  var shared = {
+    container: '#leaderboard-table-full',
+    anonymousColumn: {{ site.data.leaderboards.anonymous_column | jsonify }},
+    highlight: {{ site.data.leaderboards.highlight | jsonify }},
+    searchLogoFilesOf: {{ site.data.leaderboards.search_logo_files_of | jsonify }}
   };
   var currentTab = null;
 
@@ -123,11 +137,8 @@ after_footer_scripts:
       container.innerHTML = '';
     }
 
-    // Initialize the selected leaderboard
-    var fnName = initFns[tab];
-    if (window[fnName]) {
-      window[fnName]();
-    }
+    // Draw the selected leaderboard
+    drawLeaderboard(Object.assign({}, shared, leaderboards[tab]));
   }
 
   // Bind tab clicks
@@ -142,7 +153,7 @@ after_footer_scripts:
   // Initialize tab from URL hash or default to tournament
   document.addEventListener('DOMContentLoaded', function() {
     var hash = window.location.hash.replace('#', '');
-    var tab = (hash && initFns[hash]) ? hash : 'tournament';
+    var tab = (hash && leaderboards[hash]) ? hash : 'tournament';
     switchTab(tab);
   });
 })();

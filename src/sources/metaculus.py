@@ -15,9 +15,9 @@ import pandera.pandas as pa
 import requests
 from pandera.typing import DataFrame
 
-from _fb_types import UpdateResult
-from _schemas import MetaculusFetchFrame, QuestionFrame, ResolutionFrame
-from helpers import constants, data_utils, dates, question_curation
+from core import backoff_handlers, constants, dates
+from core.constants import PUBLICATION_LEAD_DAYS
+from core.types import MetaculusFetchFrame, QuestionFrame, ResolutionFrame, UpdateResult
 
 from ._market import MarketSource
 
@@ -209,7 +209,7 @@ class MetaculusSource(MarketSource):
         backoff.expo,
         requests.exceptions.RequestException,
         max_time=300,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _call_search_endpoint(
         self,
@@ -228,7 +228,7 @@ class MetaculusSource(MarketSource):
             additional_params (dict | None): Extra query params (e.g. {"categories": "..."}).
         """
         api_key = self._require_api_key()
-        min_resolution_date = today + timedelta(days=question_curation.FREEZE_WINDOW_IN_DAYS)
+        min_resolution_date = today + timedelta(days=PUBLICATION_LEAD_DAYS)
         max_resolution_date = today + timedelta(days=_MAX_RESOLUTION_DATE_IN_DAYS)
 
         endpoint = f"{_METACULUS_API_BASE}/posts/"
@@ -280,7 +280,7 @@ class MetaculusSource(MarketSource):
         backoff.expo,
         requests.exceptions.RequestException,
         max_tries=5,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _get_market(self, market_id: str) -> dict:
         """Fetch full question data from the per-question endpoint.

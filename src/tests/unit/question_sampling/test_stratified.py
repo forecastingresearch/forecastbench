@@ -11,14 +11,16 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from question_sampling._binning import (
+from benchmarks.binary import binary
+from rules._binning import (
     add_bin_columns,
     calculate_bin_weights,
     create_composite_bins,
 )
-from question_sampling._sampling import stratified_sample_questions
+from rules._sampling import stratified_sample_questions
 
 FORECAST_DATETIME = datetime(2026, 10, 13, tzinfo=timezone.utc)
+CFG = binary.question_sampling
 
 # Market-value probabilities that each land in a distinct, defined MV bin (both in the 0.125-weight
 # tier, so two MV bins under the same TH share an equal composite weight — used for decorrelation).
@@ -56,15 +58,15 @@ def _make_market_dfq(supply: dict[tuple[float, int], int]) -> pd.DataFrame:
             )
             idx += 1
     dfq = pd.DataFrame(rows)
-    dfq = add_bin_columns(dfq, FORECAST_DATETIME)
+    dfq = add_bin_columns(dfq, FORECAST_DATETIME, CFG)
     dfq = create_composite_bins(dfq)
-    dfq = calculate_bin_weights(dfq)
+    dfq = calculate_bin_weights(dfq, CFG)
     return dfq
 
 
 def _bin_counts(sampled: pd.DataFrame) -> dict[str, int]:
     """Re-derive composite-bin counts on a sampled frame (the engine drops nothing internally)."""
-    binned = create_composite_bins(add_bin_columns(sampled, FORECAST_DATETIME))
+    binned = create_composite_bins(add_bin_columns(sampled, FORECAST_DATETIME, CFG))
     return binned["composite_bin"].value_counts().to_dict()
 
 
@@ -198,7 +200,7 @@ class TestReproducibilityAndDecorrelation:
         )
         n_target = 20
         out = stratified_sample_questions(dfq, n_target, random_state=0)
-        binned = create_composite_bins(add_bin_columns(out, FORECAST_DATETIME))
+        binned = create_composite_bins(add_bin_columns(out, FORECAST_DATETIME, CFG))
         picks = {
             name: tuple(sorted(grp["local_k"])) for name, grp in binned.groupby("composite_bin")
         }

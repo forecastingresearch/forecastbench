@@ -1,0 +1,8 @@
+# The tools that format, lint, type-check and test the code, on top of what the image installs.
+-r requirements.txt
+ruff==0.17.1
+pytest==9.0.3
+pytest-mock==3.15.1
+import-linter==2.17
+mypy==2.4.1
+pandas-stubs==2.3.3.260113

@@ -14,9 +14,8 @@ import pandera.pandas as pa
 import requests
 from pandera.typing import DataFrame
 
-from _fb_types import UpdateResult
-from _schemas import QuestionFrame, ResolutionFrame
-from helpers import constants, data_utils, dates
+from core import backoff_handlers, constants, dates
+from core.types import QuestionFrame, ResolutionFrame, UpdateResult
 
 from ._market import MarketSource
 
@@ -135,7 +134,7 @@ class ManifoldSource(MarketSource):
         max_tries=10,
         factor=2,
         base=2,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _get_market(self, market_id: str) -> dict:
         """Fetch full market details from /market/{id}."""
@@ -158,7 +157,7 @@ class ManifoldSource(MarketSource):
         max_tries=10,
         factor=2,
         base=2,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _get_market_bets(self, market_id: str) -> list[dict]:
         """Fetch all bets for a market with pagination."""

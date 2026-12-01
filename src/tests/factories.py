@@ -3,10 +3,25 @@
 Plain functions, not fixtures: they fill defaults so a test sets only the fields it cares about.
 """
 
+import json
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+
+from core.run_mode import RunMode
+from core.types import RunSettings
+
+
+def make_run_settings(**overrides: object) -> RunSettings:
+    """Build the run settings the worker reads from an unset environment, with `overrides`."""
+    values: dict = {
+        "random_seed": None,
+        "running_locally": False,
+        "run_mode": RunMode.TEST,
+        "num_cpus": 1,
+    }
+    return RunSettings(**(values | overrides))
 
 
 def make_forecast_df(rows: list[dict]) -> pd.DataFrame:
@@ -81,6 +96,46 @@ def make_acled_resolution_df(rows: list[dict]) -> pd.DataFrame:
 def make_question_set_df(rows: list[dict]) -> pd.DataFrame:
     """Build a DataFrame with [id, source, resolution_dates] for explode_question_set."""
     return pd.DataFrame(rows)
+
+
+def make_question_set_row(
+    question_id: object, source: str, resolution_dates: object, **overrides: object
+) -> dict:
+    """Build one question of a question set file, with every key `QuestionSetFrame` requires."""
+    row = {
+        "id": question_id,
+        "source": source,
+        "question": f"Will {source} question {question_id} resolve Yes?",
+        "resolution_criteria": "Resolves as the source says.",
+        "background": "N/A",
+        "market_info_open_datetime": "N/A",
+        "market_info_close_datetime": "N/A",
+        "market_info_resolution_criteria": "N/A",
+        "url": "https://example.org/question",
+        "freeze_datetime": "2026-01-01T00:00:00+00:00",
+        "freeze_datetime_value": "0.5",
+        "freeze_datetime_value_explanation": "The value at the freeze.",
+        "source_intro": "The question comes from a source.",
+        "resolution_dates": resolution_dates,
+    }
+    row.update(overrides)
+    return row
+
+
+def make_question_set_file(
+    forecast_due_date: str, audience: str, questions: list[dict], /, **header: object
+) -> bytes:
+    """Build a question set file as the question sets bucket stores it.
+
+    `header` overrides the due date or the file name the file declares.
+    """
+    content = {
+        "forecast_due_date": forecast_due_date,
+        "question_set": f"{forecast_due_date}-{audience}.json",
+        **header,
+        "questions": questions,
+    }
+    return json.dumps(content, indent=4, ensure_ascii=False).encode("utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -166,7 +221,7 @@ def make_wikipedia_fetch_result(**pages: pd.DataFrame) -> dict[str, pd.DataFrame
 
 
 # ---------------------------------------------------------------------------
-# Forecast-set factories (raw input to func_resolve; processed input to leaderboard)
+# Forecast-set factories (raw input to the resolve step; processed input to the leaderboard)
 # ---------------------------------------------------------------------------
 
 _DEFAULT_FORECAST_DUE_DATE = "2025-01-01"
@@ -175,7 +230,7 @@ _DEFAULT_FORECAST_DUE_DATE = "2025-01-01"
 def make_raw_forecast_set(forecasts: list[dict], **overrides: object) -> dict:
     """Build a raw forecast-set dict as a forecaster uploads it to ``FORECAST_SETS_BUCKET``.
 
-    ``func_resolve`` reads ``organization``/``model``/``model_organization``/``question_set`` and the
+    The resolve step reads ``organization``/``model``/``model_organization``/``question_set`` and the
     ``forecasts`` list, then resolves them. Each forecast row needs at least ``id``, ``source``,
     ``forecast``, ``resolution_date``; ``direction`` is optional (defaults to ``()`` downstream).
 
@@ -198,7 +253,7 @@ def make_raw_forecast_set(forecasts: list[dict], **overrides: object) -> dict:
 
 
 def make_processed_forecast_set(forecasts: list[dict], **overrides: object) -> dict:
-    """Build a processed forecast-set dict as ``func_resolve`` writes to the processed bucket.
+    """Build a processed forecast-set dict as the resolve step writes it to the processed bucket.
 
     Each forecast row is filled with the resolution fields the leaderboard compile path reads
     (``resolved``/``resolved_to``/``imputed``/``resolution_date``); the top level carries
@@ -242,12 +297,59 @@ def make_processed_forecast_set(forecasts: list[dict], **overrides: object) -> d
 # Leaderboard-scoring factory (real-data-shaped, for the 2FE / bootstrap path)
 # ---------------------------------------------------------------------------
 
+
+def leaderboard_sources() -> dict[str, list[str]]:
+    """Return the market and the dataset source names, as the leaderboard computation takes them."""
+    from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
+
+    return {"market_sources": MARKET_SOURCE_NAMES, "dataset_sources": DATASET_SOURCE_NAMES}
+
+
+def leaderboard_names() -> dict[str, list[str]]:
+    """Return the source names and `binary`'s comparison models, as `get_df_info` takes them."""
+    from benchmarks.binary import binary
+
+    return {
+        **leaderboard_sources(),
+        "comparison_models": [
+            *binary.scoring.comparison_forecasters,
+            *binary.scoring.human_baselines,
+        ],
+    }
+
+
+def leaderboard_scoring() -> dict:
+    """Return the source names and `binary`'s scoring rules and adjustment, as the scoring takes them."""
+    from benchmarks.binary import binary
+
+    return {
+        **leaderboard_sources(),
+        "scoring_rules": binary.scoring.scoring_rules,
+        "difficulty_adjustment": binary.scoring.difficulty_adjustment,
+    }
+
+
+def leaderboard_run_values() -> dict:
+    """Return the source names, their types and `binary`'s scoring, as a `LeaderboardRun` takes them."""
+    from benchmarks.binary import binary
+    from core.types import SourceType
+
+    sources = leaderboard_sources()
+    return {
+        **sources,
+        "source_types": {
+            **dict.fromkeys(sources["dataset_sources"], SourceType.DATASET),
+            **dict.fromkeys(sources["market_sources"], SourceType.MARKET),
+        },
+        "scoring": binary.scoring,
+    }
+
+
 # Base Brier error per model; a per-question wiggle keeps the two-way fixed-effects regression
 # identifiable (not rank-deficient), and ``None`` forecasts exactly 0.5.
 _LEADERBOARD_MODELS = {
     "Good Model": 0.1,
     "Bad Model": 0.7,
-    "Naive Forecaster": 0.5,  # baseline (FE + brier-skill reference)
     "Imputed Forecaster": 0.5,  # baseline (market question fixed effect under MARKET_BRIER)
     "Always 0.5": None,  # baseline (difficulty rescale anchor)
 }
@@ -258,8 +360,8 @@ def make_leaderboard_entries(
 ) -> pd.DataFrame:
     """Build a real-data-shaped combined leaderboard frame for 2FE / bootstrap scoring.
 
-    Produces the ForecastBench baselines (Naive Forecaster, Imputed Forecaster, Always 0.5) plus a
-    skilled and a poor model, each forecasting every dataset + market question, with per-question
+    Produces the ForecastBench baselines (Imputed Forecaster, Always 0.5) plus a skilled and a poor
+    model, each forecasting every dataset + market question, with per-question
     difficulty so ``two_way_fixed_effects`` is identifiable. 2FE is degenerate on tiny input, so the
     defaults approximate the production shape (``MIN_NUM_DATASET_QUESTIONS`` dataset questions).
 

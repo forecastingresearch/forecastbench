@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from _schemas import MetaculusFetchFrame, QuestionFrame, ResolutionFrame
+from core.types import MetaculusFetchFrame, QuestionFrame, ResolutionFrame
 from sources.metaculus import MetaculusSource, resolves_too_long_after_close
 from tests.factories import (
     make_metaculus_fetch_df,

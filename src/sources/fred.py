@@ -14,9 +14,8 @@ import requests
 from dateutil.relativedelta import relativedelta
 from pandera.typing import DataFrame
 
-from _fb_types import UpdateResult
-from _schemas import FredFetchFrame, QuestionFrame
-from helpers import constants, data_utils, dates
+from core import backoff_handlers, constants, dates
+from core.types import FredFetchFrame, QuestionFrame, UpdateResult
 
 from ._dataset import DatasetSource
 from .fred_questions import FRED_QUESTIONS
@@ -183,7 +182,7 @@ class FredSource(DatasetSource):
         backoff.expo,
         requests.exceptions.RequestException,
         max_time=300,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _fetch_paginated_data(
         self,

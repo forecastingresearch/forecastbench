@@ -4,9 +4,15 @@ import os
 import subprocess
 import sys
 import textwrap
+from datetime import date, timedelta
 from pathlib import Path
 
+from main.registries import SOURCES
+from pipeline.global_stages import source_cadence
 from sources import ALL_SOURCE_NAMES, SOURCE_METADATA
+
+# Four weeks from a Monday.
+NIGHTS = [date(2026, 11, 2) + timedelta(days=n) for n in range(28)]
 
 # Sources whose upstream we no longer pull new questions from.
 _NOT_FETCHED = {"infer", "manifold"}
@@ -55,14 +61,28 @@ def test_every_other_source_is_fetched_and_updated():
         assert SOURCE_METADATA[source]["run_update"] is True, source
 
 
+def test_acled_is_fetched_and_updated_on_wednesdays_and_on_no_other_night():
+    acled = SOURCES["acled"]
+
+    assert [night for night in NIGHTS if source_cadence(acled, night)] == NIGHTS[2::7]
+
+
+def test_every_other_source_is_fetched_and_updated_every_night():
+    for name in ALL_SOURCE_NAMES:
+        if name == "acled":
+            continue
+        assert SOURCES[name].cadence is None, name
+        assert all(source_cadence(SOURCES[name], night) for night in NIGHTS), name
+
+
 def test_sources_import_stays_lightweight():
-    # Importing the lightweight `sources` surface must NOT pull the heavy registry
-    # or any concrete-source dependency (this is the worker deploy-safety property).
+    # Importing the lightweight `sources` surface must NOT pull a concrete source
+    # or its dependencies (this is the worker deploy-safety property).
     code = textwrap.dedent("""
         import sys
         import sources
         assert sources.SOURCE_METADATA["infer"]["run_fetch"] is False
-        heavy = [m for m in ("sources.registry", "yfinance", "backoff") if m in sys.modules]
+        heavy = [m for m in ("sources.acled", "yfinance", "backoff") if m in sys.modules]
         assert not heavy, f"lightweight import pulled heavy modules: {heavy}"
         """)
     src_dir = Path(__file__).resolve().parents[2]

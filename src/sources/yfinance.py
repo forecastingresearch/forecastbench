@@ -12,21 +12,21 @@ import pandas as pd
 import pandera.pandas as pa
 from pandera.typing import DataFrame
 
-from _fb_types import UpdateResult
-from _schemas import (
+from core import constants, dates
+from core.types import (
     QuestionFrame,
     ResolutionFrame,
     ResolveReadyFrame,
+    UpdateResult,
     YfinanceFetchFrame,
 )
-from helpers import constants, dates
 
 from ._dataset import DatasetSource
 from .yfinance_questions import YFINANCE_PAIRS
 
-# The yfinance, requests and bs4 libraries are imported inside the three methods that use them.
-# The curation and baseline jobs reach this module through helpers/yfinance.py and their images
-# do not ship those libraries.
+# The yfinance, requests and bs4 libraries are imported inside the three methods that use them, so
+# loading this module imports none of them: the orchestrator and the resolve step load every source
+# and call none of the three, and importing `yfinance` takes over a second.
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +128,7 @@ class YfinanceSource(DatasetSource):
 
     name: ClassVar[str] = "yfinance"
     additional_required_metadata_keys: ClassVar[set[str]] = {"ticker_renames"}
-    question_types: ClassVar[frozenset[str]] = frozenset({"single", "pair"})
+    question_templates: ClassVar[frozenset[str]] = frozenset({"single", "pair"})
     # The committed pair list. An instance attribute of the same name overrides it (tests).
     pairs: ClassVar[list[tuple[str, str]]] = YFINANCE_PAIRS
 
@@ -405,7 +405,7 @@ class YfinanceSource(DatasetSource):
     # Public: sampling
     # ------------------------------------------------------------------
 
-    def get_question_types(self, dfq: pd.DataFrame) -> pd.Series:
+    def get_question_templates(self, dfq: pd.DataFrame) -> pd.Series:
         """Tell the pair questions (id ``X_Y``) from the single-ticker ones.
 
         Args:
@@ -582,6 +582,8 @@ class YfinanceSource(DatasetSource):
         df: DataFrame[ResolveReadyFrame],
         dfq: DataFrame[QuestionFrame],
         dfr: DataFrame[ResolutionFrame],
+        *,
+        night: date,
     ) -> tuple[DataFrame[ResolveReadyFrame], list[str]]:
         """Resolve pair questions as dataset questions on a synthesized price-ratio series.
 
@@ -595,7 +597,7 @@ class YfinanceSource(DatasetSource):
         if pair_ids:
             ratio_frames = [self._pair_ratio_series(dfr, pair_id) for pair_id in sorted(pair_ids)]
             dfr = pd.concat([dfr, *ratio_frames], ignore_index=True)
-        return super()._resolve(df, dfq, dfr)
+        return super()._resolve(df, dfq, dfr, night=night)
 
     @staticmethod
     def _get_sp500_tickers() -> list[str]:
@@ -952,3 +954,8 @@ class YfinanceSource(DatasetSource):
             return None
 
         return df_new
+
+
+def is_pair_id(question_id: object) -> bool:
+    """Tell whether a yfinance question id names a pair of tickers (``X_Y``)."""
+    return YfinanceSource._is_pair_id(question_id)

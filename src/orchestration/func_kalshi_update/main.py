@@ -4,7 +4,8 @@ import logging
 from importlib import import_module
 from typing import Any
 
-from helpers import data_utils, decorator
+from adapters import data_utils
+from core import decorator
 from orchestration import _source_io
 from sources.kalshi import KalshiSource
 
@@ -24,7 +25,7 @@ def _alert_invalid_resolution_windows(actions: list[str]) -> None:
         "Review any quarantined existing question and resolution file manually."
     )
     try:
-        slack = import_module("helpers.slack")
+        slack = import_module("adapters.slack")
         slack.send_message(message=message)
     except Exception:
         logger.exception("Failed to send the Kalshi invalid-resolution-window Slack alert.")

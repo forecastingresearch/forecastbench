@@ -7,8 +7,8 @@ from unittest.mock import Mock, patch
 import pytest
 import requests
 
-from _schemas import PolymarketFetchFrame, QuestionFrame, ResolutionFrame
-from helpers import question_curation
+from core.constants import PUBLICATION_LEAD_DAYS
+from core.types import PolymarketFetchFrame, QuestionFrame, ResolutionFrame
 from sources.polymarket import (
     _MIN_MARKET_LIQUIDITY,
     ConditionIdMarketNotFoundError,
@@ -450,10 +450,10 @@ class TestFetchActiveMarketsFromApi:
     def _end_date(self, days_from_cutoff: int) -> str:
         """Return an endDate string offset by ``days_from_cutoff`` days from the window cutoff.
 
-        The cutoff is ``today + FREEZE_WINDOW_IN_DAYS``; deriving from the constant keeps these
-        tests correct if the freeze window changes.
+        The cutoff is ``today + PUBLICATION_LEAD_DAYS``; deriving from the constant keeps these
+        tests correct if the lead time changes.
         """
-        cutoff = self._FROZEN_TODAY + timedelta(days=question_curation.FREEZE_WINDOW_IN_DAYS)
+        cutoff = self._FROZEN_TODAY + timedelta(days=PUBLICATION_LEAD_DAYS)
         return (cutoff + timedelta(days=days_from_cutoff)).strftime("%Y-%m-%dT00:00:00Z")
 
     def _mock_response(self, data, next_cursor=None):

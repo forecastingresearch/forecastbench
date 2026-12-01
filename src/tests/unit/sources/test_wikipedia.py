@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sources.wikipedia import QuestionType, WikipediaSource
+from sources.wikipedia import QuestionTemplate, WikipediaSource
 from tests.factories import make_forecast_df, make_question_df, make_resolution_df
 
 # ---------------------------------------------------------------------------
@@ -19,38 +19,38 @@ class TestCompareValues:
     """Parametrized tests for WikipediaSource._compare_values."""
 
     @pytest.mark.parametrize(
-        "question_type,res_val,due_val,expected",
+        "question_template,res_val,due_val,expected",
         [
             # SAME
-            (QuestionType.SAME, 100, 100, True),
-            (QuestionType.SAME, 101, 100, False),
-            (QuestionType.SAME, 99, 100, False),
+            (QuestionTemplate.SAME, 100, 100, True),
+            (QuestionTemplate.SAME, 101, 100, False),
+            (QuestionTemplate.SAME, 99, 100, False),
             # SAME_OR_MORE
-            (QuestionType.SAME_OR_MORE, 100, 100, True),
-            (QuestionType.SAME_OR_MORE, 101, 100, True),
-            (QuestionType.SAME_OR_MORE, 99, 100, False),
+            (QuestionTemplate.SAME_OR_MORE, 100, 100, True),
+            (QuestionTemplate.SAME_OR_MORE, 101, 100, True),
+            (QuestionTemplate.SAME_OR_MORE, 99, 100, False),
             # SAME_OR_LESS
-            (QuestionType.SAME_OR_LESS, 100, 100, True),
-            (QuestionType.SAME_OR_LESS, 99, 100, True),
-            (QuestionType.SAME_OR_LESS, 101, 100, False),
+            (QuestionTemplate.SAME_OR_LESS, 100, 100, True),
+            (QuestionTemplate.SAME_OR_LESS, 99, 100, True),
+            (QuestionTemplate.SAME_OR_LESS, 101, 100, False),
             # MORE
-            (QuestionType.MORE, 101, 100, True),
-            (QuestionType.MORE, 100, 100, False),
-            (QuestionType.MORE, 99, 100, False),
+            (QuestionTemplate.MORE, 101, 100, True),
+            (QuestionTemplate.MORE, 100, 100, False),
+            (QuestionTemplate.MORE, 99, 100, False),
             # ONE_PERCENT_MORE
-            (QuestionType.ONE_PERCENT_MORE, 101, 100, True),
-            (QuestionType.ONE_PERCENT_MORE, 100.99, 100, False),
-            (QuestionType.ONE_PERCENT_MORE, 100, 100, False),
-            (QuestionType.ONE_PERCENT_MORE, 1010, 1000, True),
-            (QuestionType.ONE_PERCENT_MORE, 1009.99, 1000, False),
+            (QuestionTemplate.ONE_PERCENT_MORE, 101, 100, True),
+            (QuestionTemplate.ONE_PERCENT_MORE, 100.99, 100, False),
+            (QuestionTemplate.ONE_PERCENT_MORE, 100, 100, False),
+            (QuestionTemplate.ONE_PERCENT_MORE, 1010, 1000, True),
+            (QuestionTemplate.ONE_PERCENT_MORE, 1009.99, 1000, False),
         ],
     )
-    def test_compare_values(self, question_type, res_val, due_val, expected):
-        result = WikipediaSource._compare_values(question_type, res_val, due_val)
+    def test_compare_values(self, question_template, res_val, due_val, expected):
+        result = WikipediaSource._compare_values(question_template, res_val, due_val)
         assert result == expected
 
-    def test_invalid_question_type_raises(self):
-        with pytest.raises(ValueError, match="Invalid QuestionType"):
+    def test_invalid_question_template_raises(self):
+        with pytest.raises(ValueError, match="Invalid QuestionTemplate"):
             WikipediaSource._compare_values("not_a_type", 100, 100)
 
 
@@ -81,8 +81,7 @@ class TestTransformId:
 class TestFfillDfr:
     """Test forward-fill of resolution values."""
 
-    def test_fills_gaps_between_observations(self, freeze_today):
-        freeze_today(date(2025, 1, 10))
+    def test_fills_gaps_between_observations(self):
 
         dfr = make_resolution_df(
             [
@@ -91,10 +90,10 @@ class TestFfillDfr:
             ]
         )
 
-        result = WikipediaSource._ffill_dfr(dfr)
+        result = WikipediaSource._ffill_dfr(dfr, date(2025, 1, 10))
         q1 = result[result["id"] == "q1"].sort_values("date")
 
-        # Should have daily values from Jan 1 to Jan 9 (yesterday)
+        # Should have daily values from Jan 1 to Jan 9 (the day before the night)
         assert len(q1) == 9
         # Jan 2-4 should be forward-filled with 10
         jan3_val = q1[q1["date"] == pd.Timestamp("2025-01-03")]["value"].iloc[0]
@@ -103,20 +102,18 @@ class TestFfillDfr:
         jan7_val = q1[q1["date"] == pd.Timestamp("2025-01-07")]["value"].iloc[0]
         assert jan7_val == 20
 
-    def test_extends_to_yesterday(self, freeze_today):
-        freeze_today(date(2025, 1, 10))
+    def test_extends_to_the_day_before_the_night(self):
 
         dfr = make_resolution_df([{"id": "q1", "date": "2025-01-05", "value": 42}])
 
-        result = WikipediaSource._ffill_dfr(dfr)
+        result = WikipediaSource._ffill_dfr(dfr, date(2025, 1, 10))
         q1 = result[result["id"] == "q1"]
         max_date = q1["date"].max()
-        assert max_date == pd.Timestamp("2025-01-09")  # yesterday
+        assert max_date == pd.Timestamp("2025-01-09")  # the day before the night
         # All values should be 42
         assert (q1["value"] == 42).all()
 
-    def test_multiple_ids_independent(self, freeze_today):
-        freeze_today(date(2025, 1, 10))
+    def test_multiple_ids_independent(self):
 
         dfr = make_resolution_df(
             [
@@ -125,16 +122,15 @@ class TestFfillDfr:
             ]
         )
 
-        result = WikipediaSource._ffill_dfr(dfr)
+        result = WikipediaSource._ffill_dfr(dfr, date(2025, 1, 10))
         assert set(result["id"].unique()) == {"q1", "q2"}
         q1 = result[result["id"] == "q1"]
         q2 = result[result["id"] == "q2"]
         assert len(q1) == 5  # Jan 5-9
         assert len(q2) == 3  # Jan 7-9
 
-    def test_explicit_nan_not_forward_filled(self, freeze_today):
+    def test_explicit_nan_not_forward_filled(self):
         """Explicit NaN (off-the-charts) must be preserved, not filled over."""
-        freeze_today(date(2025, 1, 10))
 
         dfr = make_resolution_df(
             [
@@ -143,10 +139,10 @@ class TestFfillDfr:
             ]
         )
 
-        result = WikipediaSource._ffill_dfr(dfr)
+        result = WikipediaSource._ffill_dfr(dfr, date(2025, 1, 10))
         q1 = result[result["id"] == "q1"].sort_values("date")
 
-        # Should have daily values from Jan 1 to Jan 9 (yesterday)
+        # Should have daily values from Jan 1 to Jan 9 (the day before the night)
         assert len(q1) == 9
 
         # Jan 2-4 should be forward-filled with 10 (gap filling)
@@ -158,7 +154,7 @@ class TestFfillDfr:
         jan5_val = q1[q1["date"] == pd.Timestamp("2025-01-05")]["value"].iloc[0]
         assert pd.isna(jan5_val), "Jan 5 explicit NaN should be preserved"
 
-        # Jan 6-9 (extended to yesterday) should also be NaN
+        # Jan 6-9 (extended to the day before the night) should also be NaN
         for day in [6, 7, 8, 9]:
             val = q1[q1["date"] == pd.Timestamp(f"2025-01-0{day}")]["value"].iloc[0]
             assert pd.isna(val), f"Jan {day} should be NaN (off the charts)"
@@ -225,7 +221,7 @@ class TestWikipediaNullifiedQuestions:
         assert len(WikipediaSource.nullified_questions) > 0
 
     def test_nullified_questions_are_nullified_question_instances(self):
-        from _fb_types import NullifiedQuestion
+        from core.types import NullifiedQuestion
 
         for nq in WikipediaSource.nullified_questions:
             assert isinstance(nq, NullifiedQuestion)
@@ -670,8 +666,7 @@ class TestFetchJob:
 class TestResolve:
     """End-to-end tests for the custom resolution path (resolve -> _resolve)."""
 
-    def test_resolves_single_question_to_binary(self, wikipedia_source, freeze_today):
-        freeze_today(date(2025, 6, 2))  # yesterday = 2025-06-01
+    def test_resolves_single_question_to_binary(self, wikipedia_source):
         wid = wikipedia_source._id_hash(
             id_root="FIDE_rankings_ranking", id_field_value="Test Player"
         )
@@ -692,7 +687,7 @@ class TestResolve:
             ]
         )
         resolved, warnings = wikipedia_source.resolve(
-            df, pd.DataFrame(), dfr, forecast_due_date=date(2025, 1, 1)
+            df, pd.DataFrame(), dfr, forecast_due_date=date(2025, 1, 1), night=date(2025, 6, 2)
         )
         row = resolved.iloc[0]
         # SAME_OR_LESS: rank improved from 5 to 3 (3 <= 5) -> resolves True (1.0).
@@ -700,9 +695,7 @@ class TestResolve:
         assert row["resolved"]
         assert warnings == []
 
-    def test_nullified_question_resolves_to_nan(self, wikipedia_source, freeze_today):
-        freeze_today(date(2025, 6, 2))
-        # Monkeypox -> Mpox id, nullified from 2022-08-21.
+    def test_nullified_question_resolves_to_nan(self, wikipedia_source):
         nid = "f9323386a651ce67fc0da31285bee22a4ec53b8a2ea5220431ecb4560fb44c77"
         df = make_forecast_df(
             [
@@ -716,14 +709,13 @@ class TestResolve:
         )
         dfr = make_resolution_df([{"id": "unused", "date": "2025-01-01", "value": 1}])
         resolved, _ = wikipedia_source.resolve(
-            df, pd.DataFrame(), dfr, forecast_due_date=date(2025, 1, 1)
+            df, pd.DataFrame(), dfr, forecast_due_date=date(2025, 1, 1), night=date(2025, 6, 2)
         )
         row = resolved.iloc[0]
         assert pd.isna(row["resolved_to"])
         assert row["resolved"]
 
-    def test_future_resolution_date_not_resolved(self, wikipedia_source, freeze_today):
-        freeze_today(date(2025, 6, 2))
+    def test_future_resolution_date_not_resolved(self, wikipedia_source):
         wid = wikipedia_source._id_hash(
             id_root="FIDE_rankings_ranking", id_field_value="Future Player"
         )
@@ -733,7 +725,7 @@ class TestResolve:
                     "id": wid,
                     "source": "wikipedia",
                     "forecast_due_date": "2025-01-01",
-                    "resolution_date": "2025-12-31",  # after yesterday -> not yet resolvable
+                    "resolution_date": "2025-12-31",  # after the night -> not yet resolvable
                 }
             ]
         )
@@ -744,14 +736,13 @@ class TestResolve:
             ]
         )
         resolved, _ = wikipedia_source.resolve(
-            df, pd.DataFrame(), dfr, forecast_due_date=date(2025, 1, 1)
+            df, pd.DataFrame(), dfr, forecast_due_date=date(2025, 1, 1), night=date(2025, 6, 2)
         )
         row = resolved.iloc[0]
         assert pd.isna(row["resolved_to"])
         assert not row["resolved"]
 
-    def test_resolves_combo_question(self, wikipedia_source, freeze_today):
-        freeze_today(date(2025, 6, 2))
+    def test_resolves_combo_question(self, wikipedia_source):
         w1 = wikipedia_source._id_hash(id_root="FIDE_rankings_ranking", id_field_value="P1")
         w2 = wikipedia_source._id_hash(id_root="FIDE_rankings_ranking", id_field_value="P2")
         df = make_forecast_df(
@@ -774,7 +765,7 @@ class TestResolve:
             ]
         )
         resolved, _ = wikipedia_source.resolve(
-            df, pd.DataFrame(), dfr, forecast_due_date=date(2025, 1, 1)
+            df, pd.DataFrame(), dfr, forecast_due_date=date(2025, 1, 1), night=date(2025, 6, 2)
         )
         # Both sub-questions resolve True; direction (1, 1) -> 1.0 * 1.0 = 1.0.
         assert resolved.iloc[0]["resolved_to"] == 1.0
@@ -831,7 +822,7 @@ def test_read_wikipedia_fetch_files_keeps_empty_pages_and_skips_non_jsonl():
 # _resolve / _resolve_single_question orchestration
 # ---------------------------------------------------------------------------
 #
-# Hand-computed oracles from each page's question type in ``sources.wikipedia._PAGES``:
+# Hand-computed oracles from each page's question template in ``sources.wikipedia._PAGES``:
 #   FIDE_rankings_elo_rating           ONE_PERCENT_MORE  (res >= due * 1.01)
 #   FIDE_rankings_ranking              SAME_OR_LESS      (res <= due)
 #   List_of_world_records_in_swimming  SAME              (res == due)
@@ -870,9 +861,8 @@ def _wiki_source(hash_mapping: dict) -> WikipediaSource:
 class TestWikipediaResolveSingle:
     """Exact-oracle resolution of single (non-combo) Wikipedia questions."""
 
-    def test_one_percent_more_resolves_true(self, freeze_today):
+    def test_one_percent_more_resolves_true(self):
         """ONE_PERCENT_MORE: 100 to 102 satisfies 102 >= 100 * 1.01, so resolved_to is 1.0."""
-        freeze_today(date(2025, 1, 10))  # yesterday = 2025-01-09
         src = _wiki_source(
             {"hA": {"id_root": "FIDE_rankings_elo_rating", "id_field_value": "Player A"}}
         )
@@ -886,15 +876,14 @@ class TestWikipediaResolveSingle:
             [{"id": "hA", "forecast_due_date": "2025-01-01", "resolution_date": "2025-01-05"}]
         )
 
-        out, warnings = src._resolve(df, pd.DataFrame(), dfr)
+        out, warnings = src._resolve(df, pd.DataFrame(), dfr, night=date(2025, 1, 10))
 
         assert warnings == []
         assert bool(out["resolved"].iloc[0]) is True
         assert out["resolved_to"].iloc[0] == 1.0
 
-    def test_one_percent_more_resolves_false(self, freeze_today):
+    def test_one_percent_more_resolves_false(self):
         """ONE_PERCENT_MORE: 100 to 100 fails 100 >= 100 * 1.01, so resolved_to is 0.0."""
-        freeze_today(date(2025, 1, 10))
         src = _wiki_source(
             {"hA": {"id_root": "FIDE_rankings_elo_rating", "id_field_value": "Player A"}}
         )
@@ -908,14 +897,13 @@ class TestWikipediaResolveSingle:
             [{"id": "hA", "forecast_due_date": "2025-01-01", "resolution_date": "2025-01-05"}]
         )
 
-        out, _ = src._resolve(df, pd.DataFrame(), dfr)
+        out, _ = src._resolve(df, pd.DataFrame(), dfr, night=date(2025, 1, 10))
 
         assert bool(out["resolved"].iloc[0]) is True
         assert out["resolved_to"].iloc[0] == 0.0
 
-    def test_more_resolves_true(self, freeze_today):
+    def test_more_resolves_true(self):
         """MORE (List_of_infectious_diseases): 0 to 1 satisfies 1 > 0, so resolved_to is 1.0."""
-        freeze_today(date(2025, 1, 10))
         src = _wiki_source(
             {"hD": {"id_root": "List_of_infectious_diseases", "id_field_value": "Disease D"}}
         )
@@ -929,13 +917,12 @@ class TestWikipediaResolveSingle:
             [{"id": "hD", "forecast_due_date": "2025-01-01", "resolution_date": "2025-01-05"}]
         )
 
-        out, _ = src._resolve(df, pd.DataFrame(), dfr)
+        out, _ = src._resolve(df, pd.DataFrame(), dfr, night=date(2025, 1, 10))
 
         assert out["resolved_to"].iloc[0] == 1.0
 
-    def test_more_resolves_false(self, freeze_today):
+    def test_more_resolves_false(self):
         """MORE: 1 to 1 fails 1 > 1, so resolved_to is 0.0."""
-        freeze_today(date(2025, 1, 10))
         src = _wiki_source(
             {"hD": {"id_root": "List_of_infectious_diseases", "id_field_value": "Disease D"}}
         )
@@ -949,13 +936,12 @@ class TestWikipediaResolveSingle:
             [{"id": "hD", "forecast_due_date": "2025-01-01", "resolution_date": "2025-01-05"}]
         )
 
-        out, _ = src._resolve(df, pd.DataFrame(), dfr)
+        out, _ = src._resolve(df, pd.DataFrame(), dfr, night=date(2025, 1, 10))
 
         assert out["resolved_to"].iloc[0] == 0.0
 
-    def test_same_resolves_true(self, freeze_today):
+    def test_same_resolves_true(self):
         """SAME (swimming WR): 1 to 1 satisfies 1 == 1, so resolved_to is 1.0."""
-        freeze_today(date(2025, 1, 10))
         src = _wiki_source(
             {"hS": {"id_root": "List_of_world_records_in_swimming", "id_field_value": "Swimmer S"}}
         )
@@ -969,13 +955,12 @@ class TestWikipediaResolveSingle:
             [{"id": "hS", "forecast_due_date": "2025-01-01", "resolution_date": "2025-01-05"}]
         )
 
-        out, _ = src._resolve(df, pd.DataFrame(), dfr)
+        out, _ = src._resolve(df, pd.DataFrame(), dfr, night=date(2025, 1, 10))
 
         assert out["resolved_to"].iloc[0] == 1.0
 
-    def test_same_resolves_false(self, freeze_today):
+    def test_same_resolves_false(self):
         """SAME: 1 to 0 fails 0 == 1 (record lost), so resolved_to is 0.0."""
-        freeze_today(date(2025, 1, 10))
         src = _wiki_source(
             {"hS": {"id_root": "List_of_world_records_in_swimming", "id_field_value": "Swimmer S"}}
         )
@@ -989,13 +974,12 @@ class TestWikipediaResolveSingle:
             [{"id": "hS", "forecast_due_date": "2025-01-01", "resolution_date": "2025-01-05"}]
         )
 
-        out, _ = src._resolve(df, pd.DataFrame(), dfr)
+        out, _ = src._resolve(df, pd.DataFrame(), dfr, night=date(2025, 1, 10))
 
         assert out["resolved_to"].iloc[0] == 0.0
 
-    def test_same_or_less_resolves_true(self, freeze_today):
+    def test_same_or_less_resolves_true(self):
         """SAME_OR_LESS (FIDE ranking): rank 5 to 3 satisfies 3 <= 5, so resolved_to is 1.0."""
-        freeze_today(date(2025, 1, 10))
         src = _wiki_source(
             {"hR": {"id_root": "FIDE_rankings_ranking", "id_field_value": "Player R"}}
         )
@@ -1009,18 +993,17 @@ class TestWikipediaResolveSingle:
             [{"id": "hR", "forecast_due_date": "2025-01-01", "resolution_date": "2025-01-05"}]
         )
 
-        out, _ = src._resolve(df, pd.DataFrame(), dfr)
+        out, _ = src._resolve(df, pd.DataFrame(), dfr, night=date(2025, 1, 10))
 
         assert out["resolved_to"].iloc[0] == 1.0
 
-    def test_ffilled_interpolated_days_drive_comparison(self, freeze_today):
+    def test_ffilled_interpolated_days_drive_comparison(self):
         """due/resolution dates falling on ffilled days read the carried-forward value.
 
         With observations only at Jan 1 (=100) and Jan 10 (=200), _ffill_dfr carries
         100 forward through Jan 9. Due date Jan 3 and resolution date Jan 8 both read the
         ffilled 100, so ONE_PERCENT_MORE (100 >= 100 * 1.01) is False, so resolved_to is 0.0.
         """
-        freeze_today(date(2025, 1, 13))  # yesterday = 2025-01-12, mask admits Jan 8
         src = _wiki_source(
             {"hF": {"id_root": "FIDE_rankings_elo_rating", "id_field_value": "Player F"}}
         )
@@ -1034,7 +1017,7 @@ class TestWikipediaResolveSingle:
             [{"id": "hF", "forecast_due_date": "2025-01-03", "resolution_date": "2025-01-08"}]
         )
 
-        out, _ = src._resolve(df, pd.DataFrame(), dfr)
+        out, _ = src._resolve(df, pd.DataFrame(), dfr, night=date(2025, 1, 13))
 
         assert bool(out["resolved"].iloc[0]) is True
         assert out["resolved_to"].iloc[0] == 0.0
@@ -1065,9 +1048,8 @@ class TestWikipediaResolveCombo:
         )
         return src, dfr
 
-    def test_combo_both_positive_direction(self, freeze_today):
+    def test_combo_both_positive_direction(self):
         """With direction (1, 1): combo_to = True * False = 1.0 * 0.0 = 0.0."""
-        freeze_today(date(2025, 1, 10))
         src, dfr = self._combo_setup()
         df = _make_wiki_resolve_df(
             [
@@ -1080,14 +1062,13 @@ class TestWikipediaResolveCombo:
             ]
         )
 
-        out, _ = src._resolve(df, pd.DataFrame(), dfr)
+        out, _ = src._resolve(df, pd.DataFrame(), dfr, night=date(2025, 1, 10))
 
         assert bool(out["resolved"].iloc[0]) is True
         assert out["resolved_to"].iloc[0] == 0.0
 
-    def test_combo_negated_second_direction(self, freeze_today):
+    def test_combo_negated_second_direction(self):
         """With direction (1, -1): combo_to = True * (1 - False) = 1.0 * 1.0 = 1.0."""
-        freeze_today(date(2025, 1, 10))
         src, dfr = self._combo_setup()
         df = _make_wiki_resolve_df(
             [
@@ -1100,7 +1081,7 @@ class TestWikipediaResolveCombo:
             ]
         )
 
-        out, _ = src._resolve(df, pd.DataFrame(), dfr)
+        out, _ = src._resolve(df, pd.DataFrame(), dfr, night=date(2025, 1, 10))
 
         assert out["resolved_to"].iloc[0] == 1.0
 
@@ -1108,13 +1089,12 @@ class TestWikipediaResolveCombo:
 class TestWikipediaResolveEdgeCases:
     """Mask gating, missing-due-value nullification, and unknown id_root paths."""
 
-    def test_missing_due_date_value_nullifies_to_nan(self, freeze_today):
+    def test_missing_due_date_value_nullifies_to_nan(self):
         """No value on or before the forecast due date: resolved_to is NaN, flagged resolved.
 
         The only observation is on the resolution date and ffill cannot fill backwards. As for
         nullified rows, ``resolve_all`` then drops the row with a warning.
         """
-        freeze_today(date(2025, 1, 10))
         src = _wiki_source(
             {"hM": {"id_root": "FIDE_rankings_elo_rating", "id_field_value": "Player M"}}
         )
@@ -1123,19 +1103,18 @@ class TestWikipediaResolveEdgeCases:
             [{"id": "hM", "forecast_due_date": "2025-01-01", "resolution_date": "2025-01-05"}]
         )
 
-        out, _ = src._resolve(df, pd.DataFrame(), dfr)
+        out, _ = src._resolve(df, pd.DataFrame(), dfr, night=date(2025, 1, 10))
 
         assert bool(out["resolved"].iloc[0]) is True
         assert pd.isna(out["resolved_to"].iloc[0])
 
-    def test_resolution_date_equal_to_yesterday_resolves(self, freeze_today):
-        """A resolution_date equal to yesterday is inside the mask (inclusive) and resolves now.
+    def test_resolution_date_the_day_before_the_night_resolves(self):
+        """A resolution_date the day before the night is inside the mask (inclusive) and resolves.
 
-        yesterday = 2025-01-09; the series is forward-filled to yesterday, so the Jan 5 value 102
+        The night is 2025-01-10; the series is forward-filled to Jan 9, so the Jan 5 value 102
         stands for Jan 9: 102 >= 100 * 1.01, so 1.0. An exclusive mask would delay every Wikipedia
         resolution by a day.
         """
-        freeze_today(date(2025, 1, 10))
         src = _wiki_source(
             {"hY": {"id_root": "FIDE_rankings_elo_rating", "id_field_value": "Player Y"}}
         )
@@ -1149,19 +1128,18 @@ class TestWikipediaResolveEdgeCases:
             [{"id": "hY", "forecast_due_date": "2025-01-01", "resolution_date": "2025-01-09"}]
         )
 
-        out, _ = src._resolve(df, pd.DataFrame(), dfr)
+        out, _ = src._resolve(df, pd.DataFrame(), dfr, night=date(2025, 1, 10))
 
         assert bool(out["resolved"].iloc[0]) is True
         assert out["resolved_to"].iloc[0] == 1.0
 
-    def test_resolution_date_after_yesterday_stays_unresolved(self, freeze_today):
-        """A resolution_date strictly after yesterday is gated out by the mask: row unresolved.
+    def test_resolution_date_on_or_after_the_night_stays_unresolved(self):
+        """A resolution_date on or after the night is gated out by the mask: row unresolved.
 
-        yesterday = 2025-01-09; resolution_date = 2025-01-20 fails ``resolution_date <= yesterday``,
-        so the row is never iterated. It retains the seeded resolved=False / resolved_to=NaN even
-        though the underlying values would otherwise resolve it True.
+        The night is 2025-01-10; resolution_date = 2025-01-20 is after the day before it, so the
+        row is never iterated. It retains the seeded resolved=False / resolved_to=NaN even though
+        the underlying values would otherwise resolve it True.
         """
-        freeze_today(date(2025, 1, 10))
         src = _wiki_source(
             {"hU": {"id_root": "FIDE_rankings_elo_rating", "id_field_value": "Player U"}}
         )
@@ -1175,14 +1153,13 @@ class TestWikipediaResolveEdgeCases:
             [{"id": "hU", "forecast_due_date": "2025-01-01", "resolution_date": "2025-01-20"}]
         )
 
-        out, _ = src._resolve(df, pd.DataFrame(), dfr)
+        out, _ = src._resolve(df, pd.DataFrame(), dfr, night=date(2025, 1, 10))
 
         assert bool(out["resolved"].iloc[0]) is False
         assert pd.isna(out["resolved_to"].iloc[0])
 
-    def test_unknown_id_root_question_type_nullifies_to_nan(self, freeze_today):
+    def test_unknown_id_root_question_template_nullifies_to_nan(self):
         """An id_root with no ``_PAGES`` entry resolves to NaN and is flagged resolved."""
-        freeze_today(date(2025, 1, 10))
         src = _wiki_source(
             {"hX": {"id_root": "NOT_A_REAL_PAGE_ROOT", "id_field_value": "Player X"}}
         )
@@ -1196,7 +1173,7 @@ class TestWikipediaResolveEdgeCases:
             [{"id": "hX", "forecast_due_date": "2025-01-01", "resolution_date": "2025-01-05"}]
         )
 
-        out, _ = src._resolve(df, pd.DataFrame(), dfr)
+        out, _ = src._resolve(df, pd.DataFrame(), dfr, night=date(2025, 1, 10))
 
         assert bool(out["resolved"].iloc[0]) is True
         assert pd.isna(out["resolved_to"].iloc[0])

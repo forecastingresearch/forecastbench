@@ -3,7 +3,8 @@
 import logging
 from typing import Any
 
-from helpers import data_utils, decorator
+from adapters import data_utils
+from core import decorator
 from orchestration import _source_io
 from sources.infer import InferSource
 

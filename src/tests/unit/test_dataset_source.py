@@ -1,5 +1,7 @@
 """Tests for DatasetSource._resolve: binary comparison resolution."""
 
+from datetime import date
+
 import pandas as pd
 import pytest
 
@@ -33,7 +35,7 @@ class TestDatasetResolve:
             ]
         )
 
-        result, _ = dataset_source._resolve(df, dfq, dfr)
+        result, _ = dataset_source._resolve(df, dfq, dfr, night=date(2025, 2, 1))
         result_source = result[result["source"] == "fred"]
         assert result_source.iloc[0]["resolved_to"] == 1.0
         assert bool(result_source.iloc[0]["resolved"]) is True
@@ -58,7 +60,7 @@ class TestDatasetResolve:
             ]
         )
 
-        result, _ = dataset_source._resolve(df, dfq, dfr)
+        result, _ = dataset_source._resolve(df, dfq, dfr, night=date(2025, 2, 1))
         result_source = result[result["source"] == "fred"]
         assert result_source.iloc[0]["resolved_to"] == 0.0
 
@@ -82,7 +84,7 @@ class TestDatasetResolve:
             ]
         )
 
-        result, _ = dataset_source._resolve(df, dfq, dfr)
+        result, _ = dataset_source._resolve(df, dfq, dfr, night=date(2025, 2, 1))
         result_source = result[result["source"] == "fred"]
         assert result_source.iloc[0]["resolved_to"] == 0.0
 
@@ -106,7 +108,7 @@ class TestDatasetResolve:
             ]
         )
 
-        result, _ = dataset_source._resolve(df, dfq, dfr)
+        result, _ = dataset_source._resolve(df, dfq, dfr, night=date(2025, 2, 1))
         result_source = result[result["source"] == "fred"]
         assert pd.isna(result_source.iloc[0]["resolved_to"])
 
@@ -130,7 +132,7 @@ class TestDatasetResolve:
             ]
         )
 
-        result, _ = dataset_source._resolve(df, dfq, dfr)
+        result, _ = dataset_source._resolve(df, dfq, dfr, night=date(2025, 2, 1))
         result_source = result[result["source"] == "fred"]
         assert pd.isna(result_source.iloc[0]["resolved_to"])
 
@@ -169,7 +171,7 @@ class TestDatasetResolve:
             ]
         )
 
-        result, _ = dataset_source._resolve(df, dfq, dfr)
+        result, _ = dataset_source._resolve(df, dfq, dfr, night=date(2025, 2, 1))
         combo_row = result[result["id"].apply(lambda x: isinstance(x, tuple))]
         assert len(combo_row) == 1
         # q1 dir=1 → 1.0, q2 dir=-1 → 1-1.0=0.0. Product = 0.0
@@ -204,7 +206,7 @@ class TestDatasetResolve:
             ]
         )
 
-        result, _ = dataset_source._resolve(df, dfq, dfr)
+        result, _ = dataset_source._resolve(df, dfq, dfr, night=date(2025, 2, 1))
         combo_row = result[result["id"].apply(lambda x: isinstance(x, tuple))]
         # q_missing has no resolution value → combo can't compute → NaN
         assert pd.isna(combo_row.iloc[0]["resolved_to"])
@@ -225,4 +227,4 @@ class TestDatasetResolve:
         dfr = make_resolution_df([{"id": "q_other", "date": "2025-01-31", "value": 100}])
 
         with pytest.raises(ValueError, match="Missing resolution values"):
-            dataset_source._resolve(df, dfq, dfr)
+            dataset_source._resolve(df, dfq, dfr, night=date(2025, 2, 1))

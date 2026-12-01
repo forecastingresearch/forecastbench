@@ -7,15 +7,22 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from _fb_types import NullifiedQuestion, SourceQuestionBank
-from _schemas import KalshiFetchFrame, QuestionFrame, ResolutionFrame
-from question_sampling._prepare import drop_questions_that_resolve_too_soon
-from resolve._impute import impute_missing_forecasts
-from resolve._prepare import check_and_prepare_forecast_file, set_resolution_dates
-from resolve.explode_question_set import explode_question_set, get_resolution_dates
-from resolve.resolve_all import resolve_all
+from benchmarks.binary import binary
+from core.types import (
+    KalshiFetchFrame,
+    NullifiedQuestion,
+    QuestionFrame,
+    ResolutionFrame,
+    SourceQuestionBank,
+    SourceType,
+)
+from main.registries import SOURCES
+from pipeline._resolution._impute import impute_missing_forecasts
+from pipeline._resolution._prepare import check_and_prepare_forecast_file, set_resolution_dates
+from pipeline._resolution.explode_question_set import explode_question_set, get_resolution_dates
+from pipeline._resolution.resolve_all import resolve_all
+from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
 from sources.kalshi import KalshiSource, MarketNotFoundError
-from sources.registry import SOURCES
 from tests.factories import (
     make_kalshi_api_market,
     make_kalshi_candlestick,
@@ -25,6 +32,18 @@ from tests.factories import (
     make_question_set_df,
     make_resolution_df,
 )
+
+
+def _kept_by_binary_s_filters(dfq: pd.DataFrame, forecast_due_date: date) -> list[str]:
+    """Return the ids `binary`'s own filters keep, in order, of English questions in a category."""
+    candidates = {
+        SourceType.MARKET: {
+            "kalshi": dfq.assign(english=True, category="Economics & Business"),
+        }
+    }
+    for question_filter in binary.question_sampling.filters:
+        candidates = question_filter(candidates, pd.DataFrame(), forecast_due_date)
+    return candidates[SourceType.MARKET]["kalshi"]["id"].tolist()
 
 
 def _ts(year, month, day, hour=0):
@@ -1389,12 +1408,8 @@ class TestUpdate:
         row = result.dfq.loc[result.dfq["id"] == "KXSPORTS-001"].iloc[0]
 
         assert row["market_info_close_datetime"] == "2026-07-25T05:00:00+00:00"
-        curated = drop_questions_that_resolve_too_soon(
-            source="kalshi",
-            dfq=result.dfq,
-            forecast_datetime=datetime(2026, 8, 2, tzinfo=timezone.utc),
-        )
-        assert curated.empty
+        assert _kept_by_binary_s_filters(result.dfq, date(2026, 8, 2)) == []
+        assert _kept_by_binary_s_filters(result.dfq, date(2026, 7, 1)) == [row["id"]]
 
     @patch.object(KalshiSource, "_build_resolution_df")
     @patch.object(KalshiSource, "_get_market")
@@ -1421,12 +1436,8 @@ class TestUpdate:
 
         assert bool(row["resolved"]) is False
         assert row["market_info_close_datetime"] == "2026-07-24T05:00:00+00:00"
-        curated = drop_questions_that_resolve_too_soon(
-            source="kalshi",
-            dfq=result.dfq,
-            forecast_datetime=datetime(2026, 8, 2, tzinfo=timezone.utc),
-        )
-        assert curated.empty
+        assert _kept_by_binary_s_filters(result.dfq, date(2026, 8, 2)) == []
+        assert _kept_by_binary_s_filters(result.dfq, date(2026, 7, 1)) == [row["id"]]
 
     @patch.object(KalshiSource, "_build_resolution_df")
     @patch.object(KalshiSource, "_get_market")
@@ -1924,10 +1935,8 @@ def test_invalid_resolution_window_alert_failure_does_not_abort():
 class TestKalshiEndToEnd:
     """Question set -> explode -> resolve_all -> dummy forecasts -> impute."""
 
-    def test_resolution_passes(self, freeze_today):
+    def test_resolution_passes(self):
         """A Kalshi question set resolves and dummy forecasts flow through imputation."""
-        freeze_today(date(2025, 2, 1))
-
         # Build a question set: 2 standard + 1 combo Kalshi question, plus a data
         # question to seed the shared resolution date.
         question_set_df = make_question_set_df(
@@ -1939,11 +1948,13 @@ class TestKalshiEndToEnd:
             ]
         )
 
-        exploded = explode_question_set(question_set_df, "2025-01-01")
+        exploded = explode_question_set(
+            question_set_df, "2025-01-01", MARKET_SOURCE_NAMES, date(2025, 2, 1)
+        )
         exploded = exploded[exploded["source"] == "kalshi"].copy()
         assert len(exploded) > 0
 
-        # Question bank: market resolves to yesterday's (Jan 31) value.
+        # Question bank: market resolves to its value on the day before the night (Jan 31).
         dfq = make_question_df([{"id": "m1", "resolved": False}, {"id": "m2", "resolved": False}])
         dfr = make_resolution_df(
             [
@@ -1962,6 +1973,8 @@ class TestKalshiEndToEnd:
             question_bank=question_bank,
             sources={"kalshi": SOURCES["kalshi"]},
             forecast_due_date=date(2025, 1, 1),
+            dataset_sources=DATASET_SOURCE_NAMES,
+            night=date(2025, 2, 1),
         )
         assert len(resolved) > 0
         assert resolved["resolved_to"].notna().all()
@@ -1977,10 +1990,17 @@ class TestKalshiEndToEnd:
             }
         )
         prepared = check_and_prepare_forecast_file(
-            forecast_df, "2025-01-01", "test_org", get_resolution_dates(question_set_df)
+            forecast_df,
+            "2025-01-01",
+            "test_org",
+            get_resolution_dates(question_set_df),
+            MARKET_SOURCE_NAMES,
+            DATASET_SOURCE_NAMES,
         )
-        merged = set_resolution_dates(prepared, resolved)
-        result = impute_missing_forecasts(merged, "test_org", "test_model_org", "test_model")
+        merged = set_resolution_dates(prepared, resolved, MARKET_SOURCE_NAMES, DATASET_SOURCE_NAMES)
+        result = impute_missing_forecasts(
+            merged, "test_org", "test_model_org", "test_model", MARKET_SOURCE_NAMES
+        )
 
         m1_rows = result[result["id"] == "m1"]
         assert len(m1_rows) > 0

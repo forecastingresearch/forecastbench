@@ -16,7 +16,7 @@ after_footer_scripts:
   - https://cdn.datatables.net/1.13.7/js/dataTables.semanticui.min.js
   - https://cdn.datatables.net/responsive/2.4.1/js/dataTables.responsive.min.js
   - https://cdn.jsdelivr.net/npm/@floating-ui/dom@1.6.3/dist/floating-ui.dom.min.js
-  - /assets/js/leaderboard_tournament_compact.js
+  - /assets/js/leaderboard.js
   - /assets/js/tooltip-init.js
   - https://cdn.jsdelivr.net/npm/d3@7
   - /assets/js/explore_sota_graph.js
@@ -85,9 +85,30 @@ featured_date:
       </div>
     </div>
     <div class="chart-card-home">
-      <div id="chart"></div>
+      <div id="chart" data-document="{{ '/assets/data/leaderboard_tournament.json' | relative_url }}?v={{ site.time | date: '%s' }}"></div>
     </div>
   </div>
 </div>
 
 <div id="tooltip" class="tooltip"></div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  // The build's time in the document's address: a newly built page does not read a cached document.
+  drawLeaderboard({
+    container: '#leaderboard-tournament-compact',
+    document: "{{ '/assets/data/leaderboard_tournament.json' | relative_url }}?v={{ site.time | date: '%s' }}",
+    lastUpdated: "{{ site.data.leaderboard_updated.tournament }}",
+    idSuffix: '-tournament',
+    layout: 'compact',
+    columns: [
+      { key: 'rank', width: '5%' },
+      { key: 'model_organization', width: '10%' },
+      { key: 'model', width: '70%' },
+      { key: 'brier_index_overall', label: 'Overall', count: false, width: '15%' }
+    ],
+    anonymousColumn: {{ site.data.leaderboards.anonymous_column | jsonify }},
+    highlight: {{ site.data.leaderboards.highlight | jsonify }}
+  });
+});
+</script>

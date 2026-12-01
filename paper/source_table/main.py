@@ -1,5 +1,6 @@
 """Get list of sources and number of unresolved questions."""
 
+import logging
 import math
 import os
 import sys
@@ -7,12 +8,14 @@ import sys
 import pandas as pd
 from variables import BUCKET_NAME
 
-sys.path.append(os.path.join(os.path.dirname(__file__), "../.."))
-from src.helpers import resolution
+sys.path.append(os.path.join(os.path.dirname(__file__), "../../src"))
+from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
+
+logging.basicConfig(level=logging.INFO)
 
 question_counts = {}
 df = pd.DataFrame()
-for source in sorted(set(resolution.MARKET_SOURCES).union(set(resolution.DATA_SOURCES))):
+for source in sorted(set(MARKET_SOURCE_NAMES).union(set(DATASET_SOURCE_NAMES))):
     print(source)
     filename = f"{source}_questions.jsonl"
     dfq = pd.read_json(
@@ -24,8 +27,8 @@ for source in sorted(set(resolution.MARKET_SOURCES).union(set(resolution.DATA_SO
     df = pd.concat([df, pd.DataFrame([{"source": source, "n": len(dfq)}])], ignore_index=True)
 
 df["comb"] = df["n"].apply(lambda x: math.comb(x, 2))
-df_market = df[df["source"].isin(resolution.MARKET_SOURCES)].reset_index(drop=True)
-df_dataset = df[df["source"].isin(resolution.DATA_SOURCES)].reset_index(drop=True)
+df_market = df[df["source"].isin(MARKET_SOURCE_NAMES)].reset_index(drop=True)
+df_dataset = df[df["source"].isin(DATASET_SOURCE_NAMES)].reset_index(drop=True)
 
 
 def dfsum(df):

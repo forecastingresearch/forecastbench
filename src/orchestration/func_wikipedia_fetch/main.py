@@ -3,7 +3,8 @@
 import logging
 from typing import Any
 
-from helpers import decorator, slack
+from adapters import slack
+from core import decorator
 from orchestration import _source_io
 from sources.wikipedia import WikipediaSource
 

@@ -2,8 +2,8 @@
 
 import pytest
 
+from main.registries import SOURCES
 from sources._metadata import SOURCE_METADATA
-from sources.registry import SOURCES
 from tests._sources import IMPLEMENTED_SOURCES, RETIRED_SOURCES, UPDATE_ONLY_SOURCES
 from tests.factories import make_question_df
 

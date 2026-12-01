@@ -15,8 +15,9 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
-from _fb_types import UpdateResult
-from helpers import constants
+from core import constants
+from core.types import UpdateResult
+from main.registries import SOURCES
 from orchestration.func_acled_fetch.main import driver as acled_fetch
 from orchestration.func_acled_update.main import driver as acled_update
 from orchestration.func_dbnomics_fetch.main import driver as dbnomics_fetch
@@ -37,7 +38,6 @@ from orchestration.func_wikipedia_fetch import main as wikipedia_fetch_main
 from orchestration.func_wikipedia_update.main import driver as wikipedia_update
 from orchestration.func_yfinance_fetch.main import driver as yfinance_fetch
 from orchestration.func_yfinance_update.main import driver as yfinance_update
-from sources.registry import SOURCES
 from tests._sources import IMPLEMENTED_SOURCES
 from tests.factories import (
     make_acled_event,

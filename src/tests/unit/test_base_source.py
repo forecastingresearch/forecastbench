@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from _fb_types import NullifiedQuestion, SourceType
+from core.types import NullifiedQuestion, SourceType
 from sources._base import BaseSource
 from sources._metadata import SOURCE_METADATA
 from tests.factories import make_forecast_df, make_question_df
@@ -24,7 +24,7 @@ class _StubSource(BaseSource):
     nullified_questions = []
     _allow_missing_metadata = True
 
-    def _resolve(self, df, dfq, dfr):
+    def _resolve(self, df, dfq, dfr, *, night):
         df["resolved_to"] = 1.0
         df["resolved"] = True
         return df, []
@@ -47,7 +47,7 @@ class _StubSourceWithNullified(BaseSource):
         NullifiedQuestion(id="null_q2", nullification_start_date=date(2025, 1, 1)),
     ]
 
-    def _resolve(self, df, dfq, dfr):
+    def _resolve(self, df, dfq, dfr, *, night):
         df["resolved_to"] = 1.0
         df["resolved"] = True
         return df, []
@@ -73,7 +73,7 @@ class TestInitSubclass:
             class _BadSource(BaseSource):
                 source_type = SourceType.DATASET
 
-                def _resolve(self, df, dfq, dfr):
+                def _resolve(self, df, dfq, dfr, *, night):
                     return df
 
     def test_valid_concrete_source_ok(self, monkeypatch):
@@ -93,7 +93,7 @@ class TestInitSubclass:
             name = "good"
             source_type = SourceType.MARKET
 
-            def _resolve(self, df, dfq, dfr):
+            def _resolve(self, df, dfq, dfr, *, night):
                 return df
 
     def test_missing_metadata_entry_raises(self):
@@ -105,7 +105,7 @@ class TestInitSubclass:
                 name = "definitely_not_a_real_source"
                 source_type = SourceType.DATASET
 
-                def _resolve(self, df, dfq, dfr):
+                def _resolve(self, df, dfq, dfr, *, night):
                     return df
 
     def test_missing_required_nullified_questions_raises(self, monkeypatch):
@@ -126,7 +126,7 @@ class TestInitSubclass:
                 name = "fake_no_nullified"
                 source_type = SourceType.DATASET
 
-                def _resolve(self, df, dfq, dfr):
+                def _resolve(self, df, dfq, dfr, *, night):
                     return df
 
     def test_missing_source_specific_required_key_raises(self, monkeypatch):
@@ -149,7 +149,7 @@ class TestInitSubclass:
                 source_type = SourceType.DATASET
                 additional_required_metadata_keys = {"ticker_renames"}
 
-                def _resolve(self, df, dfq, dfr):
+                def _resolve(self, df, dfq, dfr, *, night):
                     return df
 
     def test_additional_required_metadata_keys_satisfied_populates(self, monkeypatch):
@@ -172,7 +172,7 @@ class TestInitSubclass:
             source_type = SourceType.DATASET
             additional_required_metadata_keys = {"ticker_renames"}
 
-            def _resolve(self, df, dfq, dfr):
+            def _resolve(self, df, dfq, dfr, *, night):
                 return df
 
         assert _GoodSpecific.ticker_renames == renames
@@ -273,6 +273,55 @@ class TestMakeColumnsHashable:
         result = BaseSource._make_columns_hashable(df)
         assert len(result) == 2
 
+    @pytest.mark.parametrize(
+        "columns",
+        [
+            {"id": [["a", "b"], "c", ("d", "e")], "direction": [[1, -1], (), None]},
+            {"id": ["a", np.nan, None], "direction": [np.nan, [-1, 1], ()]},
+            {"id": [["a", "b"]], "source": ["fred"], "forecast": [0.5]},
+            {"other": [1, [2]]},
+        ],
+        ids=["lists", "missing", "id-only", "neither"],
+    )
+    def test_gives_the_frame_core_s_copy_gives(self, columns):
+        """The resolve code and the question set reader use `core.types`' copy of this helper."""
+        from core.types import make_columns_hashable
+
+        pd.testing.assert_frame_equal(
+            BaseSource._make_columns_hashable(pd.DataFrame(columns)),
+            make_columns_hashable(pd.DataFrame(columns)),
+        )
+
+
+class TestIsComboInCore:
+    """`core.types.is_combo` answers as `BaseSource._is_combo` does."""
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            "fred-1",
+            ("fred-1", "fred-2"),
+            pd.Series({"id": ("fred-1", "fred-2"), "source": "fred"}),
+            pd.Series({"id": "fred-1", "source": "fred"}),
+        ],
+        ids=["id", "combination-id", "combination-row", "row"],
+    )
+    def test_gives_the_answer_core_s_copy_gives(self, row):
+        """The leaderboard uses `core.types`' copy of this helper."""
+        from core.types import is_combo
+
+        assert is_combo(row) == BaseSource._is_combo(row)
+
+    @pytest.mark.parametrize("row", [5, None, pd.Series({"source": "fred"})], ids=str)
+    def test_raises_what_core_s_copy_raises(self, row):
+        from core.types import is_combo
+
+        with pytest.raises(ValueError) as copy:
+            is_combo(row)
+        with pytest.raises(ValueError) as original:
+            BaseSource._is_combo(row)
+        assert str(copy.value) == str(original.value)
+
 
 # ---------------------------------------------------------------------------
 # _id_is_nullified
@@ -345,7 +394,9 @@ class TestResolveOrchestration:
         dfq = make_question_df([{"id": "q1"}, {"id": "q2"}])
         dfr = pd.DataFrame()
 
-        result, _ = source.resolve(df, dfq, dfr, forecast_due_date=date(2025, 1, 1))
+        result, _ = source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2025, 1, 1), night=date(2025, 2, 1)
+        )
         assert (result["resolved_to"] == 1.0).all()
         assert (result["resolved"]).all()
 
@@ -360,7 +411,9 @@ class TestResolveOrchestration:
         dfq = make_question_df([{"id": "null_q1"}, {"id": "normal_q"}])
         dfr = pd.DataFrame()
 
-        result, _ = source.resolve(df, dfq, dfr, forecast_due_date=date(2025, 1, 1))
+        result, _ = source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2025, 1, 1), night=date(2025, 2, 1)
+        )
         null_row = result[result["id"] == "null_q1"].iloc[0]
         normal_row = result[result["id"] == "normal_q"].iloc[0]
 
@@ -383,7 +436,9 @@ class TestResolveOrchestration:
         dfq = make_question_df([{"id": "null_q1"}, {"id": "normal_q"}])
         dfr = pd.DataFrame()
 
-        result, _ = source.resolve(df, dfq, dfr, forecast_due_date=date(2025, 1, 1))
+        result, _ = source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2025, 1, 1), night=date(2025, 2, 1)
+        )
         assert pd.isna(result.iloc[0]["resolved_to"])
         assert bool(result.iloc[0]["resolved"]) is True
 
@@ -398,7 +453,9 @@ class TestResolveOrchestration:
         dfq = make_question_df([{"id": "null_q1"}])
         dfr = pd.DataFrame()
 
-        result, _ = source.resolve(df, dfq, dfr, forecast_due_date=date(2025, 1, 1))
+        result, _ = source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2025, 1, 1), night=date(2025, 2, 1)
+        )
         assert len(result) == 1
         assert pd.isna(result.iloc[0]["resolved_to"])
 
@@ -416,6 +473,7 @@ class TestResolveOrchestration:
                 make_question_df([{"id": "q1"}]),
                 pd.DataFrame(),
                 forecast_due_date=date(2025, 1, 1),
+                night=date(2025, 2, 1),
             )
 
     def test_resolve_rejects_mixed_source_rows(self):
@@ -433,4 +491,5 @@ class TestResolveOrchestration:
                 make_question_df([{"id": "q1"}, {"id": "q2"}]),
                 pd.DataFrame(),
                 forecast_due_date=date(2025, 1, 1),
+                night=date(2025, 2, 1),
             )

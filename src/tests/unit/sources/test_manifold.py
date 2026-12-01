@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from _schemas import QuestionFrame, ResolutionFrame
+from core.types import QuestionFrame, ResolutionFrame
 from sources.manifold import ManifoldSource
 from tests.factories import (
     make_forecast_df,
@@ -511,7 +511,7 @@ class TestManifoldNullification:
         )
 
         result, warnings = manifold_source.resolve(
-            df, dfq, dfr, forecast_due_date=date(2025, 6, 22)
+            df, dfq, dfr, forecast_due_date=date(2025, 6, 22), night=date(2025, 8, 20)
         )
 
         assert pd.isna(result.iloc[0]["resolved_to"])

@@ -5,8 +5,7 @@ from typing import Any, ClassVar
 import pandas as pd
 from pandera.typing import DataFrame
 
-from _fb_types import UpdateResult
-from _schemas import QuestionFrame
+from core.types import QuestionFrame, UpdateResult
 
 from ._market import MarketSource
 

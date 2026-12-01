@@ -14,9 +14,9 @@ import pandera.pandas as pa
 import requests
 from pandera.typing import DataFrame
 
-from _fb_types import UpdateResult
-from _schemas import KalshiFetchFrame, QuestionFrame, ResolutionFrame
-from helpers import constants, data_utils, dates, question_curation
+from core import backoff_handlers, constants, dates
+from core.constants import PUBLICATION_LEAD_DAYS
+from core.types import KalshiFetchFrame, QuestionFrame, ResolutionFrame, UpdateResult
 
 from ._market import MarketSource
 
@@ -121,7 +121,7 @@ class KalshiSource(MarketSource):
         """
         if today is None:
             today = dates.get_date_today()
-        min_resolution_date = today + timedelta(days=question_curation.FREEZE_WINDOW_IN_DAYS)
+        min_resolution_date = today + timedelta(days=PUBLICATION_LEAD_DAYS)
         max_resolution_date = today + timedelta(days=_MAX_RESOLUTION_DATE_IN_DAYS)
         discovered_markets = self._search_markets(
             min_resolution_date=min_resolution_date,
@@ -389,7 +389,7 @@ class KalshiSource(MarketSource):
         backoff.expo,
         requests.exceptions.RequestException,
         max_time=500,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _call_search_endpoint(
         self,
@@ -580,7 +580,7 @@ class KalshiSource(MarketSource):
         backoff.expo,
         MarketNotFoundError,
         max_tries=3,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     @backoff.on_exception(
         backoff.expo,
@@ -589,7 +589,7 @@ class KalshiSource(MarketSource):
         max_tries=10,
         factor=2,
         base=2,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _get_market(self, ticker: str) -> dict:
         """Fetch market details from the live API, falling back to historical storage."""
@@ -617,7 +617,7 @@ class KalshiSource(MarketSource):
         backoff.expo,
         MarketNotFoundError,
         max_tries=3,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     @backoff.on_exception(
         backoff.expo,
@@ -626,7 +626,7 @@ class KalshiSource(MarketSource):
         max_tries=10,
         factor=2,
         base=2,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _get_market_candlesticks(
         self,

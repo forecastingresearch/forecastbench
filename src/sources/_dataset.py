@@ -3,19 +3,20 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
 from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 import pandas as pd
 
-from _fb_types import SourceType
+from core.types import SourceType
 
 from ._base import BaseSource
 
 if TYPE_CHECKING:
     from pandera.typing import DataFrame
 
-    from _schemas import QuestionFrame, ResolutionFrame, ResolveReadyFrame
+    from core.types import QuestionFrame, ResolutionFrame, ResolveReadyFrame
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,8 @@ class DatasetSource(BaseSource):
         df: DataFrame[ResolveReadyFrame],
         dfq: DataFrame[QuestionFrame],
         dfr: DataFrame[ResolutionFrame],
+        *,
+        night: date,
     ) -> tuple[DataFrame[ResolveReadyFrame], list[str]]:
         """Resolve data-based questions via binary comparison of resolution vs due-date values."""
         logger.info(f"Resolving {self.name}.")

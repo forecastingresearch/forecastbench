@@ -6,9 +6,8 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 import pytest
 
-from _fb_types import NullifiedQuestion
-from helpers import constants
-from helpers import yfinance as yfinance_helpers
+from core import constants
+from core.types import NullifiedQuestion
 from sources import yfinance
 from sources.yfinance import YfinanceSource
 from sources.yfinance_questions import YFINANCE_PAIRS
@@ -23,9 +22,9 @@ def _series(ticker, start, values):
 
 class TestPairIds:
     def test_is_pair_id(self):
-        assert yfinance_helpers.is_pair_id("AAPL_MSFT")
-        assert not yfinance_helpers.is_pair_id("AAPL")
-        assert not yfinance_helpers.is_pair_id(("AAPL_MSFT", "A_B"))  # a tuple id is never a pair
+        assert yfinance.is_pair_id("AAPL_MSFT")
+        assert not yfinance.is_pair_id("AAPL")
+        assert not yfinance.is_pair_id(("AAPL_MSFT", "A_B"))  # a tuple id is never a pair
 
 
 class TestPairQuestionText:
@@ -100,7 +99,7 @@ class TestPairRatioSeries:
                 "value": [100.0, 110.0, 200.0, 200.0, 210.0],
             }
         )
-        out = yfinance_helpers.pair_ratio_series(dfr, "AAPL_MSFT")
+        out = YfinanceSource()._pair_ratio_series(dfr, "AAPL_MSFT")
         assert out.columns.tolist() == ["id", "date", "value"]
         assert out["id"].tolist() == ["AAPL_MSFT", "AAPL_MSFT"]
         assert out["date"].tolist() == list(pd.to_datetime(["2026-01-01", "2026-01-02"]))
@@ -114,14 +113,14 @@ class TestPairRatioSeries:
                 "value": ["100", "N/A", "0", "200"],
             }
         )
-        out = yfinance_helpers.pair_ratio_series(dfr, "AAPL_MSFT")
+        out = YfinanceSource()._pair_ratio_series(dfr, "AAPL_MSFT")
         assert out.empty
 
     def test_missing_ticker_gives_empty_frame_with_columns(self):
         dfr = pd.DataFrame(
             {"id": ["AAPL"], "date": pd.to_datetime(["2026-01-01"]), "value": [100.0]}
         )
-        out = yfinance_helpers.pair_ratio_series(dfr, "AAPL_MSFT")
+        out = YfinanceSource()._pair_ratio_series(dfr, "AAPL_MSFT")
         assert out.empty
         assert out.columns.tolist() == ["id", "date", "value"]
 
@@ -393,7 +392,9 @@ class TestResolvePairs:
             ]
         )
         dfq = make_question_df([{"id": i} for i in dfr["id"].unique()])
-        result, _ = yfinance_source.resolve(df, dfq, dfr, forecast_due_date=date(2026, 1, 1))
+        result, _ = yfinance_source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2026, 1, 1), night=date(2026, 2, 1)
+        )
         return result
 
     def test_x_outperforms_y_resolves_yes(self, yfinance_source):

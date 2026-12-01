@@ -9,15 +9,17 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from leaderboard.main import (
+from benchmarks.binary import binary
+from pipeline._leaderboard import (
     BRIER_INDEX_COL_PREFIX,
     HUMAN_PUBLIC,
     HUMAN_SUPERFORECASTER,
     get_comparison_p_val,
     get_comparison_p_val_col,
     get_confidence_interval,
-    two_way_fixed_effects,
 )
+
+ADJUSTMENT = binary.scoring.difficulty_adjustment
 
 
 def _human_row(comparison: dict, model_pk: str) -> dict:
@@ -30,11 +32,11 @@ def _human_row(comparison: dict, model_pk: str) -> dict:
     }
 
 
-def _make_frames(question_type: str, replicates: dict, mean_scores: dict, identities: dict):
-    """Build (df_leaderboard, df_simulated_scores) for the given question type.
+def _make_frames(source_type: str, replicates: dict, mean_scores: dict, identities: dict):
+    """Build (df_leaderboard, df_simulated_scores) for the given source type.
 
     Args:
-        question_type (str): "dataset", "market", or "overall".
+        source_type (str): one of "dataset", "market", or "overall" (the two together).
         replicates (dict): Bootstrap replicate scores per model_pk (one per column).
         mean_scores (dict): Observed mean score per model_pk (the brier_index column).
         identities (dict): Identity columns per model_pk (model, organization,
@@ -43,7 +45,7 @@ def _make_frames(question_type: str, replicates: dict, mean_scores: dict, identi
     Returns:
         tuple[pd.DataFrame, pd.DataFrame]: leaderboard and simulated-scores frames.
     """
-    score_col = f"{BRIER_INDEX_COL_PREFIX}_{question_type}"
+    score_col = f"{BRIER_INDEX_COL_PREFIX}_{source_type}"
     n_cols = len(next(iter(replicates.values())))
     sim = pd.DataFrame(
         replicates,
@@ -65,11 +67,11 @@ def test_percentile_ci_equals_np_quantile_at_025_975():
 
     pandas ``quantile`` and ``np.quantile`` share linear interpolation, so they match exactly.
     """
-    qtype = "overall"
+    source_type = "overall"
     a_scores = [0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90]
     b_scores = [0.05, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.95]
     leaderboard, sim = _make_frames(
-        qtype,
+        source_type,
         replicates={"A": a_scores, "B": b_scores},
         mean_scores={"A": 0.5, "B": 0.2},
         identities={},
@@ -78,13 +80,13 @@ def test_percentile_ci_equals_np_quantile_at_025_975():
     out = get_confidence_interval(
         df_leaderboard=leaderboard,
         df_simulated_scores=sim,
-        question_type=qtype,
-        primary_scoring_func=two_way_fixed_effects,
+        source_type=source_type,
+        primary_scoring_func=ADJUSTMENT,
         method="percentile",
     )
 
-    lower_col = f"{BRIER_INDEX_COL_PREFIX}_{qtype}_ci_lower"
-    upper_col = f"{BRIER_INDEX_COL_PREFIX}_{qtype}_ci_upper"
+    lower_col = f"{BRIER_INDEX_COL_PREFIX}_{source_type}_ci_lower"
+    upper_col = f"{BRIER_INDEX_COL_PREFIX}_{source_type}_ci_upper"
     by_pk = out.set_index("model_pk")
 
     for pk, scores in {"A": a_scores, "B": b_scores}.items():
@@ -96,11 +98,11 @@ def test_percentile_ci_equals_np_quantile_at_025_975():
 
 def test_percentile_ci_maps_by_model_pk_not_row_order():
     """CI columns are joined on model_pk, so a simulated frame in reverse order still matches."""
-    qtype = "dataset"
+    source_type = "dataset"
     a_scores = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
     b_scores = [1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8]
     leaderboard, sim = _make_frames(
-        qtype,
+        source_type,
         replicates={"A": a_scores, "B": b_scores},
         mean_scores={"A": 0.4, "B": 1.4},
         identities={},
@@ -110,13 +112,13 @@ def test_percentile_ci_maps_by_model_pk_not_row_order():
     out = get_confidence_interval(
         df_leaderboard=leaderboard,
         df_simulated_scores=sim,
-        question_type=qtype,
-        primary_scoring_func=two_way_fixed_effects,
+        source_type=source_type,
+        primary_scoring_func=ADJUSTMENT,
         method="percentile",
     )
     by_pk = out.set_index("model_pk")
-    lower_col = f"{BRIER_INDEX_COL_PREFIX}_{qtype}_ci_lower"
-    upper_col = f"{BRIER_INDEX_COL_PREFIX}_{qtype}_ci_upper"
+    lower_col = f"{BRIER_INDEX_COL_PREFIX}_{source_type}_ci_lower"
+    upper_col = f"{BRIER_INDEX_COL_PREFIX}_{source_type}_ci_upper"
 
     for pk, scores in {"A": a_scores, "B": b_scores}.items():
         exp_lower, exp_upper = np.quantile(scores, [0.025, 0.975])
@@ -130,11 +132,11 @@ def test_bca_ci_is_ordered_and_reduces_to_percentile_when_unbiased():
     With the observed mean at the replicate median, ``z0 = norm.ppf(P[bs < theta])`` is 0 and the
     shifted alphas collapse to (2.5, 97.5). The endpoints for a biased ``theta_hat`` are not pinned.
     """
-    qtype = "overall"
+    source_type = "overall"
     # Symmetric replicates: exactly half lie below the observed mean.
     scores = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
     leaderboard, sim = _make_frames(
-        qtype,
+        source_type,
         replicates={"A": scores},
         mean_scores={"A": 0.55},  # the mean of the 10 values
         identities={},
@@ -143,13 +145,13 @@ def test_bca_ci_is_ordered_and_reduces_to_percentile_when_unbiased():
     out = get_confidence_interval(
         df_leaderboard=leaderboard,
         df_simulated_scores=sim,
-        question_type=qtype,
-        primary_scoring_func=two_way_fixed_effects,
+        source_type=source_type,
+        primary_scoring_func=ADJUSTMENT,
         method="bca",
     )
     by_pk = out.set_index("model_pk")
-    lower_col = f"{BRIER_INDEX_COL_PREFIX}_{qtype}_ci_lower"
-    upper_col = f"{BRIER_INDEX_COL_PREFIX}_{qtype}_ci_upper"
+    lower_col = f"{BRIER_INDEX_COL_PREFIX}_{source_type}_ci_lower"
+    upper_col = f"{BRIER_INDEX_COL_PREFIX}_{source_type}_ci_upper"
 
     assert by_pk.loc["A", lower_col] < by_pk.loc["A", upper_col]
     # ``approx`` absorbs only the float error of re-deriving 2.5/97.5 through norm.cdf(norm.ppf(.)).
@@ -188,7 +190,7 @@ def test_superforecaster_pval_is_fraction_target_ge_comparison():
         df_leaderboard=leaderboard,
         df_simulated_scores=sim,
         comparison=HUMAN_SUPERFORECASTER,
-        question_type="overall",
+        source_type="overall",
     )
     out_col = get_comparison_p_val_col(HUMAN_SUPERFORECASTER)
     by_pk = out.set_index("model_pk")
@@ -206,7 +208,7 @@ def test_public_pval_is_one_minus_fraction_direction_flip():
         df_leaderboard=leaderboard,
         df_simulated_scores=sim,
         comparison=HUMAN_PUBLIC,
-        question_type="overall",
+        source_type="overall",
     )
     out_col = get_comparison_p_val_col(HUMAN_PUBLIC)
     by_pk = out.set_index("model_pk")
@@ -225,13 +227,13 @@ def test_super_and_public_pvals_are_complementary_for_same_target():
         df_leaderboard=super_lb,
         df_simulated_scores=super_sim,
         comparison=HUMAN_SUPERFORECASTER,
-        question_type="overall",
+        source_type="overall",
     )
     public_out = get_comparison_p_val(
         df_leaderboard=public_lb,
         df_simulated_scores=public_sim,
         comparison=HUMAN_PUBLIC,
-        question_type="overall",
+        source_type="overall",
     )
     super_p = super_out.set_index("model_pk").loc[
         "T", get_comparison_p_val_col(HUMAN_SUPERFORECASTER)
@@ -256,7 +258,7 @@ def test_comparison_pval_uses_ge_not_gt_at_ties():
         df_leaderboard=leaderboard,
         df_simulated_scores=sim,
         comparison=HUMAN_SUPERFORECASTER,
-        question_type="overall",
+        source_type="overall",
     )
     out_col = get_comparison_p_val_col(HUMAN_SUPERFORECASTER)
     assert out.set_index("model_pk").loc["T", out_col] == 1.0

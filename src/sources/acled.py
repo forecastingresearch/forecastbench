@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from calendar import WEDNESDAY
+from datetime import date
 from enum import Enum
 from typing import Any, ClassVar
 
@@ -15,9 +17,9 @@ import pandera.pandas as pa
 import requests
 from pandera.typing import DataFrame
 
-from _fb_types import UpdateResult
-from _schemas import AcledFetchFrame, AcledResolutionFrame, QuestionFrame
-from helpers import constants, data_utils, dates
+from core import backoff_handlers, constants, dates
+from core.types import AcledFetchFrame, AcledResolutionFrame, QuestionFrame, UpdateResult
+from rules import cadences
 
 from ._dataset import DatasetSource
 
@@ -66,11 +68,8 @@ https://acleddata.com/knowledge-base/codebook/#acled-events
 """
 
 
-class QuestionType(Enum):
-    """Types of questions.
-
-    These will determine how a given question is resolved.
-    """
+class QuestionTemplate(Enum):
+    """The templates of ACLED's questions. Each determines how a question is resolved."""
 
     N_30_DAYS_GT_30_DAY_AVG_OVER_PAST_360_DAYS = 0
     N_30_DAYS_X_10_GT_30_DAY_AVG_OVER_PAST_360_DAYS_PLUS_1 = 1
@@ -78,7 +77,7 @@ class QuestionType(Enum):
 
 _QUESTIONS = {
     "last30Days.gt.30DayAvgOverPast360Days": {
-        "question_type": QuestionType.N_30_DAYS_GT_30_DAY_AVG_OVER_PAST_360_DAYS,
+        "question_template": QuestionTemplate.N_30_DAYS_GT_30_DAY_AVG_OVER_PAST_360_DAYS,
         "question": (
             (
                 "Will there be more {event_type} in {country} for the 30 days before "
@@ -105,7 +104,7 @@ _QUESTIONS = {
         ),
     },
     "last30DaysTimes10.gt.30DayAvgOverPast360DaysPlus1": {
-        "question_type": QuestionType.N_30_DAYS_X_10_GT_30_DAY_AVG_OVER_PAST_360_DAYS_PLUS_1,
+        "question_template": QuestionTemplate.N_30_DAYS_X_10_GT_30_DAY_AVG_OVER_PAST_360_DAYS_PLUS_1,
         "question": (
             (
                 "Will there be more than ten times as many {event_type} in {country} for the 30 "
@@ -138,9 +137,11 @@ class AcledSource(DatasetSource):
     """Armed Conflict Location & Event Data source with custom resolution logic."""
 
     name: ClassVar[str] = "acled"
+    # Fetched and updated on Wednesdays only. See Issue #115.
+    cadence = cadences.weekly(WEDNESDAY)
     resolution_schema: ClassVar[type] = AcledResolutionFrame
     additional_required_metadata_keys: ClassVar[set[str]] = {"retired_country_spellings"}
-    question_types: ClassVar[frozenset[str]] = frozenset(_QUESTIONS)
+    question_templates: ClassVar[frozenset[str]] = frozenset(_QUESTIONS)
 
     def __init__(self) -> None:
         """Initialize with ACLED credential slots."""
@@ -197,8 +198,8 @@ class AcledSource(DatasetSource):
     # Public: sampling
     # ------------------------------------------------------------------
 
-    def get_question_types(self, dfq: pd.DataFrame) -> pd.Series:
-        """Return each question's key in `_QUESTIONS`, read from the hash mapping.
+    def get_question_templates(self, dfq: pd.DataFrame) -> pd.Series:
+        """Return each question's key in `_QUESTIONS`, its template, read from the hash mapping.
 
         populate_hash_mapping() must be called first.
 
@@ -223,7 +224,7 @@ class AcledSource(DatasetSource):
         backoff.expo,
         (requests.exceptions.Timeout, requests.exceptions.ConnectionError),
         max_time=60,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _get_access_token(self) -> str:
         """
@@ -263,7 +264,7 @@ class AcledSource(DatasetSource):
         backoff.expo,
         requests.exceptions.RequestException,
         max_time=3600,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _get_page(
         self, endpoint: str, headers: dict[str, str], params: dict[str, Any]
@@ -545,7 +546,9 @@ class AcledSource(DatasetSource):
     # Private: resolution
     # ------------------------------------------------------------------
 
-    def _resolve(self, df: pd.DataFrame, dfq: pd.DataFrame, dfr: pd.DataFrame) -> pd.DataFrame:
+    def _resolve(
+        self, df: pd.DataFrame, dfq: pd.DataFrame, dfr: pd.DataFrame, *, night: date
+    ) -> pd.DataFrame:
         """Resolve ACLED questions row by row."""
         logger.info("Resolving ACLED questions.")
         max_date = dfr["event_date"].max()
@@ -623,9 +626,8 @@ class AcledSource(DatasetSource):
     # ------------------------------------------------------------------
     # Private: aggregation helpers
     #
-    # The implementations live in helpers/acled.py (a light module the unrefactored
-    # base_eval naive forecaster imports without the fetch deps). We delegate here rather
-    # than the reverse so importing this heavy source module is not forced on base_eval.
+    # The implementations live in helpers/acled.py, a light module without the fetch deps, and
+    # these methods delegate to them.
     # ------------------------------------------------------------------
 
     @staticmethod
@@ -661,7 +663,7 @@ class AcledSource(DatasetSource):
     # ------------------------------------------------------------------
 
     def _is_retired(self, dfq: pd.DataFrame) -> pd.Series:
-        """Retire the questions ACLED cannot ask well, on top of the retired question types.
+        """Retire the questions ACLED cannot ask well, on top of the retired question templates.
 
         * A zero 30-day average over the past 360 days turns "more than the average" into "will
           any event happen at all", which almost always resolves No.

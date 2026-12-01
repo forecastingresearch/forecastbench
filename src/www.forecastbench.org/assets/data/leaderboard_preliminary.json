@@ -1,0 +1,340 @@
+{
+  "benchmark": "binary",
+  "leaderboard": "preliminary",
+  "computed_for": "2026-06-01",
+  "failed_rounds": [],
+  "columns": [
+    {
+      "key": "rank",
+      "label": "Rank",
+      "format": "integer",
+      "tooltip": null,
+      "lower_is_better": true,
+      "fields": [
+        "rank"
+      ],
+      "ranking": false
+    },
+    {
+      "key": "team",
+      "label": "Team",
+      "format": "logo",
+      "tooltip": "The team that submitted forecasts.",
+      "lower_is_better": null,
+      "fields": [
+        "organization",
+        "team_logo"
+      ],
+      "ranking": false
+    },
+    {
+      "key": "model_organization",
+      "label": "Org",
+      "format": "logo",
+      "tooltip": "The organization that developed the model.",
+      "lower_is_better": null,
+      "fields": [
+        "model_organization",
+        "model_organization_logo"
+      ],
+      "ranking": false
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "format": "text",
+      "tooltip": "The name of the model that was used to generate the forecasts.",
+      "lower_is_better": null,
+      "fields": [
+        "model"
+      ],
+      "ranking": false
+    },
+    {
+      "key": "brier_index_dataset",
+      "label": "Dataset (N)",
+      "format": "score_and_count",
+      "tooltip": "Brier Index (%) on dataset questions. Scale: 100 = perfect, 50 = always predicting 50%, 0 = maximally wrong. Higher scores are better.",
+      "lower_is_better": false,
+      "fields": [
+        "brier_index_dataset",
+        "n_dataset"
+      ],
+      "ranking": true
+    },
+    {
+      "key": "brier_index_dataset_ci",
+      "label": "Dataset 95% CI",
+      "format": "interval",
+      "tooltip": "Bootstrapped 95% confidence interval for the Dataset Brier Index (%).",
+      "lower_is_better": null,
+      "fields": [
+        "brier_index_dataset_ci_lower",
+        "brier_index_dataset_ci_upper"
+      ],
+      "ranking": false
+    },
+    {
+      "key": "supers_beat_forecaster",
+      "label": "Supers > Forecaster?",
+      "format": "significance",
+      "tooltip": "One-sided p-value comparing each forecaster to the superforecaster median based on 7 simulations, with<br>H₀: This forecaster performs at least as well as the superforecaster median.<br>H₁: The superforecaster median outperforms this forecaster.",
+      "lower_is_better": null,
+      "fields": [
+        "p_value_supers_beat_forecaster"
+      ],
+      "ranking": false
+    },
+    {
+      "key": "forecaster_beats_public",
+      "label": "Forecaster > Public?",
+      "format": "significance",
+      "tooltip": "One-sided p-value comparing each forecaster to the public median based on 7 simulations, with<br>H₀: The public median performs at least as well as this forecaster.<br>H₁: This forecaster outperforms the public median.",
+      "lower_is_better": null,
+      "fields": [
+        "p_value_forecaster_beats_public"
+      ],
+      "ranking": false
+    }
+  ],
+  "rows": [
+    {
+      "rank": 1,
+      "organization": "ForecastBench",
+      "team_logo": "fri.svg",
+      "model_organization": "ForecastBench",
+      "model_organization_logo": "fri.svg",
+      "model": "Superforecaster median forecast",
+      "brier_index_dataset": 87.09341076478682,
+      "n_dataset": 684,
+      "brier_index_dataset_ci_lower": 86.80643066139864,
+      "brier_index_dataset_ci_upper": 87.37191057288551,
+      "p_value_supers_beat_forecaster": null,
+      "p_value_forecaster_beats_public": 0.0,
+      "pct_times_best_performer": 100.0,
+      "pct_times_top_5_percentile": 100.0,
+      "peer_score_dataset": 0.17686177889126747
+    },
+    {
+      "rank": 2,
+      "organization": "ForecastBench",
+      "team_logo": "fri.svg",
+      "model_organization": "Anthropic",
+      "model_organization_logo": "anthropic.svg",
+      "model": "claude-opus-4-7-1024-scratchpad-with-news",
+      "brier_index_dataset": 79.49019061327246,
+      "n_dataset": 228,
+      "brier_index_dataset_ci_lower": 78.99452142905794,
+      "brier_index_dataset_ci_upper": 79.83891334950049,
+      "p_value_supers_beat_forecaster": 0.0,
+      "p_value_forecaster_beats_public": 0.0,
+      "pct_times_best_performer": 0.0,
+      "pct_times_top_5_percentile": 0.0,
+      "peer_score_dataset": 0.13357000813228287
+    },
+    {
+      "rank": 3,
+      "organization": "ForecastBench",
+      "team_logo": "fri.svg",
+      "model_organization": "Google DeepMind",
+      "model_organization_logo": "deepmind.svg",
+      "model": "gemini-3.1-pro-preview-scratchpad-with-news",
+      "brier_index_dataset": 77.55026050484902,
+      "n_dataset": 456,
+      "brier_index_dataset_ci_lower": 76.9037813916834,
+      "brier_index_dataset_ci_upper": 77.8109790081093,
+      "p_value_supers_beat_forecaster": 0.0,
+      "p_value_forecaster_beats_public": 0.0,
+      "pct_times_best_performer": 0.0,
+      "pct_times_top_5_percentile": 0.0,
+      "peer_score_dataset": 0.12981813570170386
+    },
+    {
+      "rank": 4,
+      "organization": "Anthral Labs",
+      "team_logo": "anthral.svg",
+      "model_organization": "Anthral Labs",
+      "model_organization_logo": "anthral.svg",
+      "model": "Anthral-1",
+      "brier_index_dataset": 75.32713415436729,
+      "n_dataset": 456,
+      "brier_index_dataset_ci_lower": 75.10961892698205,
+      "brier_index_dataset_ci_upper": 75.5056313188929,
+      "p_value_supers_beat_forecaster": 0.0,
+      "p_value_forecaster_beats_public": 0.0,
+      "pct_times_best_performer": 0.0,
+      "pct_times_top_5_percentile": 0.0,
+      "peer_score_dataset": 0.11934218513805914
+    },
+    {
+      "rank": 5,
+      "organization": "ForecastBench",
+      "team_logo": "fri.svg",
+      "model_organization": "Anthropic",
+      "model_organization_logo": "anthropic.svg",
+      "model": "claude-haiku-4-5-20251001-1024-scratchpad-with-news",
+      "brier_index_dataset": 72.21612871605977,
+      "n_dataset": 684,
+      "brier_index_dataset_ci_lower": 71.99626212990522,
+      "brier_index_dataset_ci_upper": 72.45220004542311,
+      "p_value_supers_beat_forecaster": 0.0,
+      "p_value_forecaster_beats_public": 0.0,
+      "pct_times_best_performer": 0.0,
+      "pct_times_top_5_percentile": 0.0,
+      "peer_score_dataset": 0.11632543310766366
+    },
+    {
+      "rank": 6,
+      "organization": "ForecastBench",
+      "team_logo": "fri.svg",
+      "model_organization": "Anthropic",
+      "model_organization_logo": "anthropic.svg",
+      "model": "claude-sonnet-4-5-20250929-1024-scratchpad-with-news",
+      "brier_index_dataset": 70.53471726467863,
+      "n_dataset": 684,
+      "brier_index_dataset_ci_lower": 70.36070266223244,
+      "brier_index_dataset_ci_upper": 71.05087555460732,
+      "p_value_supers_beat_forecaster": 0.0,
+      "p_value_forecaster_beats_public": 0.0,
+      "pct_times_best_performer": 0.0,
+      "pct_times_top_5_percentile": 0.0,
+      "peer_score_dataset": 0.10669949479267683
+    },
+    {
+      "rank": 7,
+      "organization": "ForecastBench",
+      "team_logo": "fri.svg",
+      "model_organization": "ForecastBench",
+      "model_organization_logo": "fri.svg",
+      "model": "Public median forecast",
+      "brier_index_dataset": 69.45554763290507,
+      "n_dataset": 684,
+      "brier_index_dataset_ci_lower": 69.30668148896588,
+      "brier_index_dataset_ci_upper": 69.71218959725057,
+      "p_value_supers_beat_forecaster": 0.0,
+      "p_value_forecaster_beats_public": null,
+      "pct_times_best_performer": 0.0,
+      "pct_times_top_5_percentile": 0.0,
+      "peer_score_dataset": 0.10022342641934642
+    },
+    {
+      "rank": 8,
+      "organization": "Anonymous 3",
+      "team_logo": "anonymous_3.svg",
+      "model_organization": "Qwen",
+      "model_organization_logo": "qwen.svg",
+      "model": "ghost-7b",
+      "brier_index_dataset": 68.48639739348292,
+      "n_dataset": 456,
+      "brier_index_dataset_ci_lower": 68.23165327631499,
+      "brier_index_dataset_ci_upper": 68.97406668854114,
+      "p_value_supers_beat_forecaster": 0.0,
+      "p_value_forecaster_beats_public": 1.0,
+      "pct_times_best_performer": 0.0,
+      "pct_times_top_5_percentile": 0.0,
+      "peer_score_dataset": 0.0809065011175701
+    },
+    {
+      "rank": 9,
+      "organization": "ForecastBench",
+      "team_logo": "fri.svg",
+      "model_organization": "OpenAI",
+      "model_organization_logo": "openai.svg",
+      "model": "gpt-5-mini-2025-08-07-scratchpad-with-news",
+      "brier_index_dataset": 66.58177869992453,
+      "n_dataset": 684,
+      "brier_index_dataset_ci_lower": 66.29759033849997,
+      "brier_index_dataset_ci_upper": 66.64172140183565,
+      "p_value_supers_beat_forecaster": 0.0,
+      "p_value_forecaster_beats_public": 1.0,
+      "pct_times_best_performer": 0.0,
+      "pct_times_top_5_percentile": 0.0,
+      "peer_score_dataset": 0.08184203197383765
+    },
+    {
+      "rank": 10,
+      "organization": "ForecastBench",
+      "team_logo": "fri.svg",
+      "model_organization": "ForecastBench",
+      "model_organization_logo": "fri.svg",
+      "model": "Always 0.5",
+      "brier_index_dataset": 50.0,
+      "n_dataset": 684,
+      "brier_index_dataset_ci_lower": 50.0,
+      "brier_index_dataset_ci_upper": 50.0,
+      "p_value_supers_beat_forecaster": 0.0,
+      "p_value_forecaster_beats_public": 1.0,
+      "pct_times_best_performer": 0.0,
+      "pct_times_top_5_percentile": 0.0,
+      "peer_score_dataset": -0.05648021654008049
+    },
+    {
+      "rank": 10,
+      "organization": "ForecastBench",
+      "team_logo": "fri.svg",
+      "model_organization": "ForecastBench",
+      "model_organization_logo": "fri.svg",
+      "model": "Imputed Forecaster",
+      "brier_index_dataset": 50.0,
+      "n_dataset": 684,
+      "brier_index_dataset_ci_lower": 50.0,
+      "brier_index_dataset_ci_upper": 50.0,
+      "p_value_supers_beat_forecaster": 0.0,
+      "p_value_forecaster_beats_public": 1.0,
+      "pct_times_best_performer": 0.0,
+      "pct_times_top_5_percentile": 0.0,
+      "peer_score_dataset": -0.05648021654008049
+    },
+    {
+      "rank": 12,
+      "organization": "ForecastBench",
+      "team_logo": "fri.svg",
+      "model_organization": "ForecastBench",
+      "model_organization_logo": "fri.svg",
+      "model": "Random Uniform",
+      "brier_index_dataset": 43.95368285961697,
+      "n_dataset": 684,
+      "brier_index_dataset_ci_lower": 42.54668704468513,
+      "brier_index_dataset_ci_upper": 44.99079988415239,
+      "p_value_supers_beat_forecaster": 0.0,
+      "p_value_forecaster_beats_public": 1.0,
+      "pct_times_best_performer": 0.0,
+      "pct_times_top_5_percentile": 0.0,
+      "peer_score_dataset": -0.12059918304011978
+    },
+    {
+      "rank": 13,
+      "organization": "ForecastBench",
+      "team_logo": "fri.svg",
+      "model_organization": "ForecastBench",
+      "model_organization_logo": "fri.svg",
+      "model": "Always 1",
+      "brier_index_dataset": 33.44307277673113,
+      "n_dataset": 684,
+      "brier_index_dataset_ci_lower": 31.896248503132735,
+      "brier_index_dataset_ci_upper": 34.927294612271645,
+      "p_value_supers_beat_forecaster": 0.0,
+      "p_value_forecaster_beats_public": 1.0,
+      "pct_times_best_performer": 0.0,
+      "pct_times_top_5_percentile": 0.0,
+      "peer_score_dataset": -0.24946267268043137
+    },
+    {
+      "rank": 14,
+      "organization": "ForecastBench",
+      "team_logo": "fri.svg",
+      "model_organization": "ForecastBench",
+      "model_organization_logo": "fri.svg",
+      "model": "Always 0",
+      "brier_index_dataset": 25.366392030155126,
+      "n_dataset": 684,
+      "brier_index_dataset_ci_lower": 24.071043251293915,
+      "brier_index_dataset_ci_upper": 26.775615471004098,
+      "p_value_supers_beat_forecaster": 0.0,
+      "p_value_forecaster_beats_public": 1.0,
+      "pct_times_best_performer": 0.0,
+      "pct_times_top_5_percentile": 0.0,
+      "peer_score_dataset": -0.36349776039972964
+    }
+  ]
+}

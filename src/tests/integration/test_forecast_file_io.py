@@ -2,14 +2,14 @@
 
 import json
 
-from helpers import env
-from orchestration import _io
+from adapters import env, gcs_storage
+from adapters.gcs_storage import GcsStorage
 
 
 def test_valid_forecast_files_excludes_nested_test_files(monkeypatch):
     """Do not include date-folder test forecast files in leaderboard inputs."""
     monkeypatch.setattr(
-        _io.gcp.storage,
+        gcs_storage.gcp.storage,
         "list",
         lambda bucket_name, mnt: [
             "2026-05-24/2026-05-24.ForecastBench.model.json",
@@ -20,7 +20,9 @@ def test_valid_forecast_files_excludes_nested_test_files(monkeypatch):
         ],
     )
 
-    files, dates = _io.get_valid_forecast_files_and_dates("forecastbench-processed-forecast-sets")
+    files, dates = gcs_storage.get_valid_forecast_files_and_dates(
+        "forecastbench-processed-forecast-sets"
+    )
 
     assert files == [
         "2026-05-24/2026-05-24.ForecastBench.model.json",
@@ -29,28 +31,66 @@ def test_valid_forecast_files_excludes_nested_test_files(monkeypatch):
     assert dates == ["2026-05-24", "2026-05-25"]
 
 
-def test_write_forecast_file_writes_json_through_io_layer(tmp_path):
-    path = tmp_path / "nested" / "forecast.json"
-    data = {"organization": "ForecastBench", "forecasts": [{"id": "q1"}]}
+def test_write_forecast_file_writes_json_through_io_layer(monkeypatch, tmp_path):
+    data = {
+        "organization": "ForecastBench",
+        "forecast_variant_key": "zero-shot-with-freeze-values",
+        "forecasts": [{"id": "q1"}],
+    }
+    monkeypatch.setattr("adapters.gcs_storage.gcp.storage.upload", lambda **kwargs: None)
 
-    _io.write_forecast_file(path, data)
+    path = GcsStorage(local_dir=tmp_path / "nested").write_forecast_file(
+        "binary", "2026-05-10/forecast.json", data
+    )
 
-    assert json.loads(path.read_text(encoding="utf-8")) == data
-    assert path.read_text(encoding="utf-8").endswith("\n")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    assert json.loads(text) == data
+    assert text.endswith("\n")
 
 
-def test_text_file_helpers_write_and_append_through_io_layer(tmp_path):
-    path = tmp_path / "nested" / "transcript.md"
+BASELINE_FORECAST_FILE = {
+    "organization": "ForecastBench",
+    "model_organization": "ForecastBench",
+    "question_set": "2026-05-10-llm.json",
+    "forecast_due_date": "2026-05-10",
+    "model": "Random Uniform",
+    "forecasts": [{"id": "Südmo “Ü”", "source": "fred", "forecast": 0.25, "reasoning": ""}],
+}
+BASELINE_FORECAST_FILENAME = "2026-05-10.ForecastBench.random-uniform.json"
 
-    _io.write_text_file(path, "start\n")
-    _io.append_text_file(path, "end\n")
 
-    assert path.read_text(encoding="utf-8") == "start\nend\n"
+def test_a_baseline_forecast_file_is_written_as_indented_ascii_json_without_a_final_newline(
+    local_bucket, monkeypatch, tmp_path
+):
+    monkeypatch.delenv("RUNNING_LOCALLY", raising=False)
+
+    GcsStorage(local_dir=tmp_path).write_baseline_forecast_file("binary", BASELINE_FORECAST_FILE)
+
+    expected = json.dumps(BASELINE_FORECAST_FILE, indent=4).encode("ascii")
+    uploaded = local_bucket.root / local_bucket.bucket_names["FORECAST_SETS_BUCKET"] / "2026-05-10"
+    assert (tmp_path / BASELINE_FORECAST_FILENAME).read_bytes() == expected
+    assert (uploaded / BASELINE_FORECAST_FILENAME).read_bytes() == expected
+    assert not expected.endswith(b"\n")
+
+
+def test_a_local_run_writes_the_baseline_forecast_file_and_uploads_nothing(
+    local_bucket, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("RUNNING_LOCALLY", "1")
+
+    GcsStorage(local_dir=tmp_path).write_baseline_forecast_file("binary", BASELINE_FORECAST_FILE)
+
+    forecast_sets = local_bucket.root / local_bucket.bucket_names["FORECAST_SETS_BUCKET"]
+    assert (tmp_path / BASELINE_FORECAST_FILENAME).read_bytes() == json.dumps(
+        BASELINE_FORECAST_FILE, indent=4
+    ).encode("ascii")
+    assert list(forecast_sets.rglob("*")) == []
 
 
 def test_forecast_file_storage_helpers_use_forecast_sets_bucket(monkeypatch, tmp_path):
     calls = {}
-    path = tmp_path / "forecast.json"
+    storage = GcsStorage(local_dir=tmp_path)
 
     def fake_file_exists(**kwargs):
         calls["exists"] = kwargs
@@ -60,14 +100,15 @@ def test_forecast_file_storage_helpers_use_forecast_sets_bucket(monkeypatch, tmp
         calls["upload"] = kwargs
 
     monkeypatch.setattr(
-        _io.gcp.storage,
-        "file_exists",
+        "adapters.gcs_storage.gcp.storage.file_exists",
         fake_file_exists,
     )
-    monkeypatch.setattr(_io.gcp.storage, "upload", fake_upload)
+    monkeypatch.setattr("adapters.gcs_storage.gcp.storage.upload", fake_upload)
 
-    assert _io.forecast_file_exists("2026-05-10/file.json") is True
-    _io.upload_forecast_file(path, "2026-05-10/file.json")
+    assert storage.forecast_file_exists("binary", "2026-05-10/file.json") is True
+    storage.write_forecast_file(
+        "binary", "2026-05-10/file.json", {"forecast_variant_key": "v", "forecasts": []}
+    )
 
     assert calls["exists"] == {
         "bucket_name": env.FORECAST_SETS_BUCKET,
@@ -75,6 +116,6 @@ def test_forecast_file_storage_helpers_use_forecast_sets_bucket(monkeypatch, tmp
     }
     assert calls["upload"] == {
         "bucket_name": env.FORECAST_SETS_BUCKET,
-        "local_filename": str(path),
+        "local_filename": str(tmp_path / "file.json"),
         "filename": "2026-05-10/file.json",
     }

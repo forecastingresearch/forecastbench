@@ -1,0 +1,4 @@
+# The day each leaderboard document was written, shown under its table. The site's entry point
+# writes this file in a build; these are the stand-in documents' night.
+tournament: "2026-06-01"
+preliminary: "2026-06-01"

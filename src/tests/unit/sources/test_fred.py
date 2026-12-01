@@ -6,8 +6,8 @@ from unittest.mock import Mock, patch
 import pandas as pd
 import pytest
 
-from _schemas import FredFetchFrame, QuestionFrame
-from helpers import fred as fred_helper
+from core.types import FredFetchFrame, QuestionFrame
+from sources._metadata import SOURCE_METADATA
 from sources.fred import FredSource
 from sources.fred_questions import FRED_QUESTIONS
 from tests.factories import (
@@ -33,17 +33,18 @@ def _no_throttle_sleep():
 # ---------------------------------------------------------------------------
 
 
+NULLIFIED_IDS = [nq.id for nq in SOURCE_METADATA["fred"]["nullified_questions"]]
+
+
 class TestFredNullificationDefinition:
     """Verify retired FRED series metadata is declared correctly."""
 
     def test_currcir_removed_from_fetch_pool(self):
-        # NULLIFIED_IDS is exposed via the backwards-compat helpers shim (from metadata),
-        # mirroring helpers/polymarket.py — the source module doesn't re-export it.
-        assert "CURRCIR" in fred_helper.NULLIFIED_IDS
+        assert "CURRCIR" in NULLIFIED_IDS
         assert all(question["id"] != "CURRCIR" for question in FRED_QUESTIONS)
 
     def test_ameribor_nullified(self):
-        assert "AMERIBOR" in fred_helper.NULLIFIED_IDS
+        assert "AMERIBOR" in NULLIFIED_IDS
 
 
 class TestFredSourceNullification:
@@ -79,7 +80,9 @@ class TestFredSourceNullification:
             ]
         )
 
-        result, _ = source.resolve(df, dfq, dfr, forecast_due_date=date(2025, 10, 31))
+        result, _ = source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2025, 10, 31), night=date(2026, 2, 1)
+        )
 
         row = result[result["id"] == "CURRCIR"].iloc[0]
         assert row["resolved_to"] == 1.0
@@ -100,7 +103,9 @@ class TestFredSourceNullification:
         dfq = make_question_df([{"id": "CURRCIR"}])
         dfr = make_resolution_df([{"id": "CURRCIR", "date": "2025-10-31", "value": 100.0}])
 
-        result, _ = source.resolve(df, dfq, dfr, forecast_due_date=date(2025, 11, 1))
+        result, _ = source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2025, 11, 1), night=date(2026, 2, 1)
+        )
 
         row = result[result["id"] == "CURRCIR"].iloc[0]
         assert pd.isna(row["resolved_to"])
@@ -130,7 +135,9 @@ class TestFredSourceNullification:
             ]
         )
 
-        result, _ = source.resolve(df, dfq, dfr, forecast_due_date=date(2025, 10, 15))
+        result, _ = source.resolve(
+            df, dfq, dfr, forecast_due_date=date(2025, 10, 15), night=date(2026, 2, 1)
+        )
 
         row = result[result["id"] == "CURRCIR"].iloc[0]
         assert pd.isna(row["resolved_to"])

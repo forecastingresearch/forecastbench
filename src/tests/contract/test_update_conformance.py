@@ -9,14 +9,14 @@ from contextlib import ExitStack
 
 import pytest
 
-from _schemas import QuestionFrame, ResolutionFrame
-from helpers import constants
+from core import constants
+from core.types import QuestionFrame, ResolutionFrame
 from tests._sources import IMPLEMENTED_SOURCES, UPDATE_ONLY_SOURCES
 
 # serpapi persists a per-question resolution_criteria (its source-wide template is empty).
 EXTRA_QUESTION_COLUMNS = {"serpapi": ["resolution_criteria"]}
-# acled's questions resolve off its fetch file (``_io._read_acled_dfr``), so update() returns
-# no resolution files, not an empty dict.
+# acled's questions resolve off its fetch file (``gcs_storage._read_acled_dfr``), so update()
+# returns no resolution files, not an empty dict.
 NO_RESOLUTION_FILE_SOURCES = {"acled"}
 
 

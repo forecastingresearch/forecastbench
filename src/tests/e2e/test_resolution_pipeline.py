@@ -11,22 +11,24 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from _fb_types import SourceQuestionBank
-from leaderboard.main import (
-    BASELINE_ORG_NAIVE_MODEL,
-    brier_skill_score,
+from benchmarks.binary import binary
+from core.types import SourceQuestionBank
+from main.registries import SOURCES
+from orchestration.func_polymarket_update.main import driver as polymarket_update_driver
+from pipeline._leaderboard import (
+    ALWAYS_05_MODEL,
     combine_forecasting_rounds,
     get_df_info,
     peer_score,
     score_models,
+    single_question_forecasts,
 )
-from orchestration.func_polymarket_update.main import driver as polymarket_update_driver
-from resolve._impute import impute_missing_forecasts
-from resolve._prepare import check_and_prepare_forecast_file, set_resolution_dates
-from resolve.explode_question_set import explode_question_set, get_resolution_dates
-from resolve.resolve_all import resolve_all
+from pipeline._resolution._impute import impute_missing_forecasts
+from pipeline._resolution._prepare import check_and_prepare_forecast_file, set_resolution_dates
+from pipeline._resolution.explode_question_set import explode_question_set, get_resolution_dates
+from pipeline._resolution.resolve_all import resolve_all
+from sources import DATASET_SOURCE_NAMES, MARKET_SOURCE_NAMES
 from sources.polymarket import PolymarketSource
-from sources.registry import SOURCES
 from tests._golden import check_golden
 from tests.factories import (
     make_polymarket_fetch_df,
@@ -34,10 +36,14 @@ from tests.factories import (
     make_question_set_df,
     make_resolution_df,
 )
+from tests.fakes import FakeNotifier
 
 _DUE = date(2025, 1, 1)
+COMPARISON_MODELS = [*binary.scoring.comparison_forecasters, *binary.scoring.human_baselines]
 _DUE_STR = "2025-01-01"
-# Daily polymarket price series spanning the window (yesterday == 2025-01-31 after freeze).
+# The night the round is resolved on; the resolution dates are before it.
+_NIGHT = date(2025, 2, 1)
+# Daily polymarket price series up to the day before the night.
 _PRICE_HISTORY = [{"date": f"2025-01-{d:02d}", "value": 0.4 + d * 0.01} for d in range(1, 32)]
 
 
@@ -129,17 +135,24 @@ def _leaderboard_entry(
             for _, row in resolved.iterrows()
         ]
     )
-    prepared = check_and_prepare_forecast_file(forecast_df, _DUE_STR, org, valid_dates)
-    merged = set_resolution_dates(prepared, resolved)
-    imputed = impute_missing_forecasts(merged, org, org, model)
+    prepared = check_and_prepare_forecast_file(
+        forecast_df, _DUE_STR, org, valid_dates, MARKET_SOURCE_NAMES, DATASET_SOURCE_NAMES
+    )
+    merged = set_resolution_dates(prepared, resolved, MARKET_SOURCE_NAMES, DATASET_SOURCE_NAMES)
+    imputed = impute_missing_forecasts(merged, org, org, model, MARKET_SOURCE_NAMES)
     return get_df_info(
-        imputed, {"organization": org, "model": model, "model_organization": org}, _DUE_STR
+        single_question_forecasts(imputed),
+        {"organization": org, "model": model, "model_organization": org},
+        _DUE_STR,
+        notifier=FakeNotifier(),
+        market_sources=MARKET_SOURCE_NAMES,
+        dataset_sources=DATASET_SOURCE_NAMES,
+        comparison_models=COMPARISON_MODELS,
     )
 
 
 @pytest.mark.parametrize("nullified", [False, True])
-def test_full_pipeline(nullified, local_bucket, freeze_today):
-    freeze_today(date(2025, 2, 1))  # yesterday == 2025-01-31
+def test_full_pipeline(nullified, local_bucket):
     nullified_id = (
         sorted(PolymarketSource().get_nullified_ids(as_of=_DUE))[0] if nullified else None
     )
@@ -150,7 +163,7 @@ def test_full_pipeline(nullified, local_bucket, freeze_today):
         assert nullified_id in bank["polymarket"].dfq["id"].astype(str).tolist()
 
     question_set = _question_set(nullified_id)
-    exploded = explode_question_set(question_set, _DUE_STR)
+    exploded = explode_question_set(question_set, _DUE_STR, MARKET_SOURCE_NAMES, _NIGHT)
     valid_dates = get_resolution_dates(question_set)
     assert (exploded["source"] == "fred").sum() == 2  # two resolution dates
 
@@ -159,6 +172,8 @@ def test_full_pipeline(nullified, local_bucket, freeze_today):
         question_bank=bank,
         sources={name: SOURCES[name] for name in bank},
         forecast_due_date=_DUE,
+        dataset_sources=DATASET_SOURCE_NAMES,
+        night=_NIGHT,
     )
     # The nullified question is dropped; the real questions are present in every scenario.
     assert set(resolved["id"]) == {"polymarket1", "metaculus1", "fred1"}
@@ -179,9 +194,13 @@ def test_full_pipeline(nullified, local_bucket, freeze_today):
             }
         ]  # metaculus1 only; the rest are imputed
     )
-    prepared = check_and_prepare_forecast_file(partial, _DUE_STR, "PartialOrg", valid_dates)
-    merged = set_resolution_dates(prepared, resolved)
-    imputed = impute_missing_forecasts(merged, "PartialOrg", "PartialOrg", "PartialModel")
+    prepared = check_and_prepare_forecast_file(
+        partial, _DUE_STR, "PartialOrg", valid_dates, MARKET_SOURCE_NAMES, DATASET_SOURCE_NAMES
+    )
+    merged = set_resolution_dates(prepared, resolved, MARKET_SOURCE_NAMES, DATASET_SOURCE_NAMES)
+    imputed = impute_missing_forecasts(
+        merged, "PartialOrg", "PartialOrg", "PartialModel", MARKET_SOURCE_NAMES
+    )
     metaculus_row = imputed[imputed["id"] == "metaculus1"].iloc[0]
     assert metaculus_row["forecast"] == 0.8 and bool(metaculus_row["imputed"]) is False
     fred_rows = imputed[imputed["id"] == "fred1"]
@@ -189,8 +208,8 @@ def test_full_pipeline(nullified, local_bucket, freeze_today):
 
     entries = [
         _leaderboard_entry(
-            BASELINE_ORG_NAIVE_MODEL["organization"],
-            BASELINE_ORG_NAIVE_MODEL["model"],
+            ALWAYS_05_MODEL["organization"],
+            ALWAYS_05_MODEL["model"],
             lambda rt: 0.5,
             resolved,
             valid_dates,
@@ -208,7 +227,14 @@ def test_full_pipeline(nullified, local_bucket, freeze_today):
     assert "polymarket1" not in set(combined["id"])
     assert set(combined["id"]) == {"metaculus1", "fred1"}
 
-    lb, _ = score_models(combined, [peer_score, brier_skill_score])
+    lb, _ = score_models(
+        combined,
+        [peer_score],
+        scoring_rules=binary.scoring.scoring_rules,
+        difficulty_adjustment=binary.scoring.difficulty_adjustment,
+        market_sources=MARKET_SOURCE_NAMES,
+        dataset_sources=DATASET_SOURCE_NAMES,
+    )
     # 1 resolved market + 2 dataset (question, date) rows = 3 scored per model.
     assert (lb["n_overall"] == 3).all()
     ranked = lb.sort_values("peer_score_overall", ascending=False)["model"].tolist()
@@ -228,25 +254,26 @@ def test_full_pipeline(nullified, local_bucket, freeze_today):
     check_golden(f"e2e_leaderboard_{scenario}", lb, key="model_pk", rtol=0)
 
 
-def test_full_pipeline_is_deterministic(local_bucket, freeze_today):
+def test_full_pipeline_is_deterministic(local_bucket):
     """Re-running scoring on the same resolved data yields the same leaderboard (no hidden RNG)."""
-    freeze_today(date(2025, 2, 1))
     bank = _build_bank(local_bucket, None)
     question_set = _question_set(None)
-    exploded = explode_question_set(question_set, _DUE_STR)
+    exploded = explode_question_set(question_set, _DUE_STR, MARKET_SOURCE_NAMES, _NIGHT)
     valid_dates = get_resolution_dates(question_set)
     resolved, _ = resolve_all(
         exploded,
         question_bank=bank,
         sources={name: SOURCES[name] for name in bank},
         forecast_due_date=_DUE,
+        dataset_sources=DATASET_SOURCE_NAMES,
+        night=_NIGHT,
     )
 
     def _leaderboard() -> pd.DataFrame:
         entries = [
             _leaderboard_entry(
-                BASELINE_ORG_NAIVE_MODEL["organization"],
-                BASELINE_ORG_NAIVE_MODEL["model"],
+                ALWAYS_05_MODEL["organization"],
+                ALWAYS_05_MODEL["model"],
                 lambda rt: 0.5,
                 resolved,
                 valid_dates,
@@ -255,7 +282,11 @@ def test_full_pipeline_is_deterministic(local_bucket, freeze_today):
         ]
         lb, _ = score_models(
             combine_forecasting_rounds(entries),
-            [peer_score, brier_skill_score],
+            [peer_score],
+            scoring_rules=binary.scoring.scoring_rules,
+            difficulty_adjustment=binary.scoring.difficulty_adjustment,
+            market_sources=MARKET_SOURCE_NAMES,
+            dataset_sources=DATASET_SOURCE_NAMES,
         )
         return lb.set_index("model_pk").sort_index()
 

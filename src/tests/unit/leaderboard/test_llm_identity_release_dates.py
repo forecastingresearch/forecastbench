@@ -1,16 +1,16 @@
 """Tests for ForecastBench model identity release-date joins."""
 
 from datetime import date
-from pathlib import Path
 
 import pandas as pd
 import pytest
 
-ROOT = Path(__file__).resolve().parents[4]
+from adapters.llm_identities import LlmIdentities
+from tests.factories import leaderboard_scoring
 
 
 def _import_leaderboard_main():
-    from leaderboard import main
+    from pipeline import _leaderboard as main
 
     return main
 
@@ -32,27 +32,25 @@ def test_model_release_dates_come_from_utils_not_csv():
     assert release_dates["gpt-4-0613"] == date(2023, 6, 13)
 
 
-def test_forecastbench_model_release_dates_csv_is_removed():
-    assert not (ROOT / "src" / "leaderboard" / "model_release_dates.csv").exists()
+def test_the_display_names_of_binary_s_model_runs_and_active_variants_are_unique():
+    from utils.llm import model_runs
 
+    from adapters._llm_identities import display_model_name
+    from benchmarks.binary import binary
+    from core.forecast_variants import active_forecast_variants
 
-def test_active_llm_display_names_round_trip_to_model_runs_and_variants():
-    from llm_forecaster.fb_model_runs import FB_MODEL_RUNS
-    from llm_forecaster.forecast_variants import FORECAST_VARIANTS
-    from llm_forecaster.output import display_model_name, parse_display_model_name
+    display_names = [
+        display_model_name(model_run, variant)
+        for model_run in model_runs.select_model_runs(binary.models)
+        for variant in active_forecast_variants(binary.forecasters.forecast_variants)
+    ]
 
-    for model_run in FB_MODEL_RUNS:
-        for variant in FORECAST_VARIANTS:
-            display_name = display_model_name(model_run, variant)
-
-            parsed_model_run, parsed_variant = parse_display_model_name(display_name)
-
-            assert parsed_model_run is model_run
-            assert parsed_variant is variant
+    assert display_names
+    assert len(display_names) == len(set(display_names))
 
 
 def test_normalized_legacy_names_use_model_run_key_for_release_dates():
-    from leaderboard import llm_identities
+    from adapters import _llm_identities as llm_identities
 
     release_dates = _release_dates_by_model_key()
 
@@ -79,7 +77,7 @@ def test_normalized_legacy_names_use_model_run_key_for_release_dates():
 
 
 def test_model_key_is_returned_by_normalized_identity_not_added_later():
-    from leaderboard import llm_identities
+    from adapters import _llm_identities as llm_identities
 
     normalized = llm_identities.normalize_llm_identity(
         {
@@ -93,7 +91,7 @@ def test_model_key_is_returned_by_normalized_identity_not_added_later():
 
 
 def test_forecastbench_model_run_keys_map_raw_legacy_current_and_tool_runs():
-    from leaderboard import llm_identities
+    from adapters import _llm_identities as llm_identities
 
     cases = [
         (
@@ -153,7 +151,7 @@ def test_forecastbench_model_run_keys_map_raw_legacy_current_and_tool_runs():
 
 
 def test_explicit_model_run_and_forecast_variant_keys_are_validated():
-    from leaderboard import llm_identities
+    from adapters import _llm_identities as llm_identities
 
     with pytest.raises(KeyError, match="Unknown LLM model_run_key"):
         llm_identities.normalize_llm_identity(
@@ -176,6 +174,11 @@ def test_explicit_model_run_and_forecast_variant_keys_are_validated():
                 "forecast_variant_key": "not-a-real-variant",
             }
         )
+
+
+def brier_score(df: pd.DataFrame) -> pd.DataFrame:
+    """Score each forecast by the Brier score the scoring rule put beside it."""
+    return df
 
 
 def test_score_models_keeps_reference_models_when_llm_identity_columns_exist():
@@ -259,21 +262,20 @@ def test_score_models_keeps_reference_models_when_llm_identity_columns_exist():
 
     df_leaderboard, _ = main.score_models(
         df=df,
-        scoring_funcs=[main.brier_score],
+        scoring_funcs=[brier_score],
+        **leaderboard_scoring(),
     )
 
     assert set(df_leaderboard["model"]) == {"Always 0.5", "claude-opus-4-7-1024"}
 
 
-def test_release_date_info_preserves_forecastbench_created_reference_models(monkeypatch):
+def test_release_date_info_preserves_forecastbench_created_reference_models():
     main = _import_leaderboard_main()
-    messages = []
-    monkeypatch.setattr(main.slack, "send_message", messages.append, raising=False)
     df = pd.DataFrame(
         [
             {
                 "organization": "ForecastBench",
-                "model": "Naive Forecaster",
+                "model": "Always 0.5",
                 "model_organization": "ForecastBench",
                 "external_submission": False,
                 "forecastbench_llm": False,
@@ -301,22 +303,20 @@ def test_release_date_info_preserves_forecastbench_created_reference_models(monk
         df,
         add_model_age_at_due_date=True,
         add_model_release_date=True,
+        identities=LlmIdentities(),
     )
 
     assert with_release_dates["model"].tolist() == [
-        "Naive Forecaster",
+        "Always 0.5",
         "claude-opus-4-7-1024",
     ]
-    naive_row = with_release_dates[with_release_dates["model"] == "Naive Forecaster"].iloc[0]
-    assert pd.isna(naive_row["model_release_date"])
-    assert pd.isna(naive_row["model_age_at_due_date"])
-    assert messages == []
+    reference_row = with_release_dates[with_release_dates["model"] == "Always 0.5"].iloc[0]
+    assert pd.isna(reference_row["model_release_date"])
+    assert pd.isna(reference_row["model_age_at_due_date"])
 
 
-def test_release_date_info_errors_when_forecastbench_llm_model_run_key_is_unknown(monkeypatch):
+def test_release_date_info_errors_when_forecastbench_llm_model_run_key_is_unknown():
     main = _import_leaderboard_main()
-    messages = []
-    monkeypatch.setattr(main.slack, "send_message", messages.append, raising=False)
     df = pd.DataFrame(
         [
             {
@@ -340,6 +340,5 @@ def test_release_date_info_errors_when_forecastbench_llm_model_run_key_is_unknow
             df,
             add_model_age_at_due_date=True,
             add_model_release_date=True,
+            identities=LlmIdentities(),
         )
-
-    assert messages == []

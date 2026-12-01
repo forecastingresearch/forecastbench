@@ -17,9 +17,9 @@ import pandera.pandas as pa
 import requests
 from pandera.typing import DataFrame
 
-from _fb_types import UpdateResult
-from _schemas import PolymarketFetchFrame, QuestionFrame, ResolutionFrame
-from helpers import constants, data_utils, dates, question_curation
+from core import backoff_handlers, constants, dates
+from core.constants import PUBLICATION_LEAD_DAYS
+from core.types import PolymarketFetchFrame, QuestionFrame, ResolutionFrame, UpdateResult
 
 from ._market import MarketSource
 
@@ -240,7 +240,7 @@ class PolymarketSource(MarketSource):
         backoff.expo,
         requests.exceptions.RequestException,
         max_time=20,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _fetch_active_markets_from_api(self) -> list[dict]:
         """Fetch active binary markets from the Gamma API with price history attached.
@@ -256,10 +256,8 @@ class PolymarketSource(MarketSource):
         seen_ids: set[str] = set()
 
         # Markets that resolve within the freeze window can never appear on a question set (it's
-        # published FREEZE_WINDOW_IN_DAYS before forecasts are due), so drop them at fetch time.
-        min_resolution_date = dates.get_date_today() + timedelta(
-            days=question_curation.FREEZE_WINDOW_IN_DAYS
-        )
+        # published PUBLICATION_LEAD_DAYS before forecasts are due), so drop them at fetch time.
+        min_resolution_date = dates.get_date_today() + timedelta(days=PUBLICATION_LEAD_DAYS)
 
         # https://docs.polymarket.com/api-reference/markets/list-markets-keyset-pagination
         # /markets/keyset uses opaque cursor pagination
@@ -341,7 +339,7 @@ class PolymarketSource(MarketSource):
         backoff.expo,
         requests.exceptions.RequestException,
         max_time=20,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _get_market(self, condition_id: str) -> dict:
         """Fetch a single market by condition ID, trying open then closed markets.
@@ -373,7 +371,7 @@ class PolymarketSource(MarketSource):
         backoff.expo,
         requests.exceptions.RequestException,
         max_time=20,
-        on_backoff=data_utils.print_error_info_handler,
+        on_backoff=backoff_handlers.print_error_info_handler,
     )
     def _fetch_price_history(self, market_id: str) -> list[dict] | None:
         """Retrieve the price history for a market token from the CLOB API.
@@ -519,8 +517,8 @@ class PolymarketSource(MarketSource):
     def _resolves_before_forecast_window(market: dict, min_resolution_date: date) -> bool:
         """Return True if the market resolves too soon to appear on a question set.
 
-        A question set is published ``FREEZE_WINDOW_IN_DAYS`` before forecasts are due, so any
-        market closing on or before ``min_resolution_date`` (``today + FREEZE_WINDOW_IN_DAYS``) can
+        A question set is published ``PUBLICATION_LEAD_DAYS`` before forecasts are due, so any
+        market closing on or before ``min_resolution_date`` (``today + PUBLICATION_LEAD_DAYS``) can
         never be forecast and is dropped at fetch time. Markets with no discoverable close date are
         kept here and left for ``_transform_question`` to drop.
 

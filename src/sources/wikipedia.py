@@ -7,7 +7,7 @@ import json
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from enum import Enum
 from io import BytesIO
@@ -19,9 +19,8 @@ import pandas as pd
 import pandera.pandas as pa
 from pandera.typing import DataFrame
 
-from _fb_types import UpdateResult, WikipediaFetchResult
-from _schemas import QuestionFrame
-from helpers import constants, dates
+from core import constants
+from core.types import QuestionFrame, UpdateResult, WikipediaFetchResult
 
 from ._dataset import DatasetSource
 
@@ -31,8 +30,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class QuestionType(Enum):
-    """Comparison types for Wikipedia questions."""
+class QuestionTemplate(Enum):
+    """The comparison each Wikipedia question template makes."""
 
     SAME = 0
     SAME_OR_MORE = 1
@@ -93,7 +92,7 @@ _PAGES = [
                 "table_index": [1, 3],
             },
         ],
-        "question_type": QuestionType.ONE_PERCENT_MORE,
+        "question_template": QuestionTemplate.ONE_PERCENT_MORE,
         "key": {
             "id",
         },
@@ -125,7 +124,7 @@ _PAGES = [
                 "table_index": [1, 3],
             },
         ],
-        "question_type": QuestionType.SAME_OR_LESS,
+        "question_template": QuestionTemplate.SAME_OR_LESS,
         "key": {
             "id",
         },
@@ -161,7 +160,7 @@ _PAGES = [
                 "table_index": [0, 1],
             },
         ],
-        "question_type": QuestionType.SAME,
+        "question_template": QuestionTemplate.SAME,
         "key": {
             "id",
             "value",
@@ -210,7 +209,7 @@ _PAGES = [
                 "table_index": 0,
             },
         ],
-        "question_type": QuestionType.MORE,
+        "question_template": QuestionTemplate.MORE,
         "key": {
             "id",
         },
@@ -356,12 +355,9 @@ class WikipediaSource(DatasetSource):
     def _make_session() -> requests.Session:
         """Create an HTTP session with retry logic."""
         # NB: requests/bs4 are imported lazily here (and in _get_edit_history) rather than at module
-        # top level so that importing `sources.wikipedia` stays light. `helpers.wikipedia` (imported
-        # by the `base_eval` naive forecaster) and `sources.registry` (imported by resolve) both
-        # import this module, and neither job scrapes Wikipedia. A top-level import would force
-        # beautifulsoup4/lxml into their images.
-        # TODO: revisit once base_eval and resolve are refactored — if they stop importing this
-        # module at load time, these can move back to module-level imports.
+        # top level: the Wikipedia update job imports this module and does not scrape, and its
+        # image has neither library.
+        # TODO: move them back to module-level imports once the source jobs run from the one image.
         import requests
         from requests.adapters import HTTPAdapter
         from urllib3.util.retry import Retry
@@ -586,7 +582,7 @@ class WikipediaSource(DatasetSource):
             )
             all_dates = all_dates[(all_dates <= max_cutoff) & (all_dates >= df["date"].min())]
             drop_out_dates = []
-            for drop_out_date in [date for date in all_dates if date not in df["date"].unique()]:
+            for drop_out_date in [d for d in all_dates if d not in df["date"].unique()]:
                 drop_out_dates.append(
                     {
                         "id": wid,
@@ -795,13 +791,15 @@ class WikipediaSource(DatasetSource):
     # Resolve
     # ------------------------------------------------------------------
 
-    def _resolve(self, df: pd.DataFrame, dfq: pd.DataFrame, dfr: pd.DataFrame) -> pd.DataFrame:
+    def _resolve(
+        self, df: pd.DataFrame, dfq: pd.DataFrame, dfr: pd.DataFrame, *, night: date
+    ) -> pd.DataFrame:
         """Resolve Wikipedia questions row by row."""
         logger.info("Resolving Wikipedia questions.")
 
-        dfr = self._ffill_dfr(dfr)
+        dfr = self._ffill_dfr(dfr, night)
 
-        yesterday = pd.Timestamp(dates.get_date_yesterday())
+        yesterday = pd.Timestamp(night - timedelta(days=1))
         mask = df["resolution_date"] <= yesterday
         for index, row in df[mask].iterrows():
             forecast_due_date = row["forecast_due_date"].date()
@@ -859,8 +857,8 @@ class WikipediaSource(DatasetSource):
             )
             return np.nan
 
-        question_type = [q["question_type"] for q in _PAGES if q["id_root"] == d["id_root"]]
-        if len(question_type) != 1:
+        question_template = [q["question_template"] for q in _PAGES if q["id_root"] == d["id_root"]]
+        if len(question_template) != 1:
             logger.error(
                 f"Nullifying Wikipedia market {mid}. Couldn't find comparison type "
                 "(should not arrive here)."
@@ -868,34 +866,33 @@ class WikipediaSource(DatasetSource):
             return np.nan
 
         return self._compare_values(
-            question_type=question_type[0],
+            question_template=question_template[0],
             resolution_date_value=resolution_date_value,
             forecast_due_date_value=forecast_due_date_value,
         )
 
     @staticmethod
-    def _compare_values(question_type, resolution_date_value, forecast_due_date_value):
-        """Compare resolution-date and due-date values according to the question type."""
-        if question_type == QuestionType.SAME:
+    def _compare_values(question_template, resolution_date_value, forecast_due_date_value):
+        """Compare resolution-date and due-date values according to the question template."""
+        if question_template == QuestionTemplate.SAME:
             return resolution_date_value == forecast_due_date_value
-        elif question_type == QuestionType.SAME_OR_MORE:
+        elif question_template == QuestionTemplate.SAME_OR_MORE:
             return resolution_date_value >= forecast_due_date_value
-        elif question_type == QuestionType.SAME_OR_LESS:
+        elif question_template == QuestionTemplate.SAME_OR_LESS:
             return resolution_date_value <= forecast_due_date_value
-        elif question_type == QuestionType.MORE:
+        elif question_template == QuestionTemplate.MORE:
             return resolution_date_value > forecast_due_date_value
-        elif question_type == QuestionType.ONE_PERCENT_MORE:
+        elif question_template == QuestionTemplate.ONE_PERCENT_MORE:
             return resolution_date_value >= forecast_due_date_value * 1.01
         else:
-            raise ValueError("Invalid QuestionType")
+            raise ValueError("Invalid QuestionTemplate")
 
     @staticmethod
-    def _ffill_dfr(dfr):
-        """Forward-fill resolution values to yesterday for all IDs."""
+    def _ffill_dfr(dfr, night):
+        """Forward-fill resolution values to the day before the night for all IDs."""
         dfr = dfr.sort_values(by=["id", "date"])
         dfr = dfr.drop_duplicates(subset=["id", "date"])
-        yesterday = dates.get_date_yesterday()
-        yesterday = pd.Timestamp(yesterday)
+        yesterday = pd.Timestamp(night - timedelta(days=1))
         chunks = []
         for unique_id in dfr["id"].unique():
             temp_df = (

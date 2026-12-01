@@ -57,10 +57,6 @@ after_footer_scripts:
             <label for="bench_imputed">Imputed Forecaster</label>
           </div>
           <div class="tag-option">
-            <input type="checkbox" id="bench_naive" value="naive">
-            <label for="bench_naive">Naive Forecaster</label>
-          </div>
-          <div class="tag-option">
             <input type="checkbox" id="bench_always_0" value="always_0">
             <label for="bench_always_0">Always 0</label>
           </div>
@@ -88,7 +84,7 @@ after_footer_scripts:
         </div>
       </div>
     </div>
-    <div id="chart"></div>
+    <div id="chart" data-document="{{ '/assets/data/leaderboard_tournament.json' | relative_url }}?v={{ site.time | date: '%s' }}"></div>
     <div class="instruction">Hold Shift and drag to zoom into a region. Press Escape to reset zoom.</div>
     <p class="explore-caveat">
       <strong>Note.</strong> Human comparison groups shown as benchmark reference lines were

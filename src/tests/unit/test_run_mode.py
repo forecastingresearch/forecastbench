@@ -1,6 +1,6 @@
 import pytest
 
-from helpers.run_mode import RunMode
+from core.run_mode import RunMode
 
 
 def test_run_mode_constructs_case_insensitively():
@@ -27,6 +27,4 @@ def test_run_mode_constructor_raises_for_invalid_value():
 
 def test_run_mode_predicates():
     assert RunMode.TEST.is_test is True
-    assert RunMode.TEST.is_prod is False
     assert RunMode.PROD.is_test is False
-    assert RunMode.PROD.is_prod is True

@@ -45,9 +45,9 @@ def freeze_today():
         target_datetime = datetime(
             target_date.year, target_date.month, target_date.day, tzinfo=timezone.utc
         )
-        p1 = patch("helpers.dates.get_date_today", return_value=target_date)
-        p2 = patch("helpers.dates.get_date_yesterday", return_value=target_date - timedelta(days=1))
-        p3 = patch("helpers.dates.get_datetime_today", return_value=target_datetime)
+        p1 = patch("core.dates.get_date_today", return_value=target_date)
+        p2 = patch("core.dates.get_date_yesterday", return_value=target_date - timedelta(days=1))
+        p3 = patch("core.dates.get_datetime_today", return_value=target_datetime)
         patches.extend([p1, p2, p3])
         for p in [p1, p2, p3]:
             p.start()
@@ -225,7 +225,8 @@ def _fake_secrets(request):
         yield
         return
 
-    from helpers import keys, metadata_llm
+    from adapters import keys
+    from helpers import metadata_llm
 
     keys._cache.clear()
     metadata_llm._get_metadata_model_run.cache_clear()
@@ -237,6 +238,15 @@ def _fake_secrets(request):
         yield
     keys._cache.clear()
     metadata_llm._get_metadata_model_run.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _pushes_to_the_datasets_repository(monkeypatch):
+    """Unset ``SKIP_DATASETS_PUSH``, so every test pushes as a deployment that does not set it.
+
+    A test of the switch sets it itself.
+    """
+    monkeypatch.delenv("SKIP_DATASETS_PUSH", raising=False)
 
 
 @pytest.fixture()
@@ -291,7 +301,7 @@ def empty_question_bank():
     """Return an empty question bank with the canonical QuestionFrame columns (prod read shape)."""
     import pandas as pd
 
-    from helpers import constants
+    from core import constants
 
     return pd.DataFrame(columns=constants.QUESTION_FILE_COLUMNS)
 
@@ -303,9 +313,9 @@ def fresh_source():
     Sources carry mutable state (``api_key``, ``ticker_renames``); registry singletons must not
     be mutated across tests.
     """
-    from sources import registry
+    from main.registries import SOURCES
 
-    classes = {s.name: type(s) for s in registry.SOURCES.values()}
+    classes = {name: type(source) for name, source in SOURCES.items()}
 
     def _make(name):
         src = classes[name]()
@@ -345,7 +355,7 @@ def offline_update_case(fresh_source):
         )
 
     def _dbnomics(src, stack):
-        from helpers import dates
+        from core import dates
         from sources import dbnomics
 
         question = dbnomics.DBNOMICS_QUESTIONS[0]
@@ -368,7 +378,7 @@ def offline_update_case(fresh_source):
         # Update-only: no fetch frame, so update() works off the question bank.
         _stub_resolution_df(src, stack)
         _stub_market(src, stack, f.make_manifold_api_market(id="mkt1"))
-        from helpers import constants
+        from core import constants
 
         bank = f.make_question_df([{"id": "mkt1", "resolved": False}])
         return bank[constants.QUESTION_FILE_COLUMNS], None
@@ -392,7 +402,7 @@ def offline_update_case(fresh_source):
     def _serpapi(src, stack):
         # A snapshot (price) series measured today: the question is current and its resolution
         # file carries the canonical columns (flight series add ``fetch_datetime``).
-        from helpers import dates
+        from core import dates
         from sources import serpapi
         from sources.serpapi_helpers import TODAY_ONLY_ENGINES
 
@@ -412,7 +422,7 @@ def offline_update_case(fresh_source):
     def _wikipedia(src, stack):
         # The bank is seeded as the driver reads it (canonical column order): on an empty bank
         # update() returns the new row's own column order.
-        from helpers import constants
+        from core import constants
 
         dff = f.make_wikipedia_fetch_result(
             FIDE_rankings_elo_rating=pd.DataFrame(

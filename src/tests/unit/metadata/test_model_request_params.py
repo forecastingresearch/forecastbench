@@ -20,7 +20,7 @@ def import_metadata_llm_without_secret_fetch(monkeypatch):
 
 
 def test_project_openai_safety_identifier_comes_from_secret_manager(monkeypatch):
-    from helpers import openai_safety
+    from adapters import openai_safety
 
     calls = []
 

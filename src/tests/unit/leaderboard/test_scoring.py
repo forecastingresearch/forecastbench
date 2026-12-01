@@ -1,19 +1,18 @@
 """Unit tests for ``score_models`` aggregation and row-order invariance.
 
-Uses the non-regression scorers (``peer_score``, ``brier_skill_score``); the 2FE scorer is
-degenerate on tiny input and is tested in ``test_two_way_fixed_effects.py``.
+Uses the non-regression scorer ``peer_score``; the 2FE scorer is degenerate on tiny input and is
+tested in ``test_two_way_fixed_effects.py``.
 """
 
 from datetime import date
 
 import pandas as pd
 
-from leaderboard.main import (
-    BASELINE_ORG_NAIVE_MODEL,
-    brier_skill_score,
+from pipeline._leaderboard import (
     peer_score,
     score_models,
 )
+from tests.factories import leaderboard_scoring
 
 # dataset (fred) + market (metaculus) questions, all resolved; matches get_df_info's question_pk.
 _QUESTIONS = [
@@ -22,21 +21,18 @@ _QUESTIONS = [
     ("metaculus", "m1", "2025-01-01_metaculus_m1", 1.0),
     ("metaculus", "m2", "2025-01-01_metaculus_m2", 0.0),
 ]
-_SCORERS = [peer_score, brier_skill_score]
+_SCORERS = [peer_score]
 
 
-def make_scored_frame(extra_models):
-    """Build a combined (post-`get_df_info`) frame: Naive Forecaster baseline + extra models.
+def make_scored_frame(models):
+    """Build a combined (post-`get_df_info`) frame of the models given.
 
-    ``extra_models`` is a list of ``(organization, model)`` pairs (model_organization == org).
-    Every model forecasts every question; the Naive Forecaster is required by brier_skill_score.
+    ``models`` is a list of ``(organization, model)`` pairs (model_organization == org). Every
+    model forecasts every question, each a little further from the first model than the one before.
     """
-    models = [(BASELINE_ORG_NAIVE_MODEL["organization"], BASELINE_ORG_NAIVE_MODEL["model"])]
-    models += list(extra_models)
-
     rows = []
-    for org, model in models:
-        offset = 0.0 if model == BASELINE_ORG_NAIVE_MODEL["model"] else 0.05
+    for k, (org, model) in enumerate(models):
+        offset = 0.05 * k
         for i, (source, qid, qpk, resolved_to) in enumerate(_QUESTIONS):
             rows.append(
                 {
@@ -60,19 +56,15 @@ class TestScoreModels:
     """Aggregation shape and order-invariance of `score_models`."""
 
     def test_one_row_per_model_with_expected_columns(self):
-        df = make_scored_frame([("OrgA", "ModelA")])
-        lb, qfe = score_models(df, _SCORERS)
+        df = make_scored_frame([("OrgA", "ModelA"), ("OrgB", "ModelB")])
+        lb, qfe = score_models(df, _SCORERS, **leaderboard_scoring())
 
-        assert set(lb["model_pk"]) == {
-            "ForecastBench_ForecastBench_Naive Forecaster",
-            "OrgA_OrgA_ModelA",
-        }
+        assert set(lb["model_pk"]) == {"OrgA_OrgA_ModelA", "OrgB_OrgB_ModelB"}
         for col in [
             "n_dataset",
             "n_market",
             "n_overall",
             "peer_score_overall",
-            "brier_skill_score_overall",
         ]:
             assert col in lb.columns
         row = lb[lb["model_pk"] == "OrgA_OrgA_ModelA"].iloc[0]
@@ -81,9 +73,9 @@ class TestScoreModels:
 
     def test_row_order_invariance(self):
         df = make_scored_frame([("OrgA", "ModelA"), ("OrgB", "ModelB")])
-        lb1, _ = score_models(df, _SCORERS)
+        lb1, _ = score_models(df, _SCORERS, **leaderboard_scoring())
         shuffled = df.sample(frac=1, random_state=0).reset_index(drop=True)
-        lb2, _ = score_models(shuffled, _SCORERS)
+        lb2, _ = score_models(shuffled, _SCORERS, **leaderboard_scoring())
 
         a = lb1.set_index("model_pk").sort_index()
         b = lb2.set_index("model_pk").sort_index()
@@ -92,8 +84,8 @@ class TestScoreModels:
         )
 
     def test_overall_is_mean_of_dataset_and_market(self):
-        df = make_scored_frame([("OrgA", "ModelA")])
-        lb, _ = score_models(df, _SCORERS)
+        df = make_scored_frame([("OrgA", "ModelA"), ("OrgB", "ModelB")])
+        lb, _ = score_models(df, _SCORERS, **leaderboard_scoring())
         row = lb[lb["model_pk"] == "OrgA_OrgA_ModelA"].iloc[0]
         expected = (row["peer_score_dataset"] + row["peer_score_market"]) / 2
         assert row["peer_score_overall"] == expected

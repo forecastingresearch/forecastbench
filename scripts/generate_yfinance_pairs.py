@@ -30,7 +30,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from helpers.yfinance import is_pair_id  # noqa: E402
 from sources import yfinance_questions  # noqa: E402
 from sources._metadata import SOURCE_METADATA  # noqa: E402
 
@@ -45,6 +44,9 @@ def read_pool(question_file: Path) -> set[str]:
     A ticker whose background is "N/A" has no business summary on Yahoo, so a pair naming it
     would have none either; it is left out.
     """
+    # Imported here so that `--help` and the argument checks do not load `sources.yfinance`.
+    from sources.yfinance import is_pair_id
+
     pool = set()
     with open(question_file, encoding="utf-8") as f:
         for line in f:

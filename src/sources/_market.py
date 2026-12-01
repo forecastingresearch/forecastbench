@@ -9,15 +9,15 @@ from typing import TYPE_CHECKING, ClassVar
 import numpy as np
 import pandas as pd
 
-from _fb_types import SourceType
-from helpers import dates
+from core import dates
+from core.types import SourceType
 
 from ._base import BaseSource
 
 if TYPE_CHECKING:
     from pandera.typing import DataFrame
 
-    from _schemas import QuestionFrame, ResolutionFrame, ResolveReadyFrame
+    from core.types import QuestionFrame, ResolutionFrame, ResolveReadyFrame
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +32,8 @@ class MarketSource(BaseSource):
         df: DataFrame[ResolveReadyFrame],
         dfq: DataFrame[QuestionFrame],
         dfr: DataFrame[ResolutionFrame],
+        *,
+        night: date,
     ) -> tuple[DataFrame[ResolveReadyFrame], list[str]]:
         """Resolve market-based questions using market prices and resolution status."""
         logger.info(f"Resolving Market `{self.name}`.")
@@ -47,8 +49,8 @@ class MarketSource(BaseSource):
         df_standard = df[~combo_mask].copy()
         df_combo = df[combo_mask].copy()
 
-        # Resolve to yesterday's market value
-        yesterday = dates.get_date_today() - timedelta(days=1)
+        # An open market resolves to its value on the day before the night
+        yesterday = night - timedelta(days=1)
         df_standard["yesterday"] = pd.to_datetime(yesterday)
         df_standard = pd.merge(
             df_standard,
@@ -75,7 +77,7 @@ class MarketSource(BaseSource):
         df_standard["market_value_on_due_date"] = df_standard["value"]
         df_standard = df_standard.drop(columns=["date", "value"])
 
-        # Get market values at forecast_due_date - 1 (for naive forecaster)
+        # Get market values at forecast_due_date - 1 (a column of every processed forecast file)
         df_standard["forecast_due_date_minus_one"] = pd.to_datetime(
             df_standard["forecast_due_date"]
         ) - pd.Timedelta(days=1)
