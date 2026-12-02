@@ -794,6 +794,7 @@ def test_set_model_pk_errors_when_forecastbench_llm_identity_columns_are_missing
         [
             {
                 "organization": "ForecastBench",
+                "public_team_hash": None,
                 "model": "claude-opus-4-7-1024",
                 "model_organization": "Anthropic",
                 "forecastbench_llm": True,
@@ -811,6 +812,7 @@ def test_set_model_pk_uses_forecastbench_llm_flag():
         [
             {
                 "organization": "ForecastBench",
+                "public_team_hash": None,
                 "model": "reference-model",
                 "model_organization": "Anthropic",
                 "forecastbench_llm": False,

@@ -10,8 +10,15 @@ from datetime import date
 from unittest.mock import patch
 
 from _fb_types import SourceQuestionBank
+from helpers import data_utils, env
+from leaderboard import main as leaderboard
 from orchestration.func_resolve import main as func_resolve
-from tests.factories import make_question_df, make_raw_forecast_set, make_resolution_df
+from tests.factories import (
+    make_processed_forecast_set,
+    make_question_df,
+    make_raw_forecast_set,
+    make_resolution_df,
+)
 
 _DUE = "2025-01-01"
 _FILENAME = f"{_DUE}.OrgA.modela.json"
@@ -75,6 +82,7 @@ def _run_driver(
     organization: str = "OrgA",
     model: str = "ModelA",
     model_organization: str = "OrgA",
+    **raw_fields: object,
 ) -> dict:
     """Seed inputs, patch the GCP/git seams, run the real driver, return the processed file."""
     raw = make_raw_forecast_set(
@@ -84,6 +92,7 @@ def _run_driver(
         model_organization=model_organization,
         question_set=f"{_DUE}-llm.json",
         leaderboard_eligible=eligible,
+        **raw_fields,
     )
     local_bucket.seed_forecast_set(_DUE, _FILENAME, raw)
 
@@ -195,6 +204,14 @@ def test_imputed_forecaster_fills_market_value_not_default(local_bucket, monkeyp
     assert fred["2025-01-31"]["imputed"] is True and fred["2025-01-31"]["forecast"] == 0.5
 
 
+def test_forecast_file_metadata_fields_are_preserved(local_bucket, monkeypatch, freeze_today):
+    metadata = {field: f"{field} value" for field in func_resolve.FORECAST_FILE_METADATA_FIELDS}
+
+    processed = _run_driver(local_bucket, monkeypatch, freeze_today, _full_forecasts(), **metadata)
+
+    assert {field: processed.get(field) for field in metadata} == metadata
+
+
 def test_leaderboard_eligible_false_is_preserved(local_bucket, monkeypatch, freeze_today):
     # Eligibility is consumed downstream (by the leaderboard), not here: the file still resolves.
     processed = _run_driver(
@@ -202,3 +219,37 @@ def test_leaderboard_eligible_false_is_preserved(local_bucket, monkeypatch, free
     )
     assert processed["leaderboard_eligible"] is False
     assert {r["id"] for r in processed["forecasts"]} == {"metaculus1", "fred1"}
+
+
+def test_leaderboard_identifies_the_team_of_a_resolved_public_forecast_set(
+    local_bucket, monkeypatch, freeze_today
+):
+    _run_driver(
+        local_bucket, monkeypatch, freeze_today, _full_forecasts(), public_team_hash="aaaa1111"
+    )
+    naive = leaderboard.BASELINE_ORG_NAIVE_MODEL
+    local_bucket.seed_processed_forecast_set(
+        _DUE,
+        data_utils.get_forecast_filename(_DUE, naive["model"]),
+        make_processed_forecast_set(
+            [
+                {"id": "metaculus1", "source": "metaculus", "resolution_date": "2025-01-31"},
+                {"id": "fred1", "source": "fred", "resolution_date": "2025-01-08"},
+                {"id": "fred1", "source": "fred", "resolution_date": "2025-01-31"},
+            ],
+            organization=naive["organization"],
+            model=naive["model"],
+            model_organization=naive["model_organization"],
+            forecast_due_date=_DUE,
+        ),
+    )
+
+    with patch.object(leaderboard, "MIN_NUM_DATASET_QUESTIONS", 2):
+        entries, _ = leaderboard.download_and_compile_processed_forecast_files(
+            bucket=env.PROCESSED_FORECAST_SETS_BUCKET,
+            min_days=0,
+            min_num_market_questions=0,
+        )
+
+    team_ids = {e["model"].iloc[0]: set(e["team_id"]) for e in entries}
+    assert team_ids == {naive["model"]: {naive["organization"]}, "ModelA": {"aaaa1111"}}

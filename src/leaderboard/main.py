@@ -435,6 +435,8 @@ def set_model_pk(df: pd.DataFrame) -> pd.DataFrame:
         df (pd.DataFrame): Forecast set with `model_pk` field.
     """
     df["model_pk"] = df["organization"] + "_" + df["model_organization"] + "_" + df["model"]
+    has_team_hash = df["public_team_hash"].notna()
+    df.loc[has_team_hash, "model_pk"] = df["public_team_hash"] + "_" + df["model_pk"]
     if not df["forecastbench_llm"].any():
         return df
 
@@ -640,6 +642,8 @@ def get_df_info(
     # `llm_identities.normalize_llm_identity`
     for col, value in org_and_model.items():
         df[col] = value
+    df["public_team_hash"] = org_and_model.get("public_team_hash")
+    df["team_id"] = df["public_team_hash"].fillna(df["organization"])
 
     # Set info about the model
     df["external_submission"] = df["organization"] != constants.BENCHMARK_NAME
@@ -3514,6 +3518,7 @@ def download_and_compile_processed_forecast_files(
         if llm_identities.is_forecastbench_llm_without_prompt_context(identity):
             continue
         org_and_model = llm_identities.normalize_llm_identity(identity)
+        org_and_model["public_team_hash"] = data.get("public_team_hash")
         leaderboard_eligible = data.get("leaderboard_eligible")
         forecast_due_date = data.get("forecast_due_date")
         df = data.get("df")

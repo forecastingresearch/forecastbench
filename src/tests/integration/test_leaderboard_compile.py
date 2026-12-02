@@ -39,7 +39,14 @@ def _unresolved_mix() -> list[dict]:
 
 
 def _seed_model(
-    local_bucket, due: str, org: str, model: str, forecasts: list[dict], *, eligible: bool = True
+    local_bucket,
+    due: str,
+    org: str,
+    model: str,
+    forecasts: list[dict],
+    *,
+    eligible: bool = True,
+    **fields: object,
 ) -> None:
     payload = make_processed_forecast_set(
         forecasts,
@@ -48,6 +55,7 @@ def _seed_model(
         model_organization=org,
         forecast_due_date=due,
         leaderboard_eligible=eligible,
+        **fields,
     )
     fname = f"{due}.{org}.{model.lower().replace(' ', '-')}.json"
     local_bucket.seed_processed_forecast_set(due, fname, payload)
@@ -100,6 +108,62 @@ def test_compile_filters_dates_eligibility_and_min_resolved(local_bucket, freeze
         all_pks |= set(e["question_pk"].astype(str))
     assert f"{_KEEP}_fred_fred1_7" in all_pks  # dataset: resolution_date − due (2025-01-08) = 7d
     assert f"{_KEEP}_metaculus_metaculus1" in all_pks  # market: no horizon component
+
+
+def test_external_teams_are_identified_by_public_team_hash(local_bucket, freeze_today):
+    """One hash is one team under any team name; a file with no hash is a team by its name."""
+    freeze_today(date(2025, 6, 1))
+
+    _seed_naive(local_bucket, _KEEP, _resolved_mix())
+    _seed_model(local_bucket, _KEEP, "OrgA", "ModelA", _resolved_mix(), public_team_hash="aaaa1111")
+    _seed_model(
+        local_bucket, _KEEP, "Org A", "ModelB", _resolved_mix(), public_team_hash="aaaa1111"
+    )
+    _seed_model(local_bucket, _KEEP, "Anonymous 900003", "ModelC", _resolved_mix())
+
+    with patch.object(lb, "MIN_NUM_DATASET_QUESTIONS", 2):
+        entries, _ = lb.download_and_compile_processed_forecast_files(
+            bucket=env.PROCESSED_FORECAST_SETS_BUCKET,
+            min_days=50,
+            min_num_market_questions=1,
+        )
+
+    team_ids = {e["model"].iloc[0]: set(e["team_id"]) for e in entries}
+    assert team_ids == {
+        _NAIVE["model"]: {_NAIVE["organization"]},
+        "ModelA": {"aaaa1111"},
+        "ModelB": {"aaaa1111"},
+        "ModelC": {"Anonymous 900003"},
+    }
+
+
+def test_teams_with_the_same_team_and_model_names_have_different_models(local_bucket, freeze_today):
+    """Two registrations can use the same names; the leaderboard must not score them as one."""
+    freeze_today(date(2025, 6, 1))
+    _seed_naive(local_bucket, _KEEP, _resolved_mix())
+    for team_hash in ["aaaa1111", "bbbb2222"]:
+        payload = make_processed_forecast_set(
+            _resolved_mix(),
+            organization="Shared Name",
+            model="ModelA",
+            model_organization="Shared Name",
+            forecast_due_date=_KEEP,
+            public_team_hash=team_hash,
+        )
+        local_bucket.seed_processed_forecast_set(
+            _KEEP, f"{_KEEP}.external.{team_hash}.json", payload
+        )
+
+    with patch.object(lb, "MIN_NUM_DATASET_QUESTIONS", 2):
+        entries, _ = lb.download_and_compile_processed_forecast_files(
+            bucket=env.PROCESSED_FORECAST_SETS_BUCKET,
+            min_days=50,
+            min_num_market_questions=1,
+        )
+
+    model_pks = [e["model_pk"].iloc[0] for e in entries if e["model"].iloc[0] == "ModelA"]
+    assert len(model_pks) == 2
+    assert len(set(model_pks)) == 2
 
 
 def test_dataset_threshold_is_enforced_independently_of_the_market_threshold(
