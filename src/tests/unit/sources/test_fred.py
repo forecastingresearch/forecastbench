@@ -296,8 +296,12 @@ class TestTransformSeries:
 
     def test_freeze_value_explanation(self):
         row = FredSource._transform_series("DGS10", self._combined_question(), self.CURRENT_TIME)
-        assert "Market Yield" in row["freeze_datetime_value_explanation"]
-        assert "H.15" in row["freeze_datetime_value_explanation"]
+        explanation = row["freeze_datetime_value_explanation"]
+        assert "Market Yield" in explanation
+        assert "H.15" in explanation
+        assert "when the question was frozen" in explanation
+        assert "forecast due date and the resolution date" in explanation
+        assert "may include revisions to either value" in explanation
 
 
 # ---------------------------------------------------------------------------

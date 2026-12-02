@@ -405,9 +405,11 @@ class FredSource(DatasetSource):
             ),
             "freeze_datetime_value": current_value,
             "freeze_datetime_value_explanation": (
-                f"The latest value released in "
-                f"{series['title']} from the "
-                f"release {release['name']}."
+                f"The latest value for {series['title']} from the release "
+                f"{release['name']} when the question was frozen. This snapshot is "
+                "shown for context. Scoring compares the values for the forecast due date "
+                "and the resolution date using the FRED data fetched for resolution, "
+                "which may include revisions to either value."
             ),
             "resolutions": observations,
         }
