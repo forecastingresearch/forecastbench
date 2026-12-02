@@ -118,6 +118,9 @@ NB: `variables.mk` contains both runtime environment variables and variables tha
   to state the broken requirement it would catch without naming private implementation choices. If
   an equivalent implementation should still satisfy the same requirement, the test should keep
   passing; otherwise test a higher-level contract or do not add the test.
+* Never use the name of a real team, the name of a real anonymous team (`Anonymous N`), a real model
+  name of a team, or a real `public_team_hash` in a test. Instead, fabricate or that teams are unlikely
+  to have, e.g., `Fabricated Team A`, `Anonymous 9b1`, `fabricated-model-a`, and `zzzzyyyy`.
 * Docstring format:
 
   ```python
