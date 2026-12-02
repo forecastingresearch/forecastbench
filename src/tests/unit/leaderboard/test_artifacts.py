@@ -36,16 +36,13 @@ def _display_df():
         "Forecaster > Public?": "",
         "p-val Forecaster > Public?": "",
     }
-    anon = {**base, "Rank": 2, "Team Name": "Anonymous 7", "Model": "HiddenModel", "Overall": 0.1}
-    return pd.DataFrame([base, anon])
+    return pd.DataFrame([base])
 
 
 def test_full_js_filename_and_embeds_rows():
     out = write_leaderboard_js_file_full(_display_df(), LeaderboardType.TOURNAMENT)
     assert out["filename"] == "leaderboard_tournament_full.js"
     assert "GoodModel" in out["js"]
-    # The full page keeps anonymous submissions (behind its toggle); only the compact view drops them.
-    assert "HiddenModel" in out["js"]
 
 
 def test_full_js_filename_is_per_leaderboard_type():
@@ -53,8 +50,7 @@ def test_full_js_filename_is_per_leaderboard_type():
     assert out["filename"] == "leaderboard_preliminary_full.js"
 
 
-def test_compact_js_drops_anonymous_submissions():
+def test_compact_js_filename_and_embeds_rows():
     out = write_leaderboard_js_file_compact(_display_df(), LeaderboardType.TOURNAMENT)
     assert out["filename"] == "leaderboard_tournament_compact.js"
     assert "GoodModel" in out["js"]
-    assert "HiddenModel" not in out["js"]

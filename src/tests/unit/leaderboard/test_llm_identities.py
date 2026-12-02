@@ -474,6 +474,7 @@ def test_preliminary_leaderboard_filters_to_tournament_models_before_scoring(mon
                 "model": "without-context-llm",
                 "model_pk": "without-context-llm",
                 "tournament_model": False,
+                "public_team_hash": None,
             },
             {
                 "organization": "ForecastBench",
@@ -481,6 +482,7 @@ def test_preliminary_leaderboard_filters_to_tournament_models_before_scoring(mon
                 "model": "tournament-llm",
                 "model_pk": "tournament-llm",
                 "tournament_model": True,
+                "public_team_hash": None,
             },
         ]
     )

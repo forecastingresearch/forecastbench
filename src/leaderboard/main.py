@@ -297,6 +297,39 @@ TOOLTIP_COLUMN_DESCRIPTIONS = {
 }
 
 
+def is_anonymous_team(team: pd.Series, public_team_hash: pd.Series) -> pd.Series:
+    """Return True for each team that is anonymous.
+
+    An anonymous team has no team hash and a name such as "Anonymous 7". A team with a team hash is
+    public, whatever its name is.
+
+    Args:
+        team (pd.Series): Team names.
+        public_team_hash (pd.Series): The team hash of each team, missing for a team with no hash.
+
+    Returns:
+        pd.Series: True where the team is anonymous.
+    """
+    has_team_hash = public_team_hash.notna()
+    return ~has_team_hash & team.fillna("").str.lower().str.strip().str.startswith("anonymous")
+
+
+def rank_visible_models(df: pd.DataFrame, score_col: str) -> pd.Series:
+    """Rank the models that are not hidden by score. Hidden models get an empty rank.
+
+    Only the models the website shows count for the rank. Tied models share the lowest rank number.
+
+    Args:
+        df (pd.DataFrame): One row per model, with `score_col` and a boolean `hidden` column.
+        score_col (str): Score column to rank by, higher is better.
+
+    Returns:
+        pd.Series: For each row of `df`, the rank as an int, or "" when the model is hidden.
+    """
+    ranks = df.loc[~df["hidden"], score_col].rank(ascending=False, method="min")
+    return ranks.astype(int).astype(object).reindex(df.index, fill_value="")
+
+
 def collect_anonymous_numbers(
     team_names: List[str],
 ) -> List[int]:
@@ -558,6 +591,28 @@ def filter_forecast_files_by_min_resolved_questions(
 
     forecast_files = [f for f in forecast_files if f.split("/")[0] in dates_to_keep]
     return forecast_files, dates_to_keep
+
+
+def mark_hidden_models(df_leaderboard: pd.DataFrame, df_forecasts: pd.DataFrame) -> pd.DataFrame:
+    """Add a `hidden` column that marks the external models the website does not show.
+
+    An external model is hidden when its team is anonymous. ForecastBench models are never hidden.
+
+    Args:
+        df_leaderboard (pd.DataFrame): One row per model, with `organization` and `model_pk`.
+        df_forecasts (pd.DataFrame): The forecasts the leaderboard scored, with `model_pk` and
+            `public_team_hash`.
+
+    Returns:
+        pd.DataFrame: A copy of `df_leaderboard` with a boolean `hidden` column.
+    """
+    df = df_leaderboard.copy()
+    public_team_hash = df["model_pk"].map(
+        df_forecasts.groupby("model_pk")["public_team_hash"].first()
+    )
+    external = df["organization"] != constants.BENCHMARK_NAME
+    df["hidden"] = external & is_anonymous_team(df["organization"], public_team_hash)
+    return df
 
 
 def get_df_info(
@@ -887,6 +942,9 @@ def write_leaderboard_html_file(
         const columns = cols.map(name => {
           const col = { data: name, title: name };
           if (['N dataset','N market','N'].includes(name)) col.visible = false;
+          if (name==='Rank') {
+            col.render = function(d,t){ return t==='sort' && d==='' ? Infinity : d; };
+          }
           if (name==='Dataset') {
             col.title = 'Dataset (N) <i class="info circle icon" '
                         + ' data-html="{{ col_desc["Dataset"] }}"></i>';
@@ -1130,6 +1188,9 @@ def write_preliminary_leaderboard_html_file(
         const columns = cols.map(name => {
           const col = { data: name, title: name };
           if (['N dataset'].includes(name)) col.visible = false;
+          if (name==='Rank') {
+            col.render = function(d,t){ return t==='sort' && d==='' ? Infinity : d; };
+          }
           if (name==='Dataset') {
             col.title = 'Dataset (N) <i class="info circle icon" '
                         + ' data-html="{{ col_desc["Dataset"] }}"></i>';
@@ -1265,7 +1326,6 @@ def write_leaderboard_js_file_full(
                           "Overall", "N", "Overall 95% CI",
                           "Supers > Forecaster?", "p-val Supers > Forecaster?",
                           "Forecaster > Public?", "p-val Forecaster > Public?"];
-            const teamColIndex = cols.indexOf("Team");
             const escapeTooltip = (text) =>
               String(text ?? '')
                 .replace(/&/g, '&amp;')
@@ -1393,27 +1453,7 @@ def write_leaderboard_js_file_full(
                 return col;
             });
 
-            // Register anonymous-team filter before DataTable init so it applies on first draw
-            if (teamColIndex >= 0) {
-              $.fn.dataTable.ext.search.push(function(settings, data, dataIndex, rowData) {
-                if (settings.nTable.id !== 'lb') return true;
-                const showAnon = document.getElementById('show-anonymous')?.checked;
-                if (showAnon) return true;
-                const teamName =
-                  (rowData && rowData["Team Name"]) ||
-                  (settings.aoData?.[dataIndex]?._aData?.["Team Name"]) ||
-                  '';
-                return !(typeof teamName === 'string' &&
-                         teamName.toLowerCase().trim().startsWith('anonymous'));
-              });
-            }
-
             $('#leaderboard-table-full').html(`
-               <div id="anon-toggle" style="margin-bottom:8px; display:flex;
-                                      align-items:center; gap:6px;">
-                   <input type="checkbox" id="show-anonymous" aria-label="Show anonymous teams">
-                   <label for="show-anonymous" style="margin:0; cursor:pointer;">Show anonymous teams</label>
-                 </div>
                <table id="lb" class="display compact hover" style="width:100%">
                <thead>
                  <tr>
@@ -1466,11 +1506,6 @@ def write_leaderboard_js_file_full(
                }
            });
 
-           if (teamColIndex >= 0) {
-             $('#show-anonymous').on('change', function() { table.draw(); });
-             // Apply the filter once on load so anonymous rows start hidden
-             table.draw();
-           }
             table.on('draw.dt', function () {
               initializeTooltips();
             });
@@ -1524,7 +1559,6 @@ def write_preliminary_leaderboard_js_file_full(
                           "Dataset", "N dataset", "Dataset 95% CI",
                           "Supers > Forecaster?", "p-val Supers > Forecaster?",
                           "Forecaster > Public?", "p-val Forecaster > Public?"];
-            const teamColIndex = cols.indexOf("Team");
             const escapeTooltip = (text) =>
               String(text ?? '')
                 .replace(/&/g, '&amp;')
@@ -1628,28 +1662,7 @@ def write_preliminary_leaderboard_js_file_full(
                 return col;
             });
 
-            // Register anonymous-team filter before DataTable init so it applies on first draw
-            if (teamColIndex >= 0) {
-              $.fn.dataTable.ext.search.push(function(settings, data, dataIndex, rowData) {
-                if (settings.nTable.id !== 'lb-preliminary') return true;
-                const showAnon = document.getElementById('show-anonymous-preliminary')?.checked;
-                if (showAnon) return true;
-                const teamName =
-                  (rowData && rowData["Team Name"]) ||
-                  (settings.aoData?.[dataIndex]?._aData?.["Team Name"]) ||
-                  '';
-                return !(typeof teamName === 'string' &&
-                         teamName.toLowerCase().trim().startsWith('anonymous'));
-              });
-            }
-
             $('#leaderboard-table-full').html(`
-               <div id="anon-toggle-preliminary" style="margin-bottom:8px; display:flex;
-                                      align-items:center; gap:6px;">
-                   <input type="checkbox" id="show-anonymous-preliminary" aria-label="Show anonymous teams">
-                   <label for="show-anonymous-preliminary"
-                     style="margin:0; cursor:pointer;">Show anonymous teams</label>
-                 </div>
                <table id="lb-preliminary" class="display compact hover" style="width:100%">
                <thead>
                  <tr>
@@ -1694,11 +1707,6 @@ def write_preliminary_leaderboard_js_file_full(
                }
            });
 
-           if (teamColIndex >= 0) {
-             $('#show-anonymous-preliminary').on('change', function() { table.draw(); });
-             // Apply the filter once on load so anonymous rows start hidden
-             table.draw();
-           }
             table.on('draw.dt', function () {
               initializeTooltips();
             });
@@ -1830,10 +1838,6 @@ def write_leaderboard_js_file_compact(
         });
         })();""")
 
-    # Remove anonymous submissions from compact leaderboards
-    df = df.copy()
-    anonymous_mask = df["Team Name"].fillna("").str.lower().str.strip().str.startswith("anonymous")
-    df = df[~anonymous_mask]
     js = template.render(
         data=df[
             [
@@ -1960,16 +1964,12 @@ def write_leaderboard(
     # Rank and order by displayed overall score; break ties by larger sample size.
     brier_index = BRIER_INDEX_COL_PREFIX
     overall_col = f"{brier_index}_overall"
-    df["Rank"] = df[overall_col].rank(
-        ascending=False,
-        method="min",
-    )
+    df["Rank"] = rank_visible_models(df=df, score_col=overall_col)
 
     for col in [
         "n_market",
         "n_dataset",
         "n_overall",
-        "Rank",
     ]:
         df[col] = df[col].astype(int)
 
@@ -2047,6 +2047,7 @@ def write_leaderboard(
             f"{rescaled}_market",
             f"{rescaled}_overall",
             "model_release_date",
+            "hidden",
         ]
     ].rename(
         columns={
@@ -2071,26 +2072,29 @@ def write_leaderboard(
             f"{rescaled}_market": "Brier Market",
             f"{rescaled}_overall": "Brier Overall",
             "model_release_date": "Model release date",
+            "hidden": "Hidden",
         }
     )
+
+    # Write HTML and CSV leaderboard for datasets repo
+    write_leaderboard_html_file(
+        df=df.drop(columns=["Model release date", "Hidden"]),
+        sorting_column_number=9,
+        leaderboard_type=leaderboard_type,
+    )
+
+    df = df[~df["Hidden"]].drop(columns="Hidden")
 
     # Write CSV for SOTA graph for website
     write_sota_graph_csv(
         df=df,
         leaderboard_type=leaderboard_type,
     )
-    df = df.drop(columns="Model release date")
-
-    # Write HTML and CSV leaderboard for datasets repo
-    write_leaderboard_html_file(
-        df=df,
-        sorting_column_number=9,
-        leaderboard_type=leaderboard_type,
-    )
 
     # Write JS leaderboard for website
     df = df.drop(
         columns=[
+            "Model release date",
             "Pct times № 1",
             "Pct times top 5%",
             "Peer",
@@ -2134,16 +2138,8 @@ def write_preliminary_leaderboard(
     # Rank and order by displayed dataset score; break ties by larger sample size.
     brier_index = BRIER_INDEX_COL_PREFIX
     dataset_col = f"{brier_index}_dataset"
-    df["Rank"] = df[dataset_col].rank(
-        ascending=False,
-        method="min",
-    )
-
-    for col in [
-        "n_dataset",
-        "Rank",
-    ]:
-        df[col] = df[col].astype(int)
+    df["Rank"] = rank_visible_models(df=df, score_col=dataset_col)
+    df["n_dataset"] = df["n_dataset"].astype(int)
 
     # Format CI
     def format_ci(df, question_type):
@@ -2208,6 +2204,7 @@ def write_preliminary_leaderboard(
             "peer_score_dataset",
             "brier_skill_score_dataset",
             f"{rescaled}_dataset",
+            "hidden",
         ]
     ].rename(
         columns={
@@ -2223,18 +2220,20 @@ def write_preliminary_leaderboard(
             "peer_score_dataset": "Peer",
             "brier_skill_score_dataset": "BSS",
             f"{rescaled}_dataset": "Brier Dataset",
+            "hidden": "Hidden",
         }
     )
 
     # Write HTML and CSV leaderboard for datasets repo
     write_preliminary_leaderboard_html_file(
-        df=df.drop(columns=["Brier Dataset"]),
+        df=df.drop(columns=["Brier Dataset", "Hidden"]),
         sorting_column_number=5,
     )
 
     # Write JS leaderboard for website
-    df_js = df.drop(
+    df_js = df[~df["Hidden"]].drop(
         columns=[
+            "Hidden",
             "Pct times № 1",
             "Pct times top 5%",
             "Peer",
@@ -3378,6 +3377,7 @@ def make_leaderboard(
     )
 
     # Write leaderboard
+    df_leaderboard = mark_hidden_models(df_leaderboard=df_leaderboard, df_forecasts=df)
     df_leaderboard = get_model_release_date_info(
         df=df_leaderboard,
         add_model_age_at_due_date=False,
@@ -3460,6 +3460,7 @@ def make_preliminary_leaderboard(
     )
 
     # Write preliminary leaderboard
+    df_leaderboard = mark_hidden_models(df_leaderboard=df_leaderboard, df_forecasts=df)
     write_preliminary_leaderboard(
         df=df_leaderboard,
         primary_scoring_func=primary_scoring_func,
