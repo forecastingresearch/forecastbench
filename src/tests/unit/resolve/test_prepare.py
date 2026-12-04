@@ -2,7 +2,6 @@
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from resolve._prepare import (
     check_and_prepare_forecast_file,
@@ -182,19 +181,22 @@ class TestCheckAndPrepareForecastFile:
         assert isinstance(result.iloc[0]["id"], tuple)
         assert isinstance(result.iloc[0]["direction"], tuple)
 
-    def test_rejects_duplicate_dataset_forecasts(self):
-        """Duplicate dataset forecasts raise ValueError."""
+    def test_keeps_first_of_duplicate_forecasts(self):
         df = pd.DataFrame(
             {
-                "id": ["q1", "q1"],
-                "source": ["fred", "fred"],
-                "direction": [(), ()],
-                "forecast": [0.5, 0.6],
-                "resolution_date": ["2025-01-08", "2025-01-08"],
+                "id": ["m1", "m1", "q1", "q1", "q1"],
+                "source": ["metaculus", "metaculus", "fred", "fred", "fred"],
+                "direction": [(), (), (), (), ()],
+                "forecast": [0.9, 0.2, 0.5, 0.6, 0.7],
+                "resolution_date": ["2025-01-08", "N/A", "2025-01-08", "2025-01-08", "2025-01-31"],
             }
         )
-        with pytest.raises(ValueError, match="Duplicate Rows"):
-            check_and_prepare_forecast_file(df, "2025-01-01", "test_org", VALID_DATES)
+        result = check_and_prepare_forecast_file(df, "2025-01-01", "test_org", VALID_DATES)
+        assert sorted(zip(result["id"], result["forecast"])) == [
+            ("m1", 0.9),
+            ("q1", 0.5),
+            ("q1", 0.7),
+        ]
 
     def test_drops_extra_columns(self):
         """Extra columns are dropped."""
