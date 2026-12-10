@@ -759,6 +759,7 @@ SOURCE_METADATA = {
                     "0xa0917fc36c80b2aef40b3be6e7c8f5abb16c512174b75073923cb52b53d7bbe0",
                     "0x2395fcf739d050877cb6fe38878aaac89bc5bf0a13d03e1c358becdbc38a65c3",
                     "0xb58fda1ae8a4ec9dfc6a0dfeef1c60f9a4058a26c47af3335995e47667717c56",
+                    "0xb5d64fc95b4daa39e6d3cd34e554f426f96cca8ef0e33a489ff74e57eb7dde28",
                     # Markets that Polymarket resolved 50/50 because they became unresolvable.
                     # There's no outcome to score, so nullify them from the benchmark start
                     # instead of warning nightly that they resolved to 0.5.
