@@ -147,6 +147,18 @@ EXTERNAL_TOURNAMENT_ORG_TO_LOGO = {
     "Valory": "valory.png",
     "Gougu": "gougu.png",
     "CortexAlpha": "cortexalpha.svg",
+    "Advance Copy": "advance-copy.png",
+    "DIADE": "diade.svg",
+    "Kala": "kala.png",
+    "Metaculus": "metaculus.png",
+    "PolyHelper": "polyhelper.png",
+    "Predictiverse": "predictiverse.png",
+    "WAIKER": "waiker.png",
+    "Zeno Vision": "zeno-vision.png",
+    "mohamedlotfy50": "mohamedlotfy50.png",
+    "Ainvest.com": "ainvest-com.png",
+    "LiveFuture": "livefuture.png",
+    "GoogleResearch": "googleresearch.svg",
 }
 
 ORG_TO_LOGO = {
