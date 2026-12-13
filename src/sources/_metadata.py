@@ -1058,6 +1058,8 @@ SOURCE_METADATA = {
             NullifiedQuestion(id="QRVO", nullification_start_date=date(2026, 10, 3)),
             NullifiedQuestion(id="WBD", nullification_start_date=date(2026, 10, 6)),
             NullifiedQuestion(id="KVUE", nullification_start_date=date(2026, 10, 31)),
+            NullifiedQuestion(id="AES", nullification_start_date=date(2026, 12, 2)),
+            NullifiedQuestion(id="TECH", nullification_start_date=date(2026, 12, 2)),
         ],
         # Tickers that were renamed on yfinance while still in the question pool. yfinance serves
         # all price history under the replacement ticker; the original ticker returns no data. The
