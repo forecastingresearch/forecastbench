@@ -135,6 +135,7 @@ class PolymarketSource(MarketSource):
         all_existing_unresolved_markets: list[dict] = []
         invalid_ids: set[str] = set(self.get_nullified_ids())
         failed_condition_ids: list[str] = []
+        ids_without_price_history: set[str] = set()
         for id_ in unresolved_ids:
             time.sleep(0.05)
             if id_ in invalid_ids:
@@ -158,6 +159,7 @@ class PolymarketSource(MarketSource):
                 # resolve these qusetions later or pull from them for the question set. Use today
                 # because we remove one day from the converted_price_history in the next loop.
                 price_history = [{"p": np.nan, "t": dates.convert_iso_date_to_epoch_time(today)}]
+                ids_without_price_history.add(market["conditionId"])
 
             market["price_history"] = price_history
             all_existing_unresolved_markets.append(market)
@@ -183,8 +185,16 @@ class PolymarketSource(MarketSource):
 
         rows = []
         for market in all_markets:
-            row = self._transform_question(market, fetch_datetime, invalid_ids)
+            row = self._transform_question(
+                market, fetch_datetime, invalid_ids | ids_without_price_history
+            )
             if row is not None:
+                if market["conditionId"] in ids_without_price_history:
+                    # The stored resolution file holds the prices up to the last successful
+                    # fetch. With no prices here, `update()` leaves that file as it is. The
+                    # question stays unresolved, so the next fetch writes its resolution value.
+                    row["historical_prices"] = []
+                    row["resolved"] = False
                 rows.append(row)
 
         logger.info(f"Fetched {len(rows)} questions.")
@@ -213,7 +223,8 @@ class PolymarketSource(MarketSource):
             question_id = str(question["id"])
 
             # Build the resolution file from the embedded historical prices.
-            resolution_files[question_id] = self._build_resolution_df(question)
+            if len(question["historical_prices"]) > 0:
+                resolution_files[question_id] = self._build_resolution_df(question)
 
             # Strip transient fields (not part of QuestionFrame).
             del question["fetch_datetime"]

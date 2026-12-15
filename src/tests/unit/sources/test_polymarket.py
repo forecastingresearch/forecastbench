@@ -1490,3 +1490,58 @@ class TestUpdate:
 
         result = polymarket_source.update(dfq, dff)
         QuestionFrame.validate(result.dfq)
+
+
+# ---------------------------------------------------------------------------
+# fetch + update when the price call fails (mock the API calls only)
+# ---------------------------------------------------------------------------
+
+
+class TestFailedPriceCall:
+    """A failed price call must not change what is stored about the past of a question."""
+
+    def _fetch_then_update(self, polymarket_source, freeze_today, market):
+        """Run `fetch()` and `update()` for one stored question whose price call fails."""
+        freeze_today(date(2026, 1, 15))
+        dfq = make_question_df(
+            [{"id": market["conditionId"], "resolved": False, "freeze_datetime_value": 0.4}]
+        )
+        with (
+            patch("sources.polymarket.time.sleep"),
+            patch.object(PolymarketSource, "_fetch_active_markets_from_api", return_value=[]),
+            patch.object(PolymarketSource, "_get_market", return_value=market),
+            patch.object(PolymarketSource, "_fetch_price_history", return_value=None),
+        ):
+            dff = polymarket_source.fetch(dfq=dfq)
+        return polymarket_source.update(dfq, dff)
+
+    def test_stored_resolution_file_is_not_replaced(self, polymarket_source, freeze_today):
+        """The update job uploads each file it gets back, so the question must have none."""
+        result = self._fetch_then_update(
+            polymarket_source, freeze_today, make_polymarket_api_market()
+        )
+
+        assert result.resolution_files == {}
+
+    def test_question_has_no_freeze_value(self, polymarket_source, freeze_today):
+        """A question with no price of today is not sampled into a question set."""
+        result = self._fetch_then_update(
+            polymarket_source, freeze_today, make_polymarket_api_market()
+        )
+
+        assert result.dfq["freeze_datetime_value"].tolist() == ["N/A"]
+
+    def test_resolved_market_stays_unresolved(self, polymarket_source, freeze_today):
+        """The stored file lacks the resolution value, so the next fetch must resolve it."""
+        result = self._fetch_then_update(
+            polymarket_source,
+            freeze_today,
+            make_polymarket_api_market(
+                closed=True,
+                umaResolutionStatus="resolved",
+                outcomePrices='["1", "0"]',
+            ),
+        )
+
+        assert result.dfq["resolved"].tolist() == [False]
+        assert result.dfq["freeze_datetime_value"].tolist() == ["N/A"]
