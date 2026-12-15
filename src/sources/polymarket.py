@@ -26,7 +26,8 @@ from ._market import MarketSource
 logger = logging.getLogger(__name__)
 
 _GAMMA_API_URL = "https://gamma-api.polymarket.com/markets/keyset"
-_CLOB_API_URL = "https://clob.polymarket.com/prices-history"
+_PRICE_HISTORY_API_URL = "https://data-api.polymarket.com/v2/prices-history"
+_SECONDS_PER_DAY = 86400
 _MIN_MARKET_LIQUIDITY = 25000
 _REQUEST_TIMEOUT_SECONDS = 30
 # Values a resolved market may legitimately end on: settled No, settled Yes, or a 50-50 for a
@@ -376,43 +377,77 @@ class PolymarketSource(MarketSource):
         on_backoff=data_utils.print_error_info_handler,
     )
     def _fetch_price_history(self, market_id: str) -> list[dict] | None:
-        """Retrieve the price history for a market token from the CLOB API.
+        """Retrieve the daily price history for a market token from the Data API.
 
-        Note: the Polymarket API only provides history for roughly the last 6 months.
+        Returns the prices at midnight UTC as `{"t": epoch_sec, "p": price}`, oldest first. The
+        last point holds the price of the latest observation.
+
+        The API publishes its daily points a day or two late, but the resolve job needs the price
+        at the midnight of today. So each midnight after the last daily point is added here: one
+        after the latest observation has the price of that observation, an earlier one needs a
+        point-in-time read.
 
         Args:
-            market_id (str): The CLOB token ID for the "Yes" outcome.
+            market_id (str): The token ID for the "Yes" outcome.
         """
-        time.sleep(0.02)
         logger.info(f"Getting price history for {market_id}...")
 
-        params = {
-            "interval": "max",
-            "market": market_id,
-            "fidelity": 1440,
-            "startTs": constants.BENCHMARK_START_DATE_EPOCHTIME,
-        }
-
         try:
-            response = requests.get(
-                _CLOB_API_URL,
-                params=params,
-                verify=certifi.where(),
-                timeout=_REQUEST_TIMEOUT_SECONDS,
+            # https://docs.polymarket.com/market-data/prices-order-books
+            observations = self._get_price_observations(
+                {"token_id": market_id, "interval": "max", "bucket_seconds": _SECONDS_PER_DAY}
             )
-            if not response.ok:
-                logger.error(
-                    f"Request to endpoint failed for {_CLOB_API_URL}: "
-                    f"{response.status_code} {response.reason}. "
-                    f"Headers: {response.headers}. "
-                    f"Elapsed time: {response.elapsed}."
-                )
-                response.raise_for_status()
+            if not observations:
+                return []
 
-            return response.json().get("history", [])
+            price_history = [{"t": o["timestamp"], "p": o["price"]} for o in observations]
+            latest = price_history[-1]
+            # `resolution_seconds` is 0 for an exact observation and the bucket width otherwise.
+            daily_points = [o["timestamp"] for o in observations if o["resolution_seconds"]]
+            today_midnight = dates.convert_iso_date_to_epoch_time(dates.get_date_today())
+            first_missing_midnight = (
+                daily_points[-1] + _SECONDS_PER_DAY if daily_points else today_midnight
+            )
+            for midnight in range(first_missing_midnight, today_midnight + 1, _SECONDS_PER_DAY):
+                if midnight >= latest["t"]:
+                    price_history.append({"t": midnight, "p": latest["p"]})
+                    continue
+                as_of_midnight = self._get_price_observations(
+                    {"token_id": market_id, "as_of": midnight}
+                )
+                if as_of_midnight:
+                    price_history.append({"t": midnight, "p": as_of_midnight[0]["price"]})
+
+            return sorted(price_history, key=lambda point: point["t"])
         except requests.exceptions.RequestException as e:
             logger.error(f"Failed to fetch price history for market {market_id}: {e}")
             return None
+
+    def _get_price_observations(self, params: dict[str, Any]) -> list[dict]:
+        """Request price observations from the Data API price history endpoint.
+
+        Args:
+            params (dict[str, Any]): Query parameters: `token_id` and one time form (`interval`
+                or `as_of`).
+        """
+        # cap at 20 req/s, the /v2/prices-history limit of 200 req/10s
+        # https://docs.polymarket.com/api-reference/rate-limits
+        time.sleep(0.05)
+        response = requests.get(
+            _PRICE_HISTORY_API_URL,
+            params=params,
+            verify=certifi.where(),
+            timeout=_REQUEST_TIMEOUT_SECONDS,
+        )
+        if not response.ok:
+            logger.error(
+                f"Request to endpoint failed for {_PRICE_HISTORY_API_URL}: "
+                f"{response.status_code} {response.reason}. "
+                f"Headers: {response.headers}. "
+                f"Elapsed time: {response.elapsed}."
+            )
+            response.raise_for_status()
+        return response.json()["data"]
 
     # ------------------------------------------------------------------
     # Private: market helpers

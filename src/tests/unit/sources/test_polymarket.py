@@ -8,7 +8,7 @@ import pytest
 import requests
 
 from _schemas import PolymarketFetchFrame, QuestionFrame, ResolutionFrame
-from helpers import question_curation
+from helpers import dates, question_curation
 from sources.polymarket import (
     _MIN_MARKET_LIQUIDITY,
     ConditionIdMarketNotFoundError,
@@ -22,6 +22,12 @@ from tests.factories import (
     make_question_df,
     make_resolution_df,
 )
+
+
+def _midnight(day: date) -> int:
+    """Return the epoch time in seconds of midnight UTC at the start of `day`."""
+    return dates.convert_iso_date_to_epoch_time(day)
+
 
 # ---------------------------------------------------------------------------
 # _is_market_binary (pure, no mocking)
@@ -695,27 +701,188 @@ class TestFetchActiveMarketsFromApi:
 class TestFetchPriceHistory:
     """Tests for PolymarketSource._fetch_price_history."""
 
-    def _mock_response(self, data):
-        resp = Mock()
-        resp.ok = True
-        resp.json.return_value = data
-        resp.raise_for_status = Mock()
-        return resp
+    TODAY = date(2026, 1, 12)
+    LATEST_OBSERVATION_TODAY = _midnight(date(2026, 1, 12)) + 9 * 3600
 
-    @patch("sources.polymarket.time.sleep")
+    @pytest.fixture(autouse=True)
+    def _freeze_today_and_skip_sleep(self, freeze_today):
+        freeze_today(self.TODAY)
+        with patch("sources.polymarket.time.sleep"):
+            yield
+
+    def _fake_data_api(self, full_history, point_in_time=None):
+        """Stand in for the Data API price history endpoint.
+
+        Args:
+            full_history (list[tuple]): `(epoch_sec, price, resolution_seconds)` points the
+                full-history read returns, oldest first.
+            point_in_time (dict | None): `{epoch_sec: price}` served by `as_of` reads. An instant
+                that is not listed has no observation.
+        """
+        point_in_time = point_in_time or {}
+
+        def get(url, params, **kwargs):
+            if "as_of" in params:
+                instant = params["as_of"]
+                points = (
+                    [(instant - 20, point_in_time[instant], 0)] if instant in point_in_time else []
+                )
+            else:
+                points = full_history
+            response = Mock()
+            response.ok = True
+            response.raise_for_status = Mock()
+            response.json.return_value = {
+                "data": [
+                    {"timestamp": t, "price": p, "resolution_seconds": r} for t, p, r in points
+                ],
+                "pagination": {"limit": 10000, "offset": 0, "has_more": False, "next_cursor": None},
+            }
+            return response
+
+        return get
+
     @patch("sources.polymarket.requests.get")
-    def test_basic_returns_history(self, mock_get, mock_sleep, polymarket_source):
-        """Successful response returns the history list."""
-        history = [{"t": 1736380800, "p": 0.5}, {"t": 1736467200, "p": 0.6}]
-        mock_get.return_value = self._mock_response({"history": history})
+    def test_returns_daily_points_then_latest_observation(self, mock_get, polymarket_source):
+        """The daily points come back oldest first, and the last point is the latest price."""
+        mock_get.side_effect = self._fake_data_api(
+            full_history=[
+                (_midnight(date(2026, 1, 10)), 0.4, 86400),
+                (_midnight(date(2026, 1, 11)), 0.5, 86400),
+                (_midnight(date(2026, 1, 12)), 0.6, 86400),
+                (self.LATEST_OBSERVATION_TODAY, 0.65, 0),
+            ]
+        )
 
         result = polymarket_source._fetch_price_history("token_yes")
 
-        assert result == history
+        assert result == make_polymarket_price_history(
+            [
+                (_midnight(date(2026, 1, 10)), 0.4),
+                (_midnight(date(2026, 1, 11)), 0.5),
+                (_midnight(date(2026, 1, 12)), 0.6),
+                (self.LATEST_OBSERVATION_TODAY, 0.65),
+            ]
+        )
 
-    @patch("sources.polymarket.time.sleep")
     @patch("sources.polymarket.requests.get")
-    def test_returns_none_on_error(self, mock_get, mock_sleep, polymarket_source):
+    def test_reads_midnights_the_daily_series_does_not_have_yet(self, mock_get, polymarket_source):
+        """The API publishes daily points late, so the newest midnights are read one by one."""
+        mock_get.side_effect = self._fake_data_api(
+            full_history=[
+                (_midnight(date(2026, 1, 9)), 0.4, 86400),
+                (_midnight(date(2026, 1, 10)), 0.5, 86400),
+                (self.LATEST_OBSERVATION_TODAY, 0.65, 0),
+            ],
+            point_in_time={
+                _midnight(date(2026, 1, 11)): 0.55,
+                _midnight(date(2026, 1, 12)): 0.6,
+            },
+        )
+
+        result = polymarket_source._fetch_price_history("token_yes")
+
+        assert result == make_polymarket_price_history(
+            [
+                (_midnight(date(2026, 1, 9)), 0.4),
+                (_midnight(date(2026, 1, 10)), 0.5),
+                (_midnight(date(2026, 1, 11)), 0.55),
+                (_midnight(date(2026, 1, 12)), 0.6),
+                (self.LATEST_OBSERVATION_TODAY, 0.65),
+            ]
+        )
+
+    @patch("sources.polymarket.requests.get")
+    def test_quiet_market_keeps_its_latest_price_until_today(self, mock_get, polymarket_source):
+        """A market with no observation since its last daily point still gets recent midnights."""
+        latest_observation = _midnight(date(2026, 1, 10)) + 18 * 3600
+        mock_get.side_effect = self._fake_data_api(
+            full_history=[
+                (_midnight(date(2026, 1, 9)), 0.4, 86400),
+                (_midnight(date(2026, 1, 10)), 0.5, 86400),
+                (latest_observation, 0.52, 0),
+            ]
+        )
+
+        result = polymarket_source._fetch_price_history("token_yes")
+
+        assert result == make_polymarket_price_history(
+            [
+                (_midnight(date(2026, 1, 9)), 0.4),
+                (_midnight(date(2026, 1, 10)), 0.5),
+                (latest_observation, 0.52),
+                (_midnight(date(2026, 1, 11)), 0.52),
+                (_midnight(date(2026, 1, 12)), 0.52),
+            ]
+        )
+
+    @patch("sources.polymarket.requests.get")
+    def test_market_with_no_daily_point_gets_the_midnight_of_today(
+        self, mock_get, polymarket_source
+    ):
+        """A market too new for a daily point still has a price at the midnight of today."""
+        latest_observation = _midnight(date(2026, 1, 11)) + 9 * 3600
+        mock_get.side_effect = self._fake_data_api(full_history=[(latest_observation, 0.3, 0)])
+
+        result = polymarket_source._fetch_price_history("token_yes")
+
+        assert result == make_polymarket_price_history(
+            [(latest_observation, 0.3), (_midnight(date(2026, 1, 12)), 0.3)]
+        )
+
+    @patch("sources.polymarket.requests.get")
+    def test_skips_midnight_with_no_observation(self, mock_get, polymarket_source):
+        """A midnight for which the API holds no observation is left out."""
+        mock_get.side_effect = self._fake_data_api(
+            full_history=[
+                (_midnight(date(2026, 1, 10)), 0.5, 86400),
+                (self.LATEST_OBSERVATION_TODAY, 0.65, 0),
+            ],
+            point_in_time={_midnight(date(2026, 1, 12)): 0.6},
+        )
+
+        result = polymarket_source._fetch_price_history("token_yes")
+
+        assert result == make_polymarket_price_history(
+            [
+                (_midnight(date(2026, 1, 10)), 0.5),
+                (_midnight(date(2026, 1, 12)), 0.6),
+                (self.LATEST_OBSERVATION_TODAY, 0.65),
+            ]
+        )
+
+    @patch("sources.polymarket.requests.get")
+    def test_history_gives_yesterday_a_value_and_freezes_the_latest_price(
+        self, mock_get, polymarket_source
+    ):
+        """The resolve job reads the row of yesterday; the question set reads the latest price."""
+        mock_get.side_effect = self._fake_data_api(
+            full_history=[
+                (_midnight(date(2026, 1, 9)), 0.4, 86400),
+                (_midnight(date(2026, 1, 10)), 0.5, 86400),
+                (self.LATEST_OBSERVATION_TODAY, 0.65, 0),
+            ],
+            point_in_time={
+                _midnight(date(2026, 1, 11)): 0.55,
+                _midnight(date(2026, 1, 12)): 0.6,
+            },
+        )
+        market = make_polymarket_api_market(
+            price_history=polymarket_source._fetch_price_history("token_yes")
+        )
+
+        row = PolymarketSource._transform_question(market, "2026-01-12T00:30:00+00:00", set())
+
+        assert row["historical_prices"] == [
+            {"date": "2026-01-08", "value": 0.4},
+            {"date": "2026-01-09", "value": 0.5},
+            {"date": "2026-01-10", "value": 0.55},
+            {"date": "2026-01-11", "value": 0.6},
+        ]
+        assert row["freeze_datetime_value"] == 0.65
+
+    @patch("sources.polymarket.requests.get")
+    def test_returns_none_on_error(self, mock_get, polymarket_source):
         """A RequestException returns None."""
         mock_get.side_effect = requests.exceptions.RequestException("timeout")
 
@@ -723,11 +890,31 @@ class TestFetchPriceHistory:
 
         assert result is None
 
-    @patch("sources.polymarket.time.sleep")
     @patch("sources.polymarket.requests.get")
-    def test_empty_history(self, mock_get, mock_sleep, polymarket_source):
-        """A response with an empty history list returns []."""
-        mock_get.return_value = self._mock_response({"history": []})
+    def test_returns_none_when_a_midnight_read_fails(self, mock_get, polymarket_source):
+        """A history that lacks a midnight because its read failed is not returned as complete."""
+        full_history_read = self._fake_data_api(
+            full_history=[
+                (_midnight(date(2026, 1, 10)), 0.5, 86400),
+                (self.LATEST_OBSERVATION_TODAY, 0.65, 0),
+            ]
+        )
+
+        def get(url, params, **kwargs):
+            if "as_of" in params:
+                raise requests.exceptions.RequestException("timeout")
+            return full_history_read(url, params, **kwargs)
+
+        mock_get.side_effect = get
+
+        result = polymarket_source._fetch_price_history("token_yes")
+
+        assert result is None
+
+    @patch("sources.polymarket.requests.get")
+    def test_empty_history(self, mock_get, polymarket_source):
+        """A market with no observation at all returns []."""
+        mock_get.side_effect = self._fake_data_api(full_history=[])
 
         result = polymarket_source._fetch_price_history("token_yes")
 

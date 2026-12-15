@@ -555,7 +555,7 @@ def make_polymarket_api_market(**overrides: object) -> dict:
 
 
 def make_polymarket_price_history(entries: list[tuple]) -> list[dict]:
-    """Build a price history list as returned by the CLOB API.
+    """Build a price history list as `_fetch_price_history` returns it.
 
     Args:
         entries: list of (epoch_sec, prob) tuples.

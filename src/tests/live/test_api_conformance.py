@@ -68,6 +68,38 @@ def test_polymarket_gamma_markets_contract():
     assert saw_binary, "no binary market in the sample to exercise _get_yes_token"
 
 
+def test_polymarket_price_history_contract():
+    """Price history of a liquid open market still parses and reaches the midnight of today.
+
+    The resolve job reads the price at the midnight of today for every open question, so a retired
+    endpoint or a renamed field must fail here.
+    """
+    from helpers import dates
+    from sources.polymarket import _GAMMA_API_URL, PolymarketSource
+
+    resp = requests.get(
+        _GAMMA_API_URL,
+        params={
+            "limit": 20,
+            "active": True,
+            "closed": False,
+            "archived": False,
+            "order": "liquidityNum",
+            "ascending": False,
+        },
+        timeout=_HTTP_TIMEOUT,
+    )
+    resp.raise_for_status()
+    market = next(m for m in resp.json()["markets"] if PolymarketSource._is_market_binary(m))
+
+    history = PolymarketSource()._fetch_price_history(PolymarketSource._get_yes_token(market))
+
+    assert history, f"no price history for {market['slug']}"
+    today_midnight = dates.convert_iso_date_to_epoch_time(dates.get_date_today())
+    assert today_midnight in [point["t"] for point in history], "no price at the midnight of today"
+    assert all(0 <= point["p"] <= 1 for point in history)
+
+
 # A long-closed, heavily traded Manifold market: resolved markets never change, so the detail and
 # bets endpoints must keep returning the fields update() consumes for every published question.
 _MANIFOLD_RESOLVED_MARKET_ID = (
