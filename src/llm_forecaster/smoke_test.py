@@ -6,7 +6,7 @@ Run from the repository root:
         python -m llm_forecaster.smoke_test \
         --forecast-due-date 2026-06-07 \
         --sample-size 2 \
-        --model-run gpt-5-mini-2025-08-07-run-variant-01
+        --model-run gpt-6-luna-run-variant-01
 
 Omit --model-run to test all configured ForecastBench model runs. Omit
 --forecast-due-date to use the latest LLM question-set metadata.
