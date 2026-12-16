@@ -183,4 +183,5 @@ def test_provider_max_workers_matches_plan_exactly():
         PROVIDERS["Moonshot AI"]: 12,
         PROVIDERS["Meta"]: 10,
         PROVIDERS["Z.ai"]: 5,
+        PROVIDERS["DeepSeek"]: 20,
     }

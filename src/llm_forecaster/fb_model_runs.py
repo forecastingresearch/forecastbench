@@ -11,8 +11,6 @@ from helpers.openai_safety import get_openai_safety_identifier
 ModelRun = shared_model_runs.ModelRun
 
 FB_MODEL_RUN_KEYS = [
-    "gpt-5-mini-2025-08-07-run-variant-01",
-    "gpt-5-nano-2025-08-07-run-variant-01",
     "gpt-5.4-2026-03-05-run-variant-01",
     "gpt-5.5-2026-04-23-run-variant-01",
     "gpt-5.6-luna-run-variant-01",
@@ -64,6 +62,7 @@ FB_MODEL_RUN_KEYS = [
     "gpt-6.1-terra-run-variant-06",
     "gpt-6.2-astra-run-variant-01",
     "gpt-6.2-sol-run-variant-01",
+    "gpt-6.3-astra-run-variant-01",
     "kimi-k3-run-variant-01",
     "kimi-k3.1-pro-run-variant-01",
     "kimi-k3.1-pro-run-variant-02",
@@ -80,8 +79,6 @@ FB_MODEL_RUN_KEYS = [
     "glm-5.4-run-variant-03",
     "muse-spark-1.3-run-variant-01",
     "muse-spark-1.3-run-variant-02",
-    "muse-spark-1.3-run-variant-03",
-    "muse-spark-1.3-run-variant-04",
     "muse-wonder-1.0-run-variant-01",
     "muse-wonder-1.0-run-variant-02",
     "muse-ember-1.0-run-variant-01",
@@ -101,15 +98,15 @@ FB_MODEL_RUN_KEYS = [
     "claude-opus-4-8-run-variant-03",
     "claude-opus-5-5-run-variant-02",
     "claude-opus-5-5-run-variant-03",
-    "claude-fable-5-2-run-variant-01",
     "grok-4.20-0309-non-reasoning-run-variant-01",
     "grok-4.20-0309-reasoning-run-variant-01",
     "grok-4.3-run-variant-01",
-    "grok-4.7-run-variant-01",
-    "grok-4.7-run-variant-02",
-    "grok-4.7-run-variant-03",
-    "gemini-4-carbon-run-variant-01",
     "gemini-4-neon-run-variant-01",
+    "gemini-4-hydrogen-run-variant-01",
+    "deepseek-v4.1-flash-1214-run-variant-01",
+    "deepseek-v4.1-flash-1214-run-variant-02",
+    "deepseek-v4.1-flash-1214-run-variant-03",
+    "deepseek-v4.1-flash-1214-run-variant-04",
 ]
 
 FB_MODEL_RUNS = shared_model_runs.select_model_runs(FB_MODEL_RUN_KEYS)
@@ -127,6 +124,7 @@ PROVIDER_MAX_WORKERS = {
     PROVIDERS["Moonshot AI"]: 12,
     PROVIDERS["Meta"]: 10,
     PROVIDERS["Z.ai"]: 5,
+    PROVIDERS["DeepSeek"]: 20,
 }
 
 
