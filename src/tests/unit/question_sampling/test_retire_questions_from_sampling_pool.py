@@ -50,6 +50,19 @@ class TestRetiredIds:
 
 
 class TestDbnomics:
+    def test_intra_euro_area_nominal_indicators_retire_only_from_sampling(self):
+        source = SOURCES["dbnomics"]
+        retired = ["ECB_EXR_D.H00.DEM.NN00.A", "ECB_EXR_D.H00.BGN.NN00.A"]
+        kept = [
+            "ECB_EXR_D.H01.DEM.NN00.A",
+            "ECB_EXR_D.H02.DEM.NN00.A",
+            "ECB_EXR_D.H03.DEM.NN00.A",
+            "ECB_EXR_D.E01.DEM.NN00.A",
+        ]
+        result = drop_retired_questions(dfq=_questions(retired + kept), source=source)
+        assert result["id"].tolist() == kept
+        assert set(retired).isdisjoint(source.get_nullified_ids())
+
     def test_weather_questions_are_retired(self):
         dfq = _questions(
             ["meteofrance_TEMPERATURE_celsius.07005.D", "ECB_FM_M.U2.EUR.4F.KR.DFR.LEV"]

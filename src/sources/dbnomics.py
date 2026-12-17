@@ -276,6 +276,14 @@ class DbnomicsSource(DatasetSource):
         """
         return dfq["id"].str.split("_", n=1).str[0]
 
+    def _is_retired(self, dfq: pd.DataFrame) -> pd.Series:
+        """Retire daily nominal competitiveness indicators within the euro area.
+
+        The component exchange rates are fixed, so these indices cannot rise under
+        the current currency arrangements. Broader baskets include floating currencies.
+        """
+        return dfq["id"].str.fullmatch(r"ECB_EXR_D\.H00\.[A-Z]{3}\.NN00\.A")
+
     # ------------------------------------------------------------------
     # Private: API calls
     # ------------------------------------------------------------------
