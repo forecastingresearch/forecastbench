@@ -37,6 +37,28 @@ SOURCE_METADATA = {
         "resolution_criteria": "Resolves to the value found at {url} once the data is published.",
         "nullified_questions": [],
         "retired_question_types": frozenset({"meteofrance"}),
+        # Fixed exchange rates within the euro area keep these nominal indicators flat.
+        "retired_question_ids": frozenset(
+            {
+                "ECB_EXR_D.H00.ATS.NN00.A",
+                "ECB_EXR_D.H00.BEF.NN00.A",
+                "ECB_EXR_D.H00.BGN.NN00.A",
+                "ECB_EXR_D.H00.CYP.NN00.A",
+                "ECB_EXR_D.H00.DEM.NN00.A",
+                "ECB_EXR_D.H00.EEK.NN00.A",
+                "ECB_EXR_D.H00.ESP.NN00.A",
+                "ECB_EXR_D.H00.FRF.NN00.A",
+                "ECB_EXR_D.H00.HRK.NN00.A",
+                "ECB_EXR_D.H00.IEP.NN00.A",
+                "ECB_EXR_D.H00.ITL.NN00.A",
+                "ECB_EXR_D.H00.LTL.NN00.A",
+                "ECB_EXR_D.H00.LUF.NN00.A",
+                "ECB_EXR_D.H00.MTL.NN00.A",
+                "ECB_EXR_D.H00.NLG.NN00.A",
+                "ECB_EXR_D.H00.SIT.NN00.A",
+                "ECB_EXR_D.H00.SKK.NN00.A",
+            }
+        ),
     },
     "fred": {
         "source_type": SourceType.DATASET,
