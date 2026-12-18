@@ -131,6 +131,9 @@ class MetaculusSource(MarketSource):
         """
         self._require_api_key()
         resolution_files: dict[str, pd.DataFrame] = {}
+        nullified_ids = self.get_nullified_ids()
+        dfq.loc[dfq["id"].isin(nullified_ids), "resolved"] = True
+        dfq.loc[dfq["id"].isin(nullified_ids), "freeze_datetime_value"] = "N/A"
 
         # Append new IDs to dfq
         new_ids = dff[~dff["id"].isin(dfq["id"])]["id"]

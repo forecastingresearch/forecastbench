@@ -598,6 +598,10 @@ SOURCE_METADATA = {
             NullifiedQuestion(
                 id="40925", nullification_start_date=BENCHMARK_START_DATE_DATETIME_DATE
             ),
+            # Deleted from Metaculus: the API gives 404 for the post.
+            NullifiedQuestion(
+                id="43327", nullification_start_date=BENCHMARK_START_DATE_DATETIME_DATE
+            ),
         ],
         "retired_question_ids": frozenset(
             {

@@ -6,7 +6,9 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pandas as pd
 import pytest
+import requests
 
+from _fb_types import NullifiedQuestion
 from _schemas import MetaculusFetchFrame, QuestionFrame, ResolutionFrame
 from sources.metaculus import MetaculusSource, resolves_too_long_after_close
 from tests.factories import (
@@ -949,3 +951,29 @@ class TestUpdate:
 
         result = metaculus_source.update(dfq, dff)
         QuestionFrame.validate(result.dfq)
+
+    @patch("sources.metaculus.requests.get")
+    def test_nullified_question_with_deleted_post_does_not_stop_the_update(
+        self, mock_get, metaculus_source, monkeypatch
+    ):
+        """A nullified question becomes resolved with no freeze value, and gets no request."""
+        monkeypatch.setattr(
+            metaculus_source,
+            "nullified_questions",
+            [NullifiedQuestion(id="999001", nullification_start_date=date(2026, 1, 1))],
+        )
+        deleted = Mock()
+        deleted.status_code = 404
+        deleted.ok = False
+        deleted.text = '{"detail":"Post not found"}'
+        deleted.raise_for_status.side_effect = requests.exceptions.HTTPError("404 Client Error")
+        mock_get.return_value = deleted
+
+        result = metaculus_source.update(
+            make_question_df([{"id": "999001", "freeze_datetime_value": "0.4"}]),
+            make_metaculus_fetch_df([999001]),
+            existing_resolution_ids={"999001"},
+        )
+
+        assert bool(result.dfq.iloc[0]["resolved"]) is True
+        assert result.dfq.iloc[0]["freeze_datetime_value"] == "N/A"
