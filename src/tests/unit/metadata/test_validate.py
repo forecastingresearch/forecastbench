@@ -135,26 +135,79 @@ def test_llm_verdicts_map_ok_to_valid_and_flag_to_invalid(fake_llm, source):
     _assert_metadata_rows_of(dfmeta, source)
 
 
-def test_verdict_is_read_by_substring_from_the_text_after_the_first_marker(fake_llm):
-    """The verdict is read by substring, quirks included.
-
-    Only the text between the first and the second "Classification:" counts, and "ok" anywhere in
-    it wins over "flag", even inside another word.
-    """
+def test_verdict_is_the_word_on_the_line_after_the_last_marker(fake_llm):
+    """A model that restates the marker in its reasoning is judged on its final answer."""
     questions = {
         "q1": "Will Israel invade Rafah in May 2027?",
-        "q2": "Will I finish my thesis by June 2027?",
-        "q3": "Will the Fed cut rates in 2027?",
+        "q2": "Will the Fed cut rates in 2027?",
     }
     fake_llm.responses = {
-        questions["q1"]: _response("flag\nThe question looks personal."),
-        questions["q2"]: _response("flag\nOn reflection:\nClassification:\nok"),
-        questions["q3"]: _response("ok\nOn reflection:\nClassification:\nflag"),
+        questions["q1"]: _response("flag\nOn reflection:\nClassification:\nok"),
+        questions["q2"]: _response("ok\nOn reflection:\nClassification:\nflag"),
     }
 
     dfmeta = validate(_empty_metadata(), _questions(questions), "kalshi")
 
-    assert _verdicts(dfmeta, "kalshi") == {"q1": True, "q2": False, "q3": True}
+    assert _verdicts(dfmeta, "kalshi") == {"q1": True, "q2": False}
+
+
+def test_ok_inside_another_word_is_not_a_verdict(fake_llm):
+    question = "Will I finish my thesis by June 2027?"
+    fake_llm.responses = {question: _response("flag. The question looks personal.")}
+
+    dfmeta = validate(_empty_metadata(), _questions({"q1": question}), "kalshi")
+
+    assert _verdicts(dfmeta, "kalshi") == {"q1": False}
+
+
+def test_echoed_prompt_gives_no_verdict_and_keeps_the_question_valid(fake_llm, caplog):
+    """A model that only repeats the prompt is ambiguous: the placeholder is not an answer."""
+    question = "Daily coinflip 2027-03-01"
+    echo = metadata_prompts.VALIDATE_QUESTION_PROMPT.format(question=question)
+    fake_llm.responses = {question: echo}
+
+    dfmeta = validate(_empty_metadata(), _questions({"q1": question}), "kalshi")
+
+    assert _verdicts(dfmeta, "kalshi") == {"q1": True}
+    assert "Ambiguous response" in caplog.text
+
+
+def test_fresh_answer_after_an_echoed_prompt_controls(fake_llm, caplog):
+    question = "Daily coinflip 2027-03-01"
+    echo = metadata_prompts.VALIDATE_QUESTION_PROMPT.format(question=question)
+    fake_llm.responses = {
+        question: f"{echo}\n\nInsert thinking:\nA coinflip.\nClassification: flag"
+    }
+
+    dfmeta = validate(_empty_metadata(), _questions({"q1": question}), "kalshi")
+
+    assert _verdicts(dfmeta, "kalshi") == {"q1": False}
+    assert "Ambiguous response" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["flag. The question is not ok as written", '"flag" - this is not okay', "`FLAG`: ok to drop"],
+)
+def test_explicit_flag_is_kept_when_the_explanation_says_ok(fake_llm, caplog, answer):
+    question = "Will I finish my thesis by June 2027?"
+    fake_llm.responses = {question: _response(answer)}
+
+    dfmeta = validate(_empty_metadata(), _questions({"q1": question}), "kalshi")
+
+    assert _verdicts(dfmeta, "kalshi") == {"q1": False}
+    assert "Ambiguous response" not in caplog.text
+
+
+@pytest.mark.parametrize("answer", ["Okay", "OK.", "okay, this is fine", '"ok"'])
+def test_okay_and_ok_with_punctuation_are_valid(fake_llm, caplog, answer):
+    question = "Will the Fed cut rates in 2027?"
+    fake_llm.responses = {question: _response(answer)}
+
+    dfmeta = validate(_empty_metadata(), _questions({"q1": question}), "kalshi")
+
+    assert _verdicts(dfmeta, "kalshi") == {"q1": True}
+    assert "Ambiguous response" not in caplog.text
 
 
 def test_a_verdict_belongs_to_its_source_and_id_not_to_the_id_alone(fake_llm):

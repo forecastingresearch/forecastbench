@@ -6,6 +6,7 @@ metadata LLM. Rows that already hold a verdict keep it. Pure of GCS: frames in, 
 
 import asyncio
 import logging
+import re
 
 import pandas as pd
 import pandera.pandas as pa
@@ -19,6 +20,31 @@ logger = logging.getLogger(__name__)
 
 # Sources whose questions are valid by construction, so no LLM call is made for them.
 AUTO_VALID_SOURCES: list[str] = question_curation.DATA_SOURCES + ["metaculus"]
+
+# A verdict word at the start of the text, after whitespace, quotes, backticks or punctuation.
+_LEADING_VERDICT = re.compile(r"[\W_]*(ok|okay|flag)\b", re.IGNORECASE)
+
+
+def _parse_verdict(response: str) -> bool | None:
+    """Read the verdict that leads the text after the last "Classification:" marker.
+
+    The verdict is the first word there, matched as a whole word in any case (`ok`, `okay` or
+    `flag`), after any whitespace, quotes, backticks or punctuation. Text after it, like
+    "flag. The question is not ok as written", does not change it. When no verdict leads, as in
+    an echo of the prompt template, whose placeholder `{ insert "flag" or "ok"}` follows the
+    marker, there is none.
+
+    Args:
+      response (str): The metadata LLM's response, which contains "Classification:".
+
+    Returns:
+      bool | None: True for "ok", False for "flag", None when no verdict leads the text.
+    """
+    after_marker = response.rsplit("Classification:", 1)[1]
+    match = _LEADING_VERDICT.match(after_marker)
+    if match is None:
+        return None
+    return match.group(1).lower() != "flag"
 
 
 async def _validate_single_question(
@@ -37,15 +63,13 @@ async def _validate_single_question(
                 logger.error(f"'Classification:' not in response for: {question}")
                 return (index, None, question)
 
-            end_resp = response.split("Classification:")[1]
-            if "ok" in end_resp:
-                return (index, True, question)
-            elif "flag" in end_resp:
-                logger.info(f"Ill-defined question: {question}")
-                return (index, False, question)
-            else:
+            verdict = _parse_verdict(response)
+            if verdict is None:
                 logger.error(f"Ambiguous response for: {question}")
                 return (index, True, question)
+            if not verdict:
+                logger.info(f"Ill-defined question: {question}")
+            return (index, verdict, question)
         except Exception as e:
             logger.error(f"Error validating question: {e}")
             return (index, True, question)
