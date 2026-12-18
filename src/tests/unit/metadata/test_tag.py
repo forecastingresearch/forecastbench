@@ -43,6 +43,7 @@ def _questions(ids):
             "id": ids,
             "question": [f"question {i}" for i in ids],
             "background": [f"background {i}" for i in ids],
+            "resolved": False,
         }
     )
     for column in constants.QUESTION_FILE_COLUMNS:
