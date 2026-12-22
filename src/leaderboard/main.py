@@ -168,6 +168,7 @@ EXTERNAL_TOURNAMENT_ORG_TO_LOGO = {
     "Anvil": "anvil.png",
     "SNU PI Lab": "snu-pi-lab.png",
     "THU-IDM": "thu-idm.png",
+    "Sooth": "sooth.svg",
 }
 
 ORG_TO_LOGO = {
