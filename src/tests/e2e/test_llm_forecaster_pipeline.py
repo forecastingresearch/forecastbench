@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 from utils.llm.provider_registry import PROVIDERS
+from utils.llm.traces import ResponseWithTrace
 
 from llm_forecaster import output, runner
 from llm_forecaster import question_set as question_set_module
@@ -46,6 +47,10 @@ class FixedRun:
             resolution_dates = ast.literal_eval(match.group(1))
             return " ".join(f"*0.{index + 1:02d}*" for index, _ in enumerate(resolution_dates))
         return "*0.42*"
+
+    def get_response_with_trace(self, prompt: str) -> ResponseWithTrace:
+        """Return the same forecasts with an empty trace."""
+        return ResponseWithTrace(text=self.get_response(prompt), trace={}, chunks=[])
 
 
 def _dataset_question(question_id: str) -> dict:

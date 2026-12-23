@@ -1,13 +1,19 @@
-"""Record model-run prompts and responses."""
+"""Record model-run calls."""
 
+import gzip
 import json
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from utils.llm.traces import TracedCallError
+
 from llm_forecaster import fb_model_runs
 from llm_forecaster.forecast_variants import ForecastVariant
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -19,41 +25,15 @@ class TranscriptUploadTarget:
 
 
 class LLMCallTranscript:
-    """Write LLM prompts and responses to transcript files."""
+    """Write LLM calls, with their traces, to a compressed JSON Lines file."""
 
     def __init__(self, local_filename: str | Path) -> None:
         """Create a fresh transcript file for this runner invocation."""
-        self.base_filename = Path(local_filename)
-        self.markdown_filename = Path(f"{self.base_filename}.llm-calls.md")
-        self.jsonl_filename = Path(f"{self.base_filename}.llm-calls.jsonl")
-        self.local_filename = self.markdown_filename
-        self._write_text_file(self.markdown_filename, "# LLM Call Transcript\n")
-        self._write_text_file(self.jsonl_filename, "")
+        self.local_filename = Path(local_filename)
+        self.local_filename.parent.mkdir(parents=True, exist_ok=True)
+        self.local_filename.write_bytes(gzip.compress(b""))
         self._lock = Lock()
         self._next_call_index = 1
-
-    @staticmethod
-    def _write_text_file(local_filename: str | Path, text: str) -> None:
-        path = Path(local_filename)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-
-    @staticmethod
-    def _append_text_file(local_filename: str | Path, text: str) -> None:
-        path = Path(local_filename)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as f:
-            f.write(text)
-
-    @staticmethod
-    def _fenced_text(value: str | None) -> str:
-        """Return text in a Markdown fence without escaping prompt newlines."""
-        if value is None:
-            value = ""
-        fence = "```"
-        while fence in value:
-            fence += "`"
-        return f"{fence}text\n{value}\n{fence}"
 
     def record(
         self,
@@ -65,45 +45,19 @@ class LLMCallTranscript:
         expected_forecasts: int,
         response: str | None = None,
         error: str | None = None,
+        trace: dict[str, Any] | None = None,
+        chunks: list[dict[str, Any]] | None = None,
     ) -> None:
-        """Append one completed LLM call to the transcript."""
+        """Append one completed LLM call to the transcript.
+
+        `trace` and `chunks` are the record of the call that `utils` returns. They are None when
+        the call failed before reaching the provider.
+        """
         provider = getattr(model_run, "provider", None)
 
         with self._lock:
             call_index = self._next_call_index
             self._next_call_index += 1
-            section = [
-                "",
-                f"## Call {call_index}: {role} ({variant.key})",
-                "",
-                f"- Provider: {getattr(provider, 'name', str(provider))}",
-                f"- Model run key: {model_run.model_run_key}",
-                f"- Model run slug: {model_run.slug}",
-                f"- Provider model ID: {model_run.provider_model_id}",
-                f"- Question Source: {question['source']}",
-                f"- Question ID: {question['id']}",
-                f"- Question URL: {question['url']}",
-                f"- Variant: {variant.key}",
-                f"- Expected forecasts: {expected_forecasts}",
-                "",
-                "### Prompt",
-                "",
-                self._fenced_text(prompt),
-                "",
-                "### Response",
-                "",
-                self._fenced_text(response),
-            ]
-            if error is not None:
-                section.extend(
-                    [
-                        "",
-                        "### Error",
-                        "",
-                        self._fenced_text(error),
-                    ]
-                )
-
             record = {
                 "call_index": call_index,
                 "role": role,
@@ -120,13 +74,15 @@ class LLMCallTranscript:
                 "prompt": prompt,
                 "response": response,
                 "error": error,
+                "trace": trace,
+                "chunks": chunks,
             }
 
-            self._append_text_file(self.markdown_filename, "\n".join(section) + "\n")
-            self._append_text_file(
-                self.jsonl_filename,
-                f"{json.dumps(record, ensure_ascii=False)}\n",
-            )
+            # Non-ASCII characters are escaped, because a streamed chunk can hold half of an emoji,
+            # which cannot be written as UTF-8. The compressed lines add up to one valid .gz file.
+            line = gzip.compress(f"{json.dumps(record)}\n".encode())
+            with self.local_filename.open("ab") as f:
+                f.write(line)
 
 
 class TranscriptRecordingModelRun:
@@ -154,28 +110,36 @@ class TranscriptRecordingModelRun:
         return getattr(self._model_run, name)
 
     def get_response(self, prompt: str) -> str:
-        """Request and record one model response."""
+        """Request one model response, and record it with its trace even when the call fails."""
         try:
-            response = self._model_run.get_response(prompt)
+            response = self._model_run.get_response_with_trace(prompt)
+        except TracedCallError as exc:
+            # Its message is already the provider's error, such as "RuntimeError: ...".
+            self._record(prompt=prompt, error=str(exc), trace=exc.trace, chunks=exc.chunks)
+            raise
         except Exception as exc:
+            self._record(prompt=prompt, error=f"{type(exc).__name__}: {exc}")
+            raise
+
+        self._record(
+            prompt=prompt, response=response.text, trace=response.trace, chunks=response.chunks
+        )
+        return response.text
+
+    def _record(self, prompt: str, **result: Any) -> None:
+        """Record the result of one call with the question it was for.
+
+        A call that cannot be recorded is logged, because a forecast is worth more than its record.
+        """
+        try:
             self._transcript.record(
                 role=self._role,
                 model_run=self._model_run,
                 question=self._question,
                 variant=self._variant,
                 prompt=prompt,
-                error=f"{type(exc).__name__}: {exc}",
                 expected_forecasts=self._expected_forecasts,
+                **result,
             )
-            raise
-
-        self._transcript.record(
-            role=self._role,
-            model_run=self._model_run,
-            question=self._question,
-            variant=self._variant,
-            prompt=prompt,
-            response=response,
-            expected_forecasts=self._expected_forecasts,
-        )
-        return response
+        except Exception:
+            logger.exception(f"Could not record an LLM call for question {self._question['id']}.")

@@ -100,7 +100,7 @@ source** (`@patch("sources.X.requests.get")`); the LLM is mocked at
 | **question_sampling**           | `allocate_by_share` + largest-remainder apportionment (`test_allocate_by_share.py`, `test_bin_quota_apportionment.py`) and the category/source wrappers (unequal shares honoured), market+horizon bin math incl. every bin edge, validity + freeze filters, `drop_invalid` `(id, source)` join, **seeded** human + LLM sampling, retirement (`BaseSource.is_retired()` by id, by question type, by source rule) and the whole sampler on an in-memory bank (`test_question_sampling.py`: set sizes, nesting, column order, exact eligible set) |
 | **base_eval**                   | the naive forecaster's question-set loader reads the published UTF-8 set through the shared raw-repo reader (`unit/base_eval/`)                                                                                                                                                                              |
 | **leaderboard**                 | Brier / peer / Brier-skill scoring, question masks, `get_df_info` + `question_pk`, ordering invariants, artifact serializers, **2FE + bootstrap** on a real-data-shaped fixture (`test_two_way_fixed_effects.py`), and **LLM identities** (`normalize_llm_identity`, release-date joins, baseline/tournament classification)                      |
-| **llm_forecaster** (LLM mocked) | forecast variants + model-run registry/options, response parsing, prompt rendering + digests, question-set split/limit, **runner** forecasting (concurrency, per-question error handling, dataset-sharing across variants, sorting, transcript writing), and the smoke-test CLI — `unit/llm_forecaster/` (LLM mocked at the run's `get_response`) |
+| **llm_forecaster** (LLM mocked) | forecast variants + model-run registry/options, response parsing, prompt rendering + digests, question-set split/limit, **runner** forecasting (concurrency, per-question error handling, dataset-sharing across variants, sorting, transcript writing), and the smoke-test CLI — `unit/llm_forecaster/` (LLM mocked at the run's `get_response_with_trace`) |
 
 
 > No shared recorded-fixture replay layer is kept on purpose: parse paths are covered here, and
@@ -216,7 +216,7 @@ use `freeze_today`; seed any RNG; never rely on row ordering.
 | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | A source's parse/update/resolution edge case on synthetic data                              | `unit/sources/test_<source>.py` (`make_*` factories; mock `requests` ad-hoc)                            |
 | A `resolve` / `leaderboard` / `metadata` / `question_sampling` / `base_eval` logic edge case | `unit/<area>/` (mock `metadata_llm.get_metadata_model_response` for the LLM)                            |
-| An `llm_forecaster` (runner / parsing / prompts / output / variants / model-runs) edge case | `unit/llm_forecaster/` (mock the model run's `get_response`)                                            |
+| An `llm_forecaster` (runner / parsing / prompts / output / variants / model-runs) edge case | `unit/llm_forecaster/` (mock the model run's `get_response_with_trace`)                                      |
 | A guarantee every source/stage must satisfy                                                 | `contract/` (parametrize over the registry or the job list)                                             |
 | A new source's `driver()` wiring                                                            | nothing — `integration/test_source_drivers.py` is registry-parametrized; only add a test if it diverges |
 | Another job's `driver()` against the bucket                                                 | `integration/test_<job>_*.py` with `local_bucket`                                                       |
@@ -239,7 +239,7 @@ contract; the publish job's `_io.publish_question_set` is covered in `integratio
 
 **The LLM boundary technique.** `metadata` (and the LLM forecaster) talk to a
 non-deterministic model, so you **mock** `metadata_llm.get_metadata_model_response` (or the model
-run's `get_response`) and test the code
+run's `get_response_with_trace`) and test the code
 *around* it — prompt assembly, response parsing, output schema, IO — never the model's *judgement*.
 Whether a category or forecast is *correct* is validated out of band (like `live/` for APIs), never
 in `make test`.
