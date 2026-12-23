@@ -63,91 +63,35 @@ def final_filename(
     return filename
 
 
-def llm_call_transcript_base_filename(
+def llm_call_transcript_filename(
     forecast_due_date: str,
     model_run: ModelRun,
     is_test: bool,
 ) -> str:
-    """Return the local transcript filename stem shared by all transcript formats."""
+    """Return the local transcript filename."""
     filename = (
         f"{forecast_due_date}.{BENCHMARK_NAME}."
         f"{model_run.provider.name}.{model_run.lab.name}."
-        f"{model_run.model_run_key}"
+        f"{model_run.model_run_key}.llm-calls.jsonl.gz"
     )
     if is_test:
         return f"{RunMode.TEST.output_file_prefix}{filename}"
     return filename
 
 
-def llm_call_transcript_markdown_filename(
+def llm_call_transcript_destination_blob_name(
     forecast_due_date: str,
     model_run: ModelRun,
     is_test: bool,
 ) -> str:
-    """Return the local Markdown transcript filename."""
-    base_filename = llm_call_transcript_base_filename(
-        forecast_due_date=forecast_due_date,
-        model_run=model_run,
-        is_test=is_test,
-    )
-    return f"{base_filename}.llm-calls.md"
-
-
-def llm_call_transcript_jsonl_filename(
-    forecast_due_date: str,
-    model_run: ModelRun,
-    is_test: bool,
-) -> str:
-    """Return the local structured JSONL transcript filename."""
-    base_filename = llm_call_transcript_base_filename(
-        forecast_due_date=forecast_due_date,
-        model_run=model_run,
-        is_test=is_test,
-    )
-    return f"{base_filename}.llm-calls.jsonl"
-
-
-def llm_call_transcript_base_destination_blob_name(
-    forecast_due_date: str,
-    model_run: ModelRun,
-    is_test: bool,
-) -> str:
-    """Return the private transcript bucket blob stem shared by all transcript formats."""
+    """Return the private transcript bucket destination blob name."""
     run_mode = (RunMode.TEST if is_test else RunMode.PROD).value.lower()
-    base_filename = llm_call_transcript_base_filename(
+    filename = llm_call_transcript_filename(
         forecast_due_date=forecast_due_date,
         model_run=model_run,
         is_test=is_test,
     )
-    return f"{forecast_due_date}/{run_mode}/{base_filename}"
-
-
-def llm_call_transcript_markdown_destination_blob_name(
-    forecast_due_date: str,
-    model_run: ModelRun,
-    is_test: bool,
-) -> str:
-    """Return the private transcript bucket destination blob name for Markdown."""
-    base_blob_name = llm_call_transcript_base_destination_blob_name(
-        forecast_due_date=forecast_due_date,
-        model_run=model_run,
-        is_test=is_test,
-    )
-    return f"{base_blob_name}.llm-calls.md"
-
-
-def llm_call_transcript_jsonl_destination_blob_name(
-    forecast_due_date: str,
-    model_run: ModelRun,
-    is_test: bool,
-) -> str:
-    """Return the private transcript bucket destination blob name for JSONL."""
-    base_blob_name = llm_call_transcript_base_destination_blob_name(
-        forecast_due_date=forecast_due_date,
-        model_run=model_run,
-        is_test=is_test,
-    )
-    return f"{base_blob_name}.llm-calls.jsonl"
+    return f"{forecast_due_date}/{run_mode}/{filename}"
 
 
 def destination_blob_name(

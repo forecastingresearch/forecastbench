@@ -1,3 +1,4 @@
+import gzip
 import json
 import logging
 import threading
@@ -5,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from utils.llm.provider_registry import PROVIDERS
+from utils.llm.traces import ResponseWithTrace, TracedCallError
 
 from _schemas import ForecastFrame
 from llm_forecaster import model_run_transcripts, runner
@@ -29,6 +31,13 @@ class FakeRun:
     def get_response(self, prompt):
         self.prompts.append(prompt)
         return "*0.4*"
+
+    def get_response_with_trace(self, prompt):
+        return ResponseWithTrace(
+            text=self.get_response(prompt),
+            trace={"traced": self.slug},
+            chunks=[{"chunk": self.slug}],
+        )
 
 
 class FakeExtractRun(FakeRun):
@@ -113,7 +122,12 @@ def _question_set():
 
 
 def _transcript(tmp_path):
-    return model_run_transcripts.LLMCallTranscript(tmp_path / "calls")
+    return model_run_transcripts.LLMCallTranscript(tmp_path / "calls.llm-calls.jsonl.gz")
+
+
+def _recorded_calls(transcript_filename):
+    with gzip.open(transcript_filename, "rt") as f:
+        return [json.loads(line) for line in f]
 
 
 def _forecast_frame(rows):
@@ -236,6 +250,52 @@ def test_dataset_questions_extract_unparseable_response(monkeypatch, tmp_path):
     assert rows["reasoning"].tolist() == ["", ""]
 
 
+def test_failed_call_is_recorded_with_its_trace_and_the_question_is_skipped(tmp_path):
+    trace = {"attempts": [{"payloads": [{"finish_reason": "length"}]}]}
+    chunks = [{"attempt": 0, "chunk": {"content": "The answer is"}}]
+
+    class CutOffRun(FakeRun):
+        def get_response_with_trace(self, prompt):
+            raise TracedCallError("RuntimeError: the answer is not complete.", trace, chunks)
+
+    transcript = _transcript(tmp_path)
+
+    rows = runner._forecast_market_questions(
+        model_run=CutOffRun(),
+        market_questions=[_market_question()],
+        forecast_due_date="2026-05-10",
+        today_date="2026-05-06",
+        variant=ZERO_SHOT_WITH_FREEZE_VALUES,
+        transcript=transcript,
+    )
+
+    assert rows is None
+    [call] = _recorded_calls(transcript.local_filename)
+    assert call["question_id"] == "market-1"
+    assert call["error"] == "RuntimeError: the answer is not complete."
+    assert call["response"] is None
+    assert call["trace"] == trace
+    assert call["chunks"] == chunks
+
+
+def test_forecast_is_kept_when_its_call_cannot_be_recorded(tmp_path, caplog):
+    transcript = _transcript(tmp_path)
+    transcript.local_filename.unlink()
+    transcript.local_filename.mkdir()  # Writing to the file now fails.
+
+    rows = runner._forecast_market_questions(
+        model_run=FakeRun(),
+        market_questions=[_market_question()],
+        forecast_due_date="2026-05-10",
+        today_date="2026-05-06",
+        variant=ZERO_SHOT_WITH_FREEZE_VALUES,
+        transcript=transcript,
+    )
+
+    assert rows["forecast"].tolist() == [0.4]
+    assert "Could not record an LLM call for question market-1." in caplog.text
+
+
 def test_dataset_question_empty_response_does_not_call_extraction_model(monkeypatch, tmp_path):
     class EmptyRun(FakeRun):
         def get_response(self, prompt):
@@ -258,9 +318,7 @@ def test_dataset_question_empty_response_does_not_call_extraction_model(monkeypa
 
     assert rows is None
     assert forecast_extraction_run.prompts == []
-    transcript_text = transcript.markdown_filename.read_text()
-    assert "## Call 1: forecast" in transcript_text
-    assert "extract" not in transcript_text
+    assert [call["role"] for call in _recorded_calls(transcript.local_filename)] == ["forecast"]
 
 
 def test_market_questions_extract_unparseable_response(monkeypatch, tmp_path):
@@ -321,9 +379,7 @@ def test_market_question_empty_response_does_not_call_extraction_model(monkeypat
 
     assert rows is None
     assert forecast_extraction_run.prompts == []
-    transcript_text = transcript.markdown_filename.read_text()
-    assert "## Call 1: forecast" in transcript_text
-    assert "extract" not in transcript_text
+    assert [call["role"] for call in _recorded_calls(transcript.local_filename)] == ["forecast"]
 
 
 def test_dataset_questions_require_explicit_variant(tmp_path):
@@ -774,37 +830,16 @@ def test_run_model_writes_test_llm_call_transcript(monkeypatch, tmp_path):
         today_date="2026-05-06",
     )
 
-    transcript_files = list(tmp_path.glob("TEST.*.llm-calls.md"))
-    assert len(transcript_files) == 1
-    transcript = transcript_files[0].read_text(encoding="utf-8")
-
-    assert transcript.startswith("# LLM Call Transcript\n")
-    assert transcript.count("## Call ") == 3
-    assert "## Call 1: forecast (zero-shot-with-freeze-values)" in transcript
-    assert "- Model run slug: test-model" in transcript
-    assert "- Model run key: test-model-run-variant-01" in transcript
-    assert "- Question Source: fred" in transcript
-    assert "- Question ID: dataset-1" in transcript
-    assert "- Question URL: https://example.com/dataset-question" in transcript
-    assert "- Question URL: https://example.com/market-question" in transcript
-    assert "- Variant: zero-shot-with-freeze-values" in transcript
-    assert "- Expected forecasts: 2" in transcript
-    assert "- Expected forecasts: 1" in transcript
-    assert "- Role:" not in transcript
-    assert "- Model run slug: extract-model" in transcript
-    assert "- Model run key: extract-model-run-variant-01" in transcript
-    assert "### Prompt\n\n```text\n" in transcript
-    assert "Dataset background" in transcript
-    assert "Market value on 2026-05-05" in transcript
-    assert "Extract only probabilities explicitly stated in the MODEL RESPONSE." in transcript
-    assert "MODEL RESPONSE:\n```text\n*0.4*\n```" in transcript
-    assert "### Response\n\n```text\n*0.4*\n```" in transcript
-    assert "### Response\n\n```text\n[0.2, 0.3]\n```" in transcript
-
-    jsonl_files = list(tmp_path.glob("TEST.*.llm-calls.jsonl"))
-    assert len(jsonl_files) == 1
-    records = [json.loads(line) for line in jsonl_files[0].read_text(encoding="utf-8").splitlines()]
-    assert len(records) == 3
+    [transcript_filename] = tmp_path.iterdir()
+    assert transcript_filename.name.startswith("TEST.")
+    records = _recorded_calls(transcript_filename)
+    assert [record["role"] for record in records] == ["forecast", "extract", "forecast"]
+    assert [record["trace"] for record in records] == [
+        {"traced": "test-model"},
+        {"traced": "extract-model"},
+        {"traced": "test-model"},
+    ]
+    assert records[1]["chunks"] == [{"chunk": "extract-model"}]
     assert records[0]["call_index"] == 1
     assert records[0]["role"] == "forecast"
     assert records[0]["variant"] == "zero-shot-with-freeze-values"
@@ -815,10 +850,20 @@ def test_run_model_writes_test_llm_call_transcript(monkeypatch, tmp_path):
     assert records[0]["question_id"] == "dataset-1"
     assert records[0]["question_url"] == "https://example.com/dataset-question"
     assert records[0]["expected_forecasts"] == 2
-    assert records[0]["prompt"]
+    assert "Dataset background" in records[0]["prompt"]
     assert records[0]["response"] == "*0.4*"
     assert records[0]["error"] is None
+    assert records[1]["model_run_key"] == "extract-model-run-variant-01"
+    assert records[1]["model_run_slug"] == "extract-model"
+    assert records[1]["question_id"] == "dataset-1"
     assert records[1]["expected_forecasts"] == 2
+    assert (
+        "Extract only probabilities explicitly stated in the MODEL RESPONSE."
+        in (records[1]["prompt"])
+    )
+    assert "MODEL RESPONSE:\n```text\n*0.4*\n```" in records[1]["prompt"]
+    assert records[1]["response"] == "[0.2, 0.3]"
+    assert "Market value on 2026-05-05" in records[2]["prompt"]
     assert records[2]["expected_forecasts"] == 1
     assert records[2]["question_url"] == "https://example.com/market-question"
 
@@ -837,10 +882,9 @@ def test_run_model_writes_llm_call_transcript_in_prod_mode(monkeypatch, tmp_path
         today_date="2026-05-06",
     )
 
-    transcript_files = list(tmp_path.glob("*.llm-calls.md"))
-    assert len(transcript_files) == 1
-    assert transcript_files[0].name == (
-        "2026-05-10.ForecastBench.OpenAI.Test Lab.test-model-run-variant-01.llm-calls.md"
+    [transcript_filename] = tmp_path.iterdir()
+    assert transcript_filename.name == (
+        "2026-05-10.ForecastBench.OpenAI.Test Lab.test-model-run-variant-01.llm-calls.jsonl.gz"
     )
 
 
@@ -871,7 +915,7 @@ def test_run_model_does_not_write_local_final_files(
     assert len(forecast_results) == 1
     for existing_path in existing_paths:
         assert existing_path.read_text(encoding="utf-8") == f"existing {existing_path.name}"
-    assert list(tmp_path.glob("*.llm-calls.md")) != []
+    assert list(tmp_path.glob("*.llm-calls.jsonl.gz")) != []
 
 
 def test_run_model_fails_when_dataset_forecast_result_is_none(
@@ -1025,17 +1069,12 @@ def test_llm_call_transcript_upload_targets_match_written_transcript_files(
         output_dir=tmp_path,
         is_test=True,
     )
-    assert [target.local_filename.exists() for target in targets] == [True, True]
+    assert [target.local_filename for target in targets] == list(tmp_path.iterdir())
     assert [target.destination_blob_name for target in targets] == [
         (
             "2026-05-10/test/"
             "TEST.2026-05-10.ForecastBench.OpenAI.Test Lab."
-            "test-model-run-variant-01.llm-calls.md"
-        ),
-        (
-            "2026-05-10/test/"
-            "TEST.2026-05-10.ForecastBench.OpenAI.Test Lab."
-            "test-model-run-variant-01.llm-calls.jsonl"
+            "test-model-run-variant-01.llm-calls.jsonl.gz"
         ),
     ]
 

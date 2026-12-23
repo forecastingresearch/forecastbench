@@ -1,3 +1,4 @@
+import gzip
 import json
 from types import SimpleNamespace
 
@@ -15,8 +16,8 @@ class FakeRun:
     lab = SimpleNamespace(name="Test Lab")
 
 
-def test_llm_call_transcript_writes_local_markdown_and_jsonl_files(tmp_path):
-    path = tmp_path / "calls"
+def test_llm_call_transcript_writes_compressed_jsonl_file(tmp_path):
+    path = tmp_path / "nested" / "calls.llm-calls.jsonl.gz"
 
     transcript = model_run_transcripts.LLMCallTranscript(path)
     transcript.record(
@@ -29,17 +30,38 @@ def test_llm_call_transcript_writes_local_markdown_and_jsonl_files(tmp_path):
         expected_forecasts=1,
     )
 
-    markdown_path = tmp_path / "calls.llm-calls.md"
-    jsonl_path = tmp_path / "calls.llm-calls.jsonl"
-    markdown = markdown_path.read_text(encoding="utf-8")
-    jsonl = jsonl_path.read_text(encoding="utf-8")
-    assert markdown.startswith("# LLM Call Transcript\n")
-    assert "## Call 1: forecast (zero-shot-with-freeze-values)" in markdown
-    assert "- Question URL: https://example.com/q1" in markdown
-    assert "- Expected forecasts: 1" in markdown
-    assert json.loads(jsonl)["response"] == "*0.4*"
-    assert json.loads(jsonl)["question_url"] == "https://example.com/q1"
-    assert json.loads(jsonl)["expected_forecasts"] == 1
+    call = json.loads(gzip.decompress(path.read_bytes()))
+    assert call["call_index"] == 1
+    assert call["role"] == "forecast"
+    assert call["variant"] == "zero-shot-with-freeze-values"
+    assert call["prompt"] == "Prompt"
+    assert call["response"] == "*0.4*"
+    assert call["question_url"] == "https://example.com/q1"
+    assert call["expected_forecasts"] == 1
+
+
+def test_llm_call_transcript_keeps_every_call_even_with_broken_characters(tmp_path):
+    # A streamed chunk can end halfway through an emoji.
+    path = tmp_path / "calls.llm-calls.jsonl.gz"
+    chunks = [[{"chunk": "\ud83d"}, {"chunk": "\ude00"}], [{"chunk": "é"}]]
+
+    transcript = model_run_transcripts.LLMCallTranscript(path)
+    for call_chunks in chunks:
+        transcript.record(
+            role="forecast",
+            model_run=FakeRun(),
+            question={"id": "q1", "source": "fred", "url": "https://example.com/q1"},
+            variant=ZERO_SHOT_WITH_FREEZE_VALUES,
+            prompt="Prompt",
+            response="*0.4*",
+            expected_forecasts=1,
+            chunks=call_chunks,
+        )
+
+    with gzip.open(path, "rt") as f:
+        calls = [json.loads(line) for line in f]
+    assert [call["call_index"] for call in calls] == [1, 2]
+    assert [call["chunks"] for call in calls] == chunks
 
 
 def test_llm_call_transcript_requires_question_url(tmp_path):
