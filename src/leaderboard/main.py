@@ -2715,23 +2715,26 @@ def score_models(
 
 
 def _question_level_bootstrap(
-    df: pd.DataFrame, random_state: int | np.random.RandomState | None = None
+    df: pd.DataFrame,
+    unit_col: str,
+    random_state: int | np.random.RandomState | None = None,
 ) -> pd.DataFrame:
-    """Resample question_pks with replacement for one bootstrap replicate of a group.
+    """Resample the units in `unit_col` with replacement for one bootstrap replicate of a group.
 
     Args:
-        df (pd.DataFrame): Rows for one ``(forecast_due_date, source)`` group.
+        df (pd.DataFrame): Rows for one group, as set in `generate_simulated_leaderboards()`.
+        unit_col (str): Column that identifies the unit to draw. All rows of a drawn unit are kept.
         random_state: Seed / ``RandomState`` for reproducible resampling. ``None`` (the default)
             draws from fresh entropy, matching the historical non-deterministic behavior.
 
     Returns:
-        pd.DataFrame: Rows for the resampled questions, with ``question_pk`` made unique per draw.
+        pd.DataFrame: Rows for the resampled units, with ``question_pk`` made unique per draw.
     """
-    questions = df["question_pk"].drop_duplicates()
+    questions = df[unit_col].drop_duplicates()
     questions_bs = questions.sample(frac=1, replace=True, random_state=random_state)
-    sample = questions_bs.to_frame(name="question_pk")
-    sample["draw"] = sample.groupby("question_pk").cumcount()
-    retval = pd.merge(sample, df, on="question_pk", how="left")
+    sample = questions_bs.to_frame(name=unit_col)
+    sample["draw"] = sample.groupby(unit_col).cumcount()
+    retval = pd.merge(sample, df, on=unit_col, how="left")
     # `question_pk` must be overwritten with a unique id in case it was sampled more than once.
     # This ensures that `two_way_fixed_effects()` treats each drawn question separately (instead
     # of treating multiple draws as one question).
@@ -2746,6 +2749,7 @@ def generate_simulated_leaderboards(
     df: pd.DataFrame,
     primary_scoring_func: Callable[[pd.DataFrame], pd.DataFrame],
     N: int = N_REPLICATES,
+    bootstrap_method: str = "cluster",
 ) -> pd.DataFrame:
     """Generate simulated leaderboards by bootstrap sampling.
 
@@ -2754,6 +2758,10 @@ def generate_simulated_leaderboards(
         primary_scoring_func (Callable[[pd.DataFrame], pd.DataFrame]): Function to compute the
                      primary overall score.
         N (int): Number of bootstrap replicates to generate.
+        bootstrap_method (str): What to draw with replacement. "cluster" draws full questions, with
+                     all their rounds and horizons, within each source. "question_round_horizon"
+                     draws each `question_pk` (a unique question-round-horizon combination)
+                     separately within each round and source.
 
     Returns:
         pd.DataFrame: Simulated scores with each column representing a replicate.
@@ -2761,6 +2769,13 @@ def generate_simulated_leaderboards(
     logger.info(colored(f"Generate {N} simulated leaderboards", "red"))
     if not callable(primary_scoring_func):
         raise ValueError("The primary scoring function must be callable.")
+
+    if bootstrap_method == "cluster":
+        group_cols, unit_col = ["source"], "id"
+    elif bootstrap_method == "question_round_horizon":
+        group_cols, unit_col = ["forecast_due_date", "source"], "question_pk"
+    else:
+        raise ValueError(f"Unknown bootstrap method: {bootstrap_method}.")
 
     df = df.copy()
 
@@ -2773,8 +2788,13 @@ def generate_simulated_leaderboards(
         logger.info(f"[replicate {idx + 1}/{N}] starting...")
         random_state = None if seed is None else np.random.RandomState(seed + idx)
         df_bs = (
-            df.groupby(["forecast_due_date", "source"])
-            .apply(_question_level_bootstrap, include_groups=False, random_state=random_state)
+            df.groupby(group_cols)
+            .apply(
+                _question_level_bootstrap,
+                include_groups=False,
+                unit_col=unit_col,
+                random_state=random_state,
+            )
             .reset_index()
         )
         try:
