@@ -61,6 +61,12 @@ EXPECTED_FORECAST_VARIANT_DECLARATIONS = (
         "market_prompt_uses_freeze_values": False,
         "active": False,
     },
+    {
+        "name": "AGENTIC_WITH_FREEZE_VALUES",
+        "key": "agentic-with-freeze-values",
+        "market_prompt_uses_freeze_values": True,
+        "active": False,
+    },
 )
 
 
