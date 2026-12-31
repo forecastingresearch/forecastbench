@@ -168,6 +168,15 @@ EXTERNAL_TOURNAMENT_ORG_TO_LOGO = {
     "Anvil": "anvil.png",
     "SNU PI Lab": "snu-pi-lab.png",
     "THU-IDM": "thu-idm.png",
+    "Sooth": "sooth.svg",
+    "Octagon AI": "octagon-ai.png",
+    "WAISOD AI": "waisod-ai.svg",
+    "Ghostline Labs": "ghostline-labs.svg",
+    "Polymorphic AI": "polymorphic-ai.png",
+    "Likely Labs": "likely-labs.png",
+    "HeadlineArena": "headline-arena.png",
+    "51FoldsAI": "51folds-ai.png",
+    "OracleMarkets": "oracle-markets.png",
 }
 
 ORG_TO_LOGO = {

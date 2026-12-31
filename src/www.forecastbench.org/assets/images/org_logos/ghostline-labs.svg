@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" height="512" viewBox="0 0 512 512" width="512">
+  <rect fill="#F4F2EC" height="512" rx="72" width="512"/>
+  <path d="M330 168 A96 96 0 1 0 338 256 L338 228 L272 228" fill="none" stroke="#0B0F1A" stroke-linecap="round" stroke-linejoin="round" stroke-width="26"/>
+  <line stroke="#0B0F1A" stroke-width="7" x1="64" x2="448" y1="228" y2="228"/>
+  <text fill="#0B0F1A" font-family="Helvetica, Arial, sans-serif" font-size="40" letter-spacing="9" text-anchor="middle" x="256" y="420">GHOSTLINE LABS</text>
+</svg>
