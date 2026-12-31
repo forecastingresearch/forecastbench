@@ -31,6 +31,7 @@ def test_forecastbench_selects_claude_sonnet_5():
     assert run.provider == PROVIDERS["Anthropic"]
     assert run.options == {
         "max_tokens": 16000,
+        "output_config": {"effort": "high"},
         "thinking": {"type": "adaptive"},
     }
 

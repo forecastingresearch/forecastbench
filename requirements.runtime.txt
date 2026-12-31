@@ -1,1 +1,1 @@
-git+https://github.com/forecastingresearch/utils@d236769e688166890a0447abfaea900df5b981a0#egg=fri-utils
+git+https://github.com/forecastingresearch/utils@b8531a95c672d77f7a4113ab60268cc9bdbfff18#egg=fri-utils

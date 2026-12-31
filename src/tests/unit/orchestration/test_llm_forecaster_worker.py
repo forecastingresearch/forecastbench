@@ -302,11 +302,11 @@ def test_worker_logs_transcript_upload_failure_without_contents(
     tmp_path,
     caplog,
 ):
-    transcript_file = tmp_path / "calls.llm-calls.md"
+    transcript_file = tmp_path / "calls.llm-calls.jsonl.gz"
     transcript_file.write_text("Market background\nquestion_id: market-1", encoding="utf-8")
     target = SimpleNamespace(
         local_filename=transcript_file,
-        destination_blob_name="2026-05-10/test/calls.llm-calls.md",
+        destination_blob_name="2026-05-10/test/calls.llm-calls.jsonl.gz",
     )
 
     monkeypatch.setattr(

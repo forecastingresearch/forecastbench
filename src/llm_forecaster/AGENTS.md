@@ -16,3 +16,7 @@ This package owns ForecastBench LLM forecast generation.
 - Treat LLM forecasting prompts, parsing/extraction behavior, and output schema as explicit
   contracts. Update tests and docs when intentionally changing them.
 - Keep Cloud Run entrypoints thin; put behavior in `src/llm_forecaster`.
+- Each model run writes one `.llm-calls.jsonl.gz` file per round to the private transcripts bucket.
+  It has one line per LLM call: the question, the prompt, the answer or the error, the `trace` that
+  `utils` returns (every attempt, with the provider's full response), and the raw `chunks` of a
+  streamed response. Read it with `gzip.open(path, "rt")`, or `gzcat` in a shell.

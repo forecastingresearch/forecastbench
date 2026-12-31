@@ -48,19 +48,6 @@ class ForecastResult:
     rows: DataFrame[ForecastFrame]
 
 
-def _llm_call_transcript_base_filename(
-    forecast_due_date: str,
-    model_run: fb_model_runs.ModelRun,
-    is_test: bool,
-) -> str:
-    """Return the local transcript filename stem shared by all transcript formats."""
-    return output.llm_call_transcript_base_filename(
-        forecast_due_date=forecast_due_date,
-        model_run=model_run,
-        is_test=is_test,
-    )
-
-
 def _formatted_question(question: dict[str, Any], forecast_due_date: str) -> str:
     # Only format dataset questions here, as market questions don't need extra formatting as they
     # come directly from the market source.
@@ -415,64 +402,6 @@ def _log_forecast_success_counts(
     logger.info(f"LLM forecast success dataset: {dataset_success_count}/{dataset_expected_count}")
 
 
-def _llm_call_transcript_local_filenames(
-    forecast_due_date: str,
-    model_run: fb_model_runs.ModelRun,
-    output_dir: str | Path,
-    is_test: bool,
-) -> tuple[Path, Path]:
-    base_filename = Path(output_dir) / _llm_call_transcript_base_filename(
-        forecast_due_date=forecast_due_date,
-        model_run=model_run,
-        is_test=is_test,
-    )
-    return (
-        Path(f"{base_filename}.llm-calls.md"),
-        Path(f"{base_filename}.llm-calls.jsonl"),
-    )
-
-
-def _new_llm_call_transcript(
-    forecast_due_date: str,
-    model_run: fb_model_runs.ModelRun,
-    output_dir: str | Path,
-    is_test: bool,
-) -> LLMCallTranscript:
-    base_filename = Path(output_dir) / _llm_call_transcript_base_filename(
-        forecast_due_date=forecast_due_date,
-        model_run=model_run,
-        is_test=is_test,
-    )
-    return LLMCallTranscript(local_filename=base_filename)
-
-
-def _llm_call_transcript_upload_targets_for_files(
-    forecast_due_date: str,
-    model_run: fb_model_runs.ModelRun,
-    local_markdown_filename: Path,
-    local_jsonl_filename: Path,
-    is_test: bool,
-) -> list[TranscriptUploadTarget]:
-    transcript_files = (
-        (
-            local_markdown_filename,
-            output.llm_call_transcript_markdown_destination_blob_name,
-        ),
-        (local_jsonl_filename, output.llm_call_transcript_jsonl_destination_blob_name),
-    )
-    return [
-        TranscriptUploadTarget(
-            local_filename=local_filename,
-            destination_blob_name=destination_blob_name_for(
-                forecast_due_date=forecast_due_date,
-                model_run=model_run,
-                is_test=is_test,
-            ),
-        )
-        for local_filename, destination_blob_name_for in transcript_files
-    ]
-
-
 def llm_call_transcript_upload_targets(
     forecast_due_date: str,
     model_run: fb_model_runs.ModelRun,
@@ -480,19 +409,20 @@ def llm_call_transcript_upload_targets(
     is_test: bool,
 ) -> list[TranscriptUploadTarget]:
     """Return local transcript files and destination names for boundary uploads."""
-    local_markdown_filename, local_jsonl_filename = _llm_call_transcript_local_filenames(
-        forecast_due_date=forecast_due_date,
-        model_run=model_run,
-        output_dir=output_dir,
-        is_test=is_test,
-    )
-    return _llm_call_transcript_upload_targets_for_files(
-        forecast_due_date=forecast_due_date,
-        model_run=model_run,
-        local_markdown_filename=local_markdown_filename,
-        local_jsonl_filename=local_jsonl_filename,
-        is_test=is_test,
-    )
+    filename_params = {
+        "forecast_due_date": forecast_due_date,
+        "model_run": model_run,
+        "is_test": is_test,
+    }
+    return [
+        TranscriptUploadTarget(
+            local_filename=Path(output_dir)
+            / output.llm_call_transcript_filename(**filename_params),
+            destination_blob_name=output.llm_call_transcript_destination_blob_name(
+                **filename_params
+            ),
+        )
+    ]
 
 
 def iter_model_forecasts(
@@ -512,11 +442,13 @@ def iter_model_forecasts(
     market_expected_count = len(market_questions)
     market_success_counts = {}
     dataset_success_count = 0
-    transcript = _new_llm_call_transcript(
-        forecast_due_date=question_set.forecast_due_date,
-        model_run=model_run,
-        output_dir=output_dir,
-        is_test=is_test,
+    transcript = LLMCallTranscript(
+        local_filename=Path(output_dir)
+        / output.llm_call_transcript_filename(
+            forecast_due_date=question_set.forecast_due_date,
+            model_run=model_run,
+            is_test=is_test,
+        )
     )
     logger.info(f"Writing LLM call transcript to {transcript.local_filename}.")
 

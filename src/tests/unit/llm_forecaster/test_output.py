@@ -44,63 +44,26 @@ def test_destination_blob_name_uses_marker_free_file_name():
     )
 
 
-def test_llm_call_transcript_filenames_add_format_suffix_to_shared_base_name():
+def test_llm_call_transcript_filename_names_the_model_run():
     assert (
-        output.llm_call_transcript_base_filename("2026-05-10", _run(), is_test=False)
-        == "2026-05-10.ForecastBench.TestProvider.OpenAI.test-model-run-variant-01"
-    )
-    assert (
-        output.llm_call_transcript_markdown_filename("2026-05-10", _run(), is_test=False)
+        output.llm_call_transcript_filename("2026-05-10", _run(), is_test=False)
         == "2026-05-10.ForecastBench.TestProvider.OpenAI."
-        "test-model-run-variant-01.llm-calls.md"
-    )
-    assert (
-        output.llm_call_transcript_jsonl_filename("2026-05-10", _run(), is_test=False)
-        == "2026-05-10.ForecastBench.TestProvider.OpenAI."
-        "test-model-run-variant-01.llm-calls.jsonl"
+        "test-model-run-variant-01.llm-calls.jsonl.gz"
     )
 
 
 def test_llm_call_transcript_destinations_use_private_transcript_folder():
     assert (
-        output.llm_call_transcript_markdown_destination_blob_name(
-            "2026-05-10",
-            _run(),
-            is_test=False,
-        )
+        output.llm_call_transcript_destination_blob_name("2026-05-10", _run(), is_test=False)
         == "2026-05-10/prod/"
         "2026-05-10.ForecastBench.TestProvider.OpenAI."
-        "test-model-run-variant-01.llm-calls.md"
+        "test-model-run-variant-01.llm-calls.jsonl.gz"
     )
     assert (
-        output.llm_call_transcript_markdown_destination_blob_name(
-            "2026-05-10",
-            _run(),
-            is_test=True,
-        )
+        output.llm_call_transcript_destination_blob_name("2026-05-10", _run(), is_test=True)
         == "2026-05-10/test/"
         "TEST.2026-05-10.ForecastBench.TestProvider.OpenAI."
-        "test-model-run-variant-01.llm-calls.md"
-    )
-    assert (
-        output.llm_call_transcript_base_destination_blob_name(
-            "2026-05-10",
-            _run(),
-            is_test=True,
-        )
-        == "2026-05-10/test/"
-        "TEST.2026-05-10.ForecastBench.TestProvider.OpenAI."
-        "test-model-run-variant-01"
-    )
-    assert (
-        output.llm_call_transcript_jsonl_destination_blob_name(
-            "2026-05-10",
-            _run(),
-            is_test=True,
-        )
-        == "2026-05-10/test/"
-        "TEST.2026-05-10.ForecastBench.TestProvider.OpenAI."
-        "test-model-run-variant-01.llm-calls.jsonl"
+        "test-model-run-variant-01.llm-calls.jsonl.gz"
     )
 
 
