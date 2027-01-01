@@ -30,6 +30,14 @@ Dig into the details of ForecastBench on the [wiki](https://github.com/forecasti
 
 ## Getting started for devs
 
+### Imported agent forecasts
+
+Completed pi workspace runs use the shared registry's external harness entries with
+`forecast_variant_key` set to `agentic-with-freeze-values`. The run key identifies the model,
+pi effort and search settings. The forecast file also carries a `harness` object with
+`name`, `mode`, `effort`, `pi_model` and `search`. The resolver preserves this object.
+These runs participate in the tournament and stay outside automatic baseline generation.
+
 #### Local setup
 1. `git clone --recurse-submodules <repo-url>.git`
 1. `cd forecastbench`

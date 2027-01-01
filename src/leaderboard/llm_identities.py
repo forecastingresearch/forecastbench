@@ -21,7 +21,7 @@ from llm_forecaster.forecast_variants import (
     ForecastVariant,
     get_known_variant,
 )
-from llm_forecaster.output import display_model_name
+from llm_forecaster.output import display_model_name, validate_harness_variant
 
 LLM_IDENTITY_COLUMNS = (
     "model_key",
@@ -351,6 +351,7 @@ def _identity_for_explicit_keys(
     """Return normalized identity semantics for explicit new-file identity keys."""
     model_run = model_runs.get_model_run(model_run_key)
     forecast_variant = _forecast_variant_for_key(forecast_variant_key)
+    validate_harness_variant(model_run, forecast_variant)
     return ForecastBenchLLMIdentity(
         model_run=model_run,
         forecast_variant=forecast_variant,

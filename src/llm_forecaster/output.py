@@ -1,5 +1,6 @@
 """ForecastBench LLM forecast output helpers."""
 
+from dataclasses import asdict
 from functools import lru_cache
 from typing import Any, Mapping, Sequence
 
@@ -7,10 +8,17 @@ from helpers.constants import BENCHMARK_NAME
 from helpers.run_mode import RunMode
 from llm_forecaster.fb_model_runs import FB_MODEL_RUNS, ModelRun
 from llm_forecaster.forecast_variants import (
+    AGENTIC_WITH_FREEZE_VALUES,
     FORECAST_VARIANTS,
     ZERO_SHOT_WITH_FREEZE_VALUES,
     ForecastVariant,
 )
+
+
+def validate_harness_variant(model_run: ModelRun, variant: ForecastVariant) -> None:
+    """Prevent baseline runs and externally generated forecasts from sharing a label."""
+    if (getattr(model_run, "harness", None) is not None) != (variant == AGENTIC_WITH_FREEZE_VALUES):
+        raise ValueError(f"Incompatible harness and forecast variant for {model_run.model_run_key}")
 
 
 def display_model_name(model_run: ModelRun, variant: ForecastVariant) -> str:
@@ -168,6 +176,7 @@ def forecast_file_data(
     rows: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
     """Return a ForecastBench LLM forecast file using the current identity schema."""
+    validate_harness_variant(model_run, variant)
     return {
         "organization": BENCHMARK_NAME,
         "model": forecast_file_model_name(model_run, variant),
@@ -175,6 +184,7 @@ def forecast_file_data(
         "model_run_key": model_run.model_run_key,
         "model_run_slug": model_run.slug,
         "forecast_variant_key": variant.key,
+        **({"harness": asdict(model_run.harness)} if variant == AGENTIC_WITH_FREEZE_VALUES else {}),
         "question_set": question_set_filename,
         "forecast_due_date": forecast_due_date,
         "forecasts": rows,

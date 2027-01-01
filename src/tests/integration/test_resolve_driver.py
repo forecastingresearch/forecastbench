@@ -212,6 +212,30 @@ def test_forecast_file_metadata_fields_are_preserved(local_bucket, monkeypatch, 
     assert {field: processed.get(field) for field in metadata} == metadata
 
 
+def test_external_runs_keep_their_registered_identity(local_bucket, monkeypatch, freeze_today):
+    """Resolve externally generated runs without relabeling them as automated baselines."""
+    from utils.llm import model_runs
+
+    from leaderboard.llm_identities import normalize_llm_identity
+    from llm_forecaster.forecast_variants import AGENTIC_WITH_FREEZE_VALUES
+    from llm_forecaster.output import forecast_file_data
+
+    imported = [run for run in model_runs.MODEL_RUNS if run.harness is not None]
+    assert imported
+    for run in imported:
+        raw = forecast_file_data(
+            _DUE, f"{_DUE}-llm.json", run, AGENTIC_WITH_FREEZE_VALUES, _full_forecasts()
+        )
+        raw.pop("question_set")
+        processed = _run_driver(local_bucket, monkeypatch, freeze_today, **raw)
+        normalized = normalize_llm_identity(processed)
+        for field in ("model_run_key", "model_run_slug", "forecast_variant_key", "harness"):
+            assert normalized[field] == raw[field]
+        assert normalized["model_organization"] == run.lab.name
+        assert normalized["uses_freeze_values"]
+        assert len(processed["forecasts"]) == 3
+
+
 def test_leaderboard_eligible_false_is_preserved(local_bucket, monkeypatch, freeze_today):
     # Eligibility is consumed downstream (by the leaderboard), not here: the file still resolves.
     processed = _run_driver(
