@@ -5,6 +5,7 @@ Dataset sources have different value semantics and are covered by their own unit
 
 from datetime import date
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -14,18 +15,13 @@ from resolve.resolve_all import resolve_all
 from sources.registry import MARKET_SOURCES
 from tests.factories import make_question_df, make_question_set_df, make_resolution_df
 
-# A dataset "date driver" supplies the global resolution dates that market questions inherit during
-# explode (a market-only set would have none); it is filtered out before resolving.
-_DATE_DRIVER = {"id": "dd", "source": "fred", "resolution_dates": ["2025-01-31"]}
 _FORECAST_DUE = date(2025, 1, 1)
 
 
 def _exploded(name, ids):
-    """Explode a question set for ``name`` (plus the date driver), keeping only this source."""
+    """Explode a question set for ``name``."""
     rows = [{"id": qid, "source": name, "resolution_dates": "N/A"} for qid in ids]
-    rows.append(_DATE_DRIVER)
-    exploded = explode_question_set(make_question_set_df(rows), "2025-01-01")
-    return exploded[exploded["source"] == name].copy()
+    return explode_question_set(make_question_set_df(rows), "2025-01-01")
 
 
 @pytest.mark.parametrize("name", sorted(MARKET_SOURCES))
@@ -58,8 +54,8 @@ class TestResolveFailFast:
 
 
 @pytest.mark.parametrize("name", sorted(MARKET_SOURCES))
-def test_nullified_id_is_dropped(name, freeze_today):
-    """A nullified question resolves to NaN and is dropped; a normal sibling still resolves."""
+def test_nullified_id_is_kept_and_flagged(name, freeze_today):
+    """A nullified question is kept as NaN, flagged `nullified`; a normal sibling still resolves."""
     freeze_today(date(2025, 2, 1))  # yesterday == 2025-01-31, matching the resolution date
     nullified = sorted(MARKET_SOURCES[name].get_nullified_ids(as_of=_FORECAST_DUE))
     if not nullified:
@@ -78,29 +74,62 @@ def test_nullified_id_is_dropped(name, freeze_today):
         forecast_due_date=_FORECAST_DUE,
     )
 
-    # Exactly the sibling survives: an empty frame would pass the two membership checks alone.
-    assert resolved["id"].tolist() == ["norm1"]
-    assert resolved["resolved_to"].notna().all()
+    by_id = resolved.set_index("id")
+    assert sorted(by_id.index) == sorted(["norm1", nid])
+    assert bool(by_id.loc[nid, "nullified"]) is True
+    assert pd.isna(by_id.loc[nid, "resolved_to"])
+    assert bool(by_id.loc["norm1", "nullified"]) is False
+    assert pd.notna(by_id.loc["norm1", "resolved_to"])
 
 
 @pytest.mark.parametrize("name", sorted(MARKET_SOURCES))
 def test_resolved_output_value_and_date_invariants(name, freeze_today):
-    """Resolved values are probabilities in [0, 1] and never dated before the forecast due date."""
+    """Resolved values are probabilities in [0, 1] and never dated before the forecast due date.
+
+    Nullified rows resolve to null instead: a listed question is dated by its nullification start
+    date, and a market annulled by its platform by its real resolution date.
+    """
     freeze_today(date(2025, 2, 1))
-    dfq = make_question_df([{"id": "q1", "source": name}])
-    dfr = make_resolution_df([{"id": "q1", "date": "2025-01-31", "value": 0.6}])
+    source = MARKET_SOURCES[name]
+    listed_id = sorted(source.get_nullified_ids(as_of=_FORECAST_DUE))[0]
+    listed_date = next(
+        nq.nullification_start_date for nq in source.nullified_questions if nq.id == listed_id
+    )
+    dfq = make_question_df(
+        [
+            {"id": "q1", "source": name, "resolved": False},
+            {
+                "id": "annulled",
+                "source": name,
+                "resolved": True,
+                "market_info_resolution_datetime": "2025-01-14T00:00:00Z",
+            },
+            {"id": listed_id, "source": name, "resolved": False},
+        ]
+    )
+    dfr = make_resolution_df(
+        [
+            {"id": "q1", "date": "2025-01-31", "value": 0.6},
+            {"id": "annulled", "date": "2025-01-14", "value": np.nan},
+        ]
+    )
     bank = {name: SourceQuestionBank(dfq=dfq, dfr=dfr)}
 
     resolved, _ = resolve_all(
-        _exploded(name, ["q1"]),
+        _exploded(name, ["q1", "annulled", listed_id]),
         question_bank=bank,
-        sources={name: MARKET_SOURCES[name]},
+        sources={name: source},
         forecast_due_date=_FORECAST_DUE,
     )
 
-    assert resolved["id"].tolist() == ["q1"]  # never vacuous over an empty frame
-    values = resolved["resolved_to"].dropna()
-    assert len(values) == 1
-    assert ((values >= 0) & (values <= 1)).all()
-    res_dates = pd.to_datetime(resolved["resolution_date"])
-    assert (res_dates >= pd.Timestamp(_FORECAST_DUE)).all()
+    by_id = resolved.set_index("id")
+    assert sorted(by_id.index) == sorted(["q1", "annulled", listed_id])
+
+    normal = resolved[~resolved["nullified"]]
+    assert normal["id"].tolist() == ["q1"]
+    assert ((normal["resolved_to"] >= 0) & (normal["resolved_to"] <= 1)).all()
+    assert (pd.to_datetime(normal["resolution_date"]) >= pd.Timestamp(_FORECAST_DUE)).all()
+
+    assert by_id.loc[["annulled", listed_id], "resolved_to"].isna().all()
+    assert by_id.loc["annulled", "resolution_date"] == pd.Timestamp("2025-01-14")
+    assert by_id.loc[listed_id, "resolution_date"] == pd.Timestamp(listed_date)
